@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '65',
+    title: "How Pakistani and Indian Creators Get Paid by International Brands",
+    excerpt: "A practical overview of invoicing and receiving payments from international brands as a creator in Pakistan or India: methods, documents and costs to compare.",
+    date: '2026-11-29',
+    author: 'Infoishai Team',
+    category: 'Guide',
+    readTime: '9 min read',
+    slug: 'creators-get-paid-international-brands',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '64',
     title: "Affiliate vs Sponsorship for Tech Creators: Which Pays Better and When?",
     excerpt: "Compare affiliate and sponsorship income for tech creators: predictability, effort, audience trust and how to combine both without hurting credibility.",
