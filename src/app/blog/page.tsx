@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '64',
+    title: "Affiliate vs Sponsorship for Tech Creators: Which Pays Better and When?",
+    excerpt: "Compare affiliate and sponsorship income for tech creators: predictability, effort, audience trust and how to combine both without hurting credibility.",
+    date: '2026-11-29',
+    author: 'Infoishai Team',
+    category: 'Guide',
+    readTime: '8 min read',
+    slug: 'affiliate-vs-sponsorship-tech-creators',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '63',
     title: "Founder-Led Marketing Plus Creators: A Playbook for Seed-Stage Tech Startups",
     excerpt: "Combine founder-led content with a few well-chosen creators at seed stage: split time and budget, pick nano creators and measure what matters before scaling.",
