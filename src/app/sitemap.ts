@@ -125,6 +125,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     // Blog
     { url: `${baseUrl}/blog`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
+    { url: `${baseUrl}/blog/evaluate-technical-credibility-tech-influencer`, lastModified: new Date('2026-11-30'), changeFrequency: 'monthly', priority: 0.7 },
     { url: `${baseUrl}/blog/creators-get-paid-international-brands`, lastModified: new Date('2026-11-29'), changeFrequency: 'monthly', priority: 0.7 },
     { url: `${baseUrl}/blog/affiliate-vs-sponsorship-tech-creators`, lastModified: new Date('2026-11-29'), changeFrequency: 'monthly', priority: 0.7 },
     { url: `${baseUrl}/blog/founder-led-marketing-plus-creators`, lastModified: new Date('2026-11-28'), changeFrequency: 'monthly', priority: 0.7 },

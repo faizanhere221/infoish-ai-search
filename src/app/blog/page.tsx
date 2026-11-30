@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '66',
+    title: "How to Evaluate the Technical Credibility of a Tech Influencer",
+    excerpt: "Check whether a tech influencer truly understands your category: expertise signals, sample questions, content audits and a short test brief before you commit.",
+    date: '2026-11-30',
+    author: 'Infoishai Team',
+    category: 'Guide',
+    readTime: '8 min read',
+    slug: 'evaluate-technical-credibility-tech-influencer',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '65',
     title: "How Pakistani and Indian Creators Get Paid by International Brands",
     excerpt: "A practical overview of invoicing and receiving payments from international brands as a creator in Pakistan or India: methods, documents and costs to compare.",
