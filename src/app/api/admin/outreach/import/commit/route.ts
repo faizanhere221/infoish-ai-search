@@ -4,7 +4,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logActivity } from '@/lib/activity'
 import { classifyImportRows } from '@/lib/outreach/import'
-import { IMPORT_MAX_ROWS, importOwner } from '@/lib/outreach/rules'
+import { chunkRows, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner } from '@/lib/outreach/rules'
 import { getOutreachCaller, loadAssignDefaults, loadTeam, mapDbError, unauthorized } from '@/lib/outreach/server'
 
 export const dynamic = 'force-dynamic'
@@ -23,10 +23,11 @@ interface SkippedRow {
 }
 
 // POST /api/admin/outreach/import/commit: { lead_type, source, rows }.
-// Re-classifies on the server, then sends every "new" row to
-// outreach_import() in one transaction. Duplicates, DNC hits and invalid
-// rows are skipped and listed in `skipped`; only an unexpected database
-// error rolls the whole import back.
+// Re-classifies on the server, then sends the "new" rows to
+// outreach_import() in batches of IMPORT_BATCH_SIZE, each its own
+// transaction. Duplicates, DNC hits and invalid rows are skipped and listed
+// in `skipped`; a failed batch stops the import (`stopped`), keeps the
+// batches before it and lists its rows and the rest as not imported.
 export async function POST(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -67,23 +68,36 @@ export async function POST(request: NextRequest) {
       toInsert.push({ ...c.lead, owner_user_id: owner, _row: c.row })
     }
 
+    // IMPORT_BATCH_SIZE rows per call, each its own transaction (the page
+    // also sends 200-row batches). A failed call stops here: calls before
+    // it stay imported, its rows and the rest are listed as not imported.
     let inserted = 0
-    if (toInsert.length > 0) {
+    let stopped = false
+    const batches = chunkRows(toInsert, IMPORT_BATCH_SIZE)
+    for (let i = 0; i < batches.length; i++) {
       const { data, error } = await supabase.rpc('outreach_import', {
         p_lead_type: lead_type,
-        p_rows: toInsert,
+        p_rows: batches[i],
         p_source: source,
       })
       if (error) {
         const mapped = mapDbError(error)
-        if (mapped && mapped.code !== 'outreach_duplicate') {
-          return NextResponse.json({ error: `${mapped.message} Nothing was imported.` }, { status: mapped.status })
+        const known = mapped && mapped.code !== 'outreach_duplicate'
+        if (!known || mapped.code === 'outreach_timeout') {
+          captureError(error, { route: 'POST /api/admin/outreach/import/commit', rows: batches[i].length, batch: i })
         }
-        captureError(error, { route: 'POST /api/admin/outreach/import/commit', rows: toInsert.length })
-        return NextResponse.json({ error: 'Import failed and was rolled back. Nothing was imported.' }, { status: 500 })
+        const reason = known ? mapped.message : `The database refused this batch (${error.code ?? 'unknown error'}).`
+        if (i === 0) {
+          return NextResponse.json({ error: `${reason} Nothing was imported.`, code: mapped?.code ?? null }, { status: known ? mapped.status : 500 })
+        }
+        for (const r of batches.slice(i).flat()) {
+          skipped.push({ row: typeof r._row === 'number' ? r._row : null, reason: `Not imported: ${reason}` })
+        }
+        stopped = true
+        break
       }
       const result = data as { inserted: number; skipped: { row: number | null; reason: string; lead_id?: string | null; key?: string }[] }
-      inserted = result.inserted
+      inserted += result.inserted
       for (const s of result.skipped ?? []) {
         skipped.push({
           row: s.row,
@@ -101,7 +115,7 @@ export async function POST(request: NextRequest) {
     })
 
     skipped.sort((a, b) => (a.row ?? 0) - (b.row ?? 0))
-    return NextResponse.json({ message: `${inserted} leads imported`, inserted, skipped })
+    return NextResponse.json({ message: `${inserted} leads imported`, inserted, skipped, stopped })
   } catch (err) {
     captureError(err, { route: 'POST /api/admin/outreach/import/commit' })
     return NextResponse.json({ error: 'Import failed. Nothing was imported.' }, { status: 500 })

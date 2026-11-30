@@ -196,6 +196,11 @@ export function mapDbError(error: { message?: string; code?: string; details?: s
   if (error.code === '23514') {
     return { status: 400, message: 'A value is out of range. Check the fields and try again.', code: 'outreach_check', detail: null }
   }
+  // Statement timeout: the call ran too long and Postgres cancelled it,
+  // so nothing in it was saved. Imports send 200-row batches to avoid it.
+  if (error.code === '57014') {
+    return { status: 503, message: 'The database took too long on this batch (statement timeout), so nothing in it was saved. Try again with fewer rows.', code: 'outreach_timeout', detail: null }
+  }
   if (error.code === '23505' || error.message === 'outreach_duplicate') {
     return { status: 409, message: 'A lead with this email, URL or domain already exists.', code: 'outreach_duplicate', detail: error.details ?? null }
   }

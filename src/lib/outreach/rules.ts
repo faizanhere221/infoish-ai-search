@@ -67,6 +67,10 @@ export const FOLLOW_UP_AFTER_DAYS = 4
 export const NO_REPLY_AFTER_DAYS = 7
 export const UNDO_WINDOW_MS = 10 * 60 * 1000
 export const IMPORT_MAX_ROWS = 5000
+// Rows per import call. Each batch is its own request and transaction, so a
+// big file never runs into the database statement timeout (a 1,174-row
+// Apollo file did as one call).
+export const IMPORT_BATCH_SIZE = 200
 export const MAILBOX_MAX_LIMIT = 40
 export const PERSONAL_MAILBOX_DEFAULT_LIMIT = 30
 export const MAILBOX_WARN_RATIO = 0.8
@@ -1245,6 +1249,97 @@ export function cleanApolloRow(input: Partial<Record<keyof ApolloRow, unknown>>)
   if (!row.email && !row.linkedin && !row.first_name && !row.last_name) {errors.push('Needs a name, email or LinkedIn for the contact')}
   if (!row.company && row.domain) {row.company = row.domain}
   return { row, errors }
+}
+
+// Lists an Apollo import puts the brands it creates on. Existing brands keep
+// their own list. Before outreach_import_batches_migration.sql only 'apollo'.
+export const APOLLO_IMPORT_LISTS = ['apollo', 'yc', 'sponsor', 'manual'] as const
+export type ApolloImportList = (typeof APOLLO_IMPORT_LISTS)[number]
+export const APOLLO_IMPORT_LIST_LABELS: Record<ApolloImportList, string> = {
+  apollo: 'Apollo', yc: 'YC', sponsor: 'Sponsor brands', manual: 'Manual',
+}
+
+// ─── Import batches ──────────────────────────────────────────────────────────
+
+export function chunkRows<T>(rows: T[], size: number = IMPORT_BATCH_SIZE): T[][] {
+  const n = Math.max(1, Math.floor(size))
+  const out: T[][] = []
+  for (let i = 0; i < rows.length; i += n) {out.push(rows.slice(i, i + n))}
+  return out
+}
+
+export type BatchOutcome<R> = { ok: true; value: R } | { ok: false; reason: string }
+
+export interface BatchRun<T, R> {
+  results: R[]
+  // Rows sent in batches that succeeded.
+  done: number
+  // The batch that failed and every row after it (never sent), or null.
+  failed: { rows: T[]; reason: string } | null
+}
+
+// Sends rows in batches, one after the other. onProgress(upTo, total) runs
+// before each batch ("Importing 400 of 1,174"). The first failed batch
+// stops the run: batches before it stay imported, and `failed` lists its
+// rows plus the rest, with the reason.
+export async function runInBatches<T, R>(
+  rows: T[],
+  send: (batch: T[], index: number) => Promise<BatchOutcome<R>>,
+  onProgress?: (upTo: number, total: number) => void,
+  size: number = IMPORT_BATCH_SIZE,
+): Promise<BatchRun<T, R>> {
+  const batches = chunkRows(rows, size)
+  const results: R[] = []
+  let done = 0
+  for (let i = 0; i < batches.length; i++) {
+    onProgress?.(done + batches[i].length, rows.length)
+    let outcome: BatchOutcome<R>
+    try {
+      outcome = await send(batches[i], i)
+    } catch {
+      outcome = { ok: false, reason: 'The connection dropped during this batch.' }
+    }
+    if (!outcome.ok) {
+      return { results, done, failed: { rows: batches.slice(i).flat(), reason: outcome.reason } }
+    }
+    results.push(outcome.value)
+    done += batches[i].length
+  }
+  return { results, done, failed: null }
+}
+
+export interface ApolloReport {
+  existing: { lead_id: string; company: string | null; contacts: number }[]
+  created: { lead_id: string; company: string | null; contacts: number }[]
+  duplicates: { row: number; email: string | null; lead_id?: string | null; same_as_row?: number; removed?: boolean; fingerprint?: boolean; key?: string }[]
+  dnc: { row: number; key: string }[]
+  errors: { row: number; reason: string }[]
+}
+
+export function emptyApolloReport(): ApolloReport {
+  return { existing: [], created: [], duplicates: [], dnc: [], errors: [] }
+}
+
+// Two batch reports as one: contacts per existing brand add up (a later
+// batch also reaches brands an earlier one created), rows stay in order.
+export function mergeApolloReports(a: ApolloReport, b: ApolloReport): ApolloReport {
+  const created = new Map(a.created.map((x) => [x.lead_id, { ...x }]))
+  const existing = new Map(a.existing.map((x) => [x.lead_id, { ...x }]))
+  for (const x of b.existing) {
+    const own = created.get(x.lead_id)
+    if (own) {own.contacts = Number(own.contacts) + Number(x.contacts); continue}
+    const prev = existing.get(x.lead_id)
+    existing.set(x.lead_id, prev ? { ...prev, contacts: Number(prev.contacts) + Number(x.contacts) } : { ...x })
+  }
+  for (const x of b.created) {created.set(x.lead_id, { ...x })}
+  const byRow = <X extends { row: number }>(xs: X[]) => [...xs].sort((p, q) => p.row - q.row)
+  return {
+    existing: [...existing.values()],
+    created: [...created.values()],
+    duplicates: byRow([...a.duplicates, ...(b.duplicates ?? [])]),
+    dnc: byRow([...a.dnc, ...(b.dnc ?? [])]),
+    errors: byRow([...a.errors, ...(b.errors ?? [])]),
+  }
 }
 
 // "Previously removed contact of B-0012" / "Previously deleted: C-0123" for a

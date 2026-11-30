@@ -32,13 +32,21 @@ export interface OutreachFeatures {
   // outreach_purge_migration.sql (version 8): super admins permanently
   // delete soft-deleted brands so they import again
   purge: boolean
+  // outreach_import_batches_migration.sql (version 11): Apollo import list
+  // choice, fingerprints in the preview, one bad row never fails the batch
+  importBatches: boolean
 }
 
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11,
   }
+}
+
+export const NEEDS_IMPORT_BATCHES_MIGRATION = {
+  error: 'Run supabase/outreach_import_batches_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_PURGE_MIGRATION = {

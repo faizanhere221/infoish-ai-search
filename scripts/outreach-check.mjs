@@ -2592,6 +2592,244 @@ async function fingerprintHttpChecks() {
   }
 }
 
+
+// Import batches (outreach_import_batches_migration.sql). A 1,174-row Apollo
+// file hit the statement timeout as one call; imports now go in
+// IMPORT_BATCH_SIZE batches. Pure: header shape of that file, chunking,
+// runInBatches (progress, stop on the first failed batch, the rest listed),
+// mergeApolloReports.
+async function importBatchChecks() {
+  console.log('\nImport batch checks (pure)\n')
+  const H = ['Comapny Name', 'Website', 'Employes size', 'First Name', 'Last Name', 'Tittle', 'Email', 'Linkedin']
+
+  await check('Apollo YC file shape: "Comapny Name", "Employes size", "Tittle" map without any manual change', () => {
+    assert.deepEqual(rules.apolloMapping(H), {
+      'Comapny Name': 'company', Website: 'website', 'Employes size': 'team_size', 'First Name': 'first_name',
+      'Last Name': 'last_name', Tittle: 'title', Email: 'email', Linkedin: 'linkedin',
+    })
+    assert.equal(rules.isApolloHeaders(H), true)
+    const csv = `${H.join(',')}\nAcme,acme.io,11-50,Ann,Lee,CEO,ann@acme.io,linkedin.com/in/ann\n"Beta, Inc",https://beta.dev,1-10,Bo,,CTO,bo@beta.dev,\nAcme,acme.io,11-50,Cy,Ray,COO,cy@acme.io,`
+    const parsed = rules.parseCsv(csv)
+    const m = rules.apolloMapping(parsed[0])
+    const rows = parsed.slice(1).map((cells, i) => rules.mapApolloRow(parsed[0], cells, m, i + 2))
+    assert.deepEqual(rows.map((r) => r.errors), [[], [], []])
+    assert.deepEqual(rows.map((r) => [r.row.company, r.row.domain, r.row.title]), [['Acme', 'acme.io', 'CEO'], ['Beta, Inc', 'beta.dev', 'CTO'], ['Acme', 'acme.io', 'COO']])
+  })
+
+  await check('import batches: 200 rows per batch; 1,174 rows → 5 × 200 + 174', () => {
+    assert.equal(rules.IMPORT_BATCH_SIZE, 200)
+    const sizes = rules.chunkRows(Array.from({ length: 1174 }, (_, i) => i)).map((b) => b.length)
+    assert.deepEqual(sizes, [200, 200, 200, 200, 200, 174])
+    assert.deepEqual(rules.chunkRows([], 200), [])
+    assert.deepEqual(rules.chunkRows([1, 2, 3], 0), [[1], [2], [3]], 'size below 1 counts as 1')
+  })
+
+  await check('runInBatches: progress "400 of 1,174"; the first failed batch stops the run and lists its rows and the rest', async () => {
+    const rows = Array.from({ length: 1174 }, (_, i) => ({ _row: i + 2 }))
+    const progress = []
+    const sent = []
+    const ok = await rules.runInBatches(rows, async (b, i) => { sent.push(i); return { ok: true, value: b.length } }, (u, t) => progress.push(`${u}/${t}`))
+    assert.deepEqual(progress, ['200/1174', '400/1174', '600/1174', '800/1174', '1000/1174', '1174/1174'])
+    assert.equal(ok.done, 1174)
+    assert.equal(ok.failed, null)
+    assert.deepEqual(ok.results, [200, 200, 200, 200, 200, 174])
+
+    sent.length = 0
+    const bad = await rules.runInBatches(rows, async (b, i) => { sent.push(i); return i === 2 ? { ok: false, reason: 'timeout' } : { ok: true, value: b.length } })
+    assert.deepEqual(sent, [0, 1, 2], 'no batch is sent after the failed one')
+    assert.equal(bad.done, 400, 'the two batches before it stay')
+    assert.equal(bad.failed.reason, 'timeout')
+    assert.equal(bad.failed.rows.length, 774)
+    assert.equal(bad.failed.rows[0]._row, 402)
+
+    const thrown = await rules.runInBatches([1, 2, 3], async () => { throw new Error('offline') }, undefined, 2)
+    assert.equal(thrown.done, 0)
+    assert.equal(thrown.failed.rows.length, 3)
+    assert.match(thrown.failed.reason, /connection/)
+  })
+
+  await check('mergeApolloReports: a later batch reaching a brand an earlier batch created adds to that brand; rows stay in order', () => {
+    const a = { existing: [{ lead_id: 'B-1', company: 'Old', contacts: 1 }], created: [{ lead_id: 'B-9', company: 'New', contacts: 2 }], duplicates: [{ row: 5, email: 'x@y.z' }], dnc: [], errors: [{ row: 9, reason: 'e' }] }
+    const b = { existing: [{ lead_id: 'B-9', company: 'New', contacts: 1 }, { lead_id: 'B-1', company: 'Old', contacts: 2 }], created: [{ lead_id: 'B-10', company: 'Newer', contacts: 1 }], duplicates: [{ row: 3, email: 'q@y.z' }], dnc: [{ row: 4, key: 'domain:d.io' }], errors: [] }
+    const m = rules.mergeApolloReports(a, b)
+    assert.deepEqual(m.created, [{ lead_id: 'B-9', company: 'New', contacts: 3 }, { lead_id: 'B-10', company: 'Newer', contacts: 1 }])
+    assert.deepEqual(m.existing, [{ lead_id: 'B-1', company: 'Old', contacts: 3 }])
+    assert.deepEqual(m.duplicates.map((d) => d.row), [3, 5])
+    assert.equal(m.dnc.length, 1)
+    assert.deepEqual(rules.mergeApolloReports(rules.emptyApolloReport(), rules.emptyApolloReport()), rules.emptyApolloReport())
+  })
+
+  await check('Apollo import lists: apollo (default), yc, sponsor, manual', () => {
+    assert.deepEqual([...rules.APOLLO_IMPORT_LISTS], ['apollo', 'yc', 'sponsor', 'manual'])
+  })
+}
+
+// 1,000+ synthetic rows (fake .example emails) through the same routes and
+// batches the import page uses, with per-batch timings. Apollo file (YC
+// header shape, list yc, two contacts per company, a repeated email in a
+// later batch, a do-not-contact domain, a fingerprinted email) and a
+// 1,000-row brand file through /import/commit. Needs SUPER_ADMIN_TOKEN; the
+// fingerprint row needs the service-role key in .env.local. WRITES DATA:
+// test brands (purged after), one DNC domain and one planted hash (removed).
+async function importBatchesHttpChecks() {
+  const fileEnv = { ...loadEnvFile(path.join(REPO_ROOT, '.env.local')), ...loadEnvFile(path.join(REPO_ROOT, '.env.test.local')) }
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  console.log(`\nImport batch HTTP checks against ${BASE_URL} (writes data)\n`)
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  if (!SUPER) {
+    skip('import batch checks', 'SUPER_ADMIN_TOKEN not set in .env.test.local')
+    return
+  }
+  const sup = async (method, urlPath, body) => {
+    const res = await fetch(`${BASE_URL}${urlPath}`, {
+      method, headers: { Cookie: `auth_token=${SUPER}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    let json = null
+    try { json = await res.json() } catch { /* empty */ }
+    return { status: res.status, json }
+  }
+  const ping = await sup('GET', '/api/admin/outreach/dashboard').catch(() => null)
+  if (!ping) {
+    skip('import batch checks', `no server at ${BASE_URL}; start the dev server first`)
+    return
+  }
+  if (ping.status === 401 || ping.status === 403) {
+    skip('import batch checks', `SUPER_ADMIN_TOKEN was refused (${ping.status}); put a fresh super admin auth_token cookie in .env.test.local`)
+    return
+  }
+  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
+  const key = getEnv('SUPABASE_SERVICE_ROLE_KEY')
+  let db = null
+  let version = 0
+  if (url && key) {
+    const { createClient } = await import('@supabase/supabase-js')
+    db = createClient(url, key, { auth: { persistSession: false } })
+    version = Number((await db.rpc('outreach_schema_version')).data) || 0
+  }
+  const v11 = version >= 11
+  if (!v11) {console.log(`  (schema ${version || 'unknown'}: list choice and fingerprint preview checks need outreach_import_batches_migration.sql)`)}
+  const { createHash } = await import('node:crypto')
+  const sha = (v) => createHash('sha256').update(v, 'utf8').digest('hex')
+
+  const tag = `oib${Date.now()}`
+  const apolloSource = `yc_apollo_${tag}.csv`
+  const brandSource = `yc_brands_new_${tag}.csv`
+  const dncDomain = `${tag}-dnc.example`
+  const printEmail = `gone@${tag}-print.example`
+  let dncId = null
+  let planted = false
+  const N = 1050
+  const timings = (label, ms) => console.log(`    ${label}: ${ms.map((t) => `${t} ms`).join(', ')}`)
+
+  try {
+    // DNC domain and a fingerprinted email, so those rows are skipped per row.
+    const d = await sup('POST', '/api/admin/outreach/dnc', { key_type: 'domain', value: dncDomain, reason: 'other' })
+    if (d.status === 201) {dncId = d.json.entry.id}
+    if (db && v11) {
+      const { error } = await db.from('outreach_key_hashes').insert({ key_type: 'email', key_hash: sha(printEmail), lead_type: 'brand', expires_at: new Date(Date.now() + 86_400_000).toISOString() })
+      planted = !error
+    }
+
+    // The CSV: exact YC/Apollo headers, typos included, mapped like the page.
+    const H = ['Comapny Name', 'Website', 'Employes size', 'First Name', 'Last Name', 'Tittle', 'Email', 'Linkedin']
+    const lines = [H.join(',')]
+    for (let i = 0; i < N; i++) {
+      const co = `co${Math.floor(i / 2)}`
+      let email = `p${i}@${tag}-${co}.example`
+      let site = `${tag}-${co}.example`
+      if (i === 700) {email = `p1@${tag}-co0.example`} // same email as row 3, in a later batch
+      if (i === 900) {site = dncDomain; email = `x@${dncDomain}`}
+      if (i === 950 && planted) {site = `${tag}-print.example`; email = printEmail}
+      lines.push([`${tag} ${co}`, site, '11-50', `F${i}`, `L${i}`, 'CEO', email, ''].join(','))
+    }
+    const parsed = rules.parseCsv(lines.join('\n'))
+    const mapping = rules.apolloMapping(parsed[0])
+    const rows = parsed.slice(1).map((cells, i) => rules.mapApolloRow(parsed[0], cells, mapping, i + 2).row)
+    const body = (batch, commit) => ({ source: apolloSource, rows: batch, owner_user_id: null, owner_set: true, commit, ...(v11 ? { list: 'yc' } : {}) })
+
+    let preview = null
+    await check(`Apollo preview of ${N.toLocaleString()} rows (one call) counts the repeat, DNC and fingerprint rows`, async () => {
+      const t0 = Date.now()
+      preview = await sup('POST', '/api/admin/outreach/import/apollo', body(rows, false))
+      console.log(`    preview: ${Date.now() - t0} ms`)
+      assert.equal(preview.status, 200, JSON.stringify(preview.json))
+      const r = preview.json.report
+      assert.ok(r.duplicates.some((x) => x.row === 702 && x.same_as_row === 3), 'row 702 repeats row 3')
+      assert.ok(r.dnc.some((x) => x.row === 902), 'row 902 is on the do-not-contact list')
+      if (planted) {assert.ok(r.duplicates.some((x) => x.row === 952 && x.fingerprint), 'row 952 is fingerprinted')}
+      assert.equal(r.errors.length, 0, JSON.stringify(r.errors.slice(0, 3)))
+    })
+
+    await check(`Apollo commit of ${N.toLocaleString()} rows in 200-row batches: every batch answers 200, per-row skips never fail a batch`, async () => {
+      const ms = []
+      const run = await rules.runInBatches(rows, async (batch) => {
+        const t0 = Date.now()
+        const r = await sup('POST', '/api/admin/outreach/import/apollo', body(batch, true))
+        ms.push(Date.now() - t0)
+        return r.status === 200 ? { ok: true, value: r.json } : { ok: false, reason: `${r.status} ${r.json?.error}` }
+      })
+      timings('Apollo batches', ms)
+      assert.ok(!run.failed, `stopped after ${run.done} rows: ${run.failed?.reason}`)
+      const merged = run.results.reduce((acc, x) => rules.mergeApolloReports(acc, x.report), rules.emptyApolloReport())
+      const added = [...merged.existing, ...merged.created].reduce((n, b) => n + Number(b.contacts), 0)
+      const skippedRows = 1 + (dncId ? 1 : 0) + (planted ? 1 : 0)
+      assert.equal(added, N - skippedRows, `contacts added (skips: ${JSON.stringify({ dup: merged.duplicates.length, dnc: merged.dnc.length, err: merged.errors })})`)
+      assert.ok(merged.duplicates.some((x) => x.row === 702), 'the repeat in a later batch is a duplicate of the saved contact')
+      if (dncId) {assert.ok(merged.dnc.some((x) => x.row === 902))}
+      if (planted) {assert.ok(merged.duplicates.some((x) => x.row === 952 && x.fingerprint))}
+      assert.equal(run.results.reduce((n, x) => n + (x.not_imported?.length ?? 0), 0), 0)
+    })
+
+    if (v11) {
+      await check('Apollo import: new brands go on the chosen list (yc); a bad list is refused', async () => {
+        const { data } = await db.from('outreach_brands').select('list').eq('source', apolloSource).limit(2000)
+        assert.ok((data ?? []).length > 500, `brands created: ${(data ?? []).length}`)
+        assert.ok(data.every((b) => b.list === 'yc'), JSON.stringify([...new Set(data.map((b) => b.list))]))
+        const bad = await sup('POST', '/api/admin/outreach/import/apollo', { ...body(rows.slice(0, 1), false), list: 'nope' })
+        assert.equal(bad.status, 400)
+      })
+    }
+
+    await check('brand file of 1,000 rows through /import/commit in 200-row batches', async () => {
+      const leads = Array.from({ length: 1000 }, (_, i) => ({ _row: i + 2, company: `${tag} file ${i}`, domain: `${tag}-file-${i}.example`, website: `https://${tag}-file-${i}.example`, owner_user_id: null, owner_set: true }))
+      const ms = []
+      const run = await rules.runInBatches(leads, async (batch) => {
+        const t0 = Date.now()
+        const r = await sup('POST', '/api/admin/outreach/import/commit', { lead_type: 'brand', source: brandSource, rows: batch })
+        ms.push(Date.now() - t0)
+        return r.status === 200 ? { ok: true, value: r.json } : { ok: false, reason: `${r.status} ${r.json?.error}` }
+      })
+      timings('brand file batches', ms)
+      assert.ok(!run.failed, `stopped after ${run.done} rows: ${run.failed?.reason}`)
+      assert.equal(run.results.reduce((n, x) => n + x.inserted, 0), 1000)
+      assert.ok(run.results.every((x) => x.stopped === false))
+    })
+  } finally {
+    if (planted) {await db.from('outreach_key_hashes').delete().eq('key_hash', sha(printEmail))}
+    if (dncId) {await sup('DELETE', `/api/admin/outreach/dnc/${dncId}`, { reason: 'outreach-check cleanup' })}
+    // Purge every test brand (re-import purge, no fingerprints), 200 ids per request.
+    let purged = 0
+    for (const source of [apolloSource, brandSource]) {
+      const ids = []
+      if (db) {
+        const { data } = await db.from('outreach_brands').select('lead_id').eq('source', source).limit(5000)
+        ids.push(...(data ?? []).map((b) => b.lead_id))
+      } else {
+        const r = await sup('GET', `/api/admin/outreach/leads/brands?q=${encodeURIComponent(tag)}&limit=200&ids=1`)
+        ids.push(...(r.json?.ids ?? []))
+      }
+      for (const chunk of rules.chunkRows(ids, 200)) {
+        await sup('POST', '/api/admin/outreach/leads/brands/delete', { lead_ids: chunk })
+        const p = await sup('POST', '/api/admin/outreach/leads/brands/purge', { lead_ids: chunk, commit: true })
+        purged += p.json?.purge?.brands ?? 0
+      }
+    }
+    console.log(`\nCleanup: ${purged} test brands purged${dncId ? ', DNC domain removed' : ''}${planted ? ', planted hash removed' : ''}.`)
+  }
+}
+
 // Team membership never depends on, or changes, a brand / creator account.
 // Needs SUPER_ADMIN_TOKEN plus TEST_TEAM_BRAND_EMAIL / TEST_TEAM_BRAND_PASSWORD:
 // a DISPOSABLE brand account with a completed brand profile, role 'user',
@@ -2752,6 +2990,7 @@ await databaseChecks()
 await contactsListsChecks()
 await followUpChecks()
 await assignmentChecks()
+await importBatchChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
@@ -2765,6 +3004,7 @@ if (args.includes('--http')) {
   await purgeHttpChecks()
   await retentionV2HttpChecks()
   await fingerprintHttpChecks()
+  await importBatchesHttpChecks()
   await teamPromotionHttpChecks()
 }
 

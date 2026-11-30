@@ -7,7 +7,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { PLATFORMS } from '@/utils/constants'
 import {
   BRAND_IMPORT_FIELDS, CREATOR_IMPORT_FIELDS, defaultMapping, detectFileType, EXTRA, headerKey, IGNORED_COLUMNS,
-  IMPORT_FILE_TYPES, IMPORT_MAX_ROWS, isApolloHeaders, isSpreadsheetFile, mapRow, parseCsv, ruleOwner,
+  IMPORT_BATCH_SIZE, IMPORT_FILE_TYPES, IMPORT_MAX_ROWS, isApolloHeaders, isSpreadsheetFile, mapRow, parseCsv, ruleOwner, runInBatches,
   type ImportFileType, type ImportLead, type ImportMapping,
 } from '@/lib/outreach/rules'
 import type { DuplicateMatch } from '@/lib/outreach/types'
@@ -27,6 +27,9 @@ interface PreviewRow {
 interface CommitResult {
   inserted: number
   skipped: { row: number | null; reason: string; lead_id?: string | null }[]
+  // Set when a batch failed: why, and how many rows it left out.
+  stoppedReason?: string
+  notImported?: number
 }
 
 // The old browser-only Faizan / VA owner pickers were saved here; the Team
@@ -85,6 +88,7 @@ export default function OutreachImportPage() {
   const [view, setView] = useState<RowStatus | 'all'>('all')
   const [viewOffset, setViewOffset] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<{ upTo: number; total: number } | null>(null)
   const [result, setResult] = useState<CommitResult | null>(null)
   const [fileError, setFileError] = useState('')
   // Apollo contacts exports are recognised by their headers, whatever the file name.
@@ -205,22 +209,41 @@ export default function OutreachImportPage() {
     const newRows = new Set(preview.filter((r) => r.status === 'new').map((r) => r.row))
     // owner_set: the preview's choice is final, Unassigned included.
     const rows = mapped.filter((l) => newRows.has(l._row)).map((l) => ({ ...l, owner_user_id: owners[l._row] || null, owner_set: true }))
-    const res = await fetch('/api/admin/outreach/import/commit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lead_type: leadType, source: fileName || 'csv import', rows }),
-    })
-    const data = await readJson<CommitResult>(res)
+    // IMPORT_BATCH_SIZE rows per request, one after the other. A failed
+    // batch stops the run; the batches before it stay imported.
+    type BatchResult = { inserted: number; skipped: CommitResult['skipped']; stopped?: boolean }
+    const run = await runInBatches<(typeof rows)[number], BatchResult>(
+      rows,
+      async (batch) => {
+        const res = await fetch('/api/admin/outreach/import/commit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lead_type: leadType, source: fileName || 'csv import', rows: batch }),
+        })
+        const data = await readJson<BatchResult>(res)
+        return res.ok ? { ok: true, value: data } : { ok: false, reason: data.error ?? `Import failed (HTTP ${res.status}).` }
+      },
+      (upTo, total) => setProgress({ upTo, total }),
+    )
     setBusy(false)
-    if (!res.ok) {
-      toast('error', data.error ?? 'Import failed. Nothing was imported.')
-      return
-    }
+    setProgress(null)
+    const inserted = run.results.reduce((n, r) => n + r.inserted, 0)
+    const batchSkips = run.results.flatMap((r) => r.skipped)
+    const notImported = (run.failed?.rows ?? []).map((l) => ({ row: l._row, reason: `Not imported: ${run.failed?.reason ?? ''}`, lead_id: null }))
     // Rows skipped at preview (duplicates, DNC, errors) are reported too.
     const previewSkips = preview.filter((r) => r.status !== 'new').map((r) => ({ row: r.row, reason: r.reasons.join('; '), lead_id: r.match?.lead_id ?? null }))
-    setResult({ inserted: data.inserted, skipped: [...previewSkips, ...data.skipped].sort((a, b) => (a.row ?? 0) - (b.row ?? 0)) })
-    toast('success', `${data.inserted} leads imported`)
-    bump()
+    setResult({
+      inserted,
+      skipped: [...previewSkips, ...batchSkips, ...notImported].sort((a, b) => (a.row ?? 0) - (b.row ?? 0)),
+      stoppedReason: run.failed?.reason,
+      notImported: notImported.length,
+    })
+    if (run.failed) {
+      toast('error', inserted > 0 ? `${inserted} leads imported, then a batch failed: ${run.failed.reason}` : run.failed.reason)
+    } else {
+      toast('success', `${inserted} leads imported`)
+    }
+    if (inserted > 0) {bump()}
   }
 
   const visible = (preview ?? []).filter((r) => view === 'all' || r.status === view)
@@ -336,7 +359,8 @@ export default function OutreachImportPage() {
           title="3. Preview"
           actions={
             <button onClick={runCommit} disabled={busy || counts.new === 0 || !!result} className={buttonClass}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Import {counts.new.toLocaleString()} new
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {progress ? `Importing ${progress.upTo.toLocaleString()} of ${progress.total.toLocaleString()}` : `Import ${counts.new.toLocaleString()} new`}
             </button>
           }
         >
@@ -348,7 +372,7 @@ export default function OutreachImportPage() {
               </button>
             ))}
           </div>
-          <p className="mb-3 text-xs text-slate-500">Duplicates, do-not-contact rows and errors are skipped. Every new row goes in as one import; nothing is saved if the import fails.</p>
+          <p className="mb-3 text-xs text-slate-500">Duplicates, do-not-contact rows and errors are skipped. New rows go in batches of {IMPORT_BATCH_SIZE}. If a batch fails, the batches before it stay imported and the result lists the rows left out.</p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -419,6 +443,12 @@ export default function OutreachImportPage() {
       {result && (
         <Card title="Result">
           <p className="text-sm text-white">{result.inserted.toLocaleString()} leads imported. {result.skipped.length.toLocaleString()} rows skipped.</p>
+          {result.stoppedReason && (
+            <p className="mt-2 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">
+              A batch failed, so {(result.notImported ?? 0).toLocaleString()} rows were not imported: {result.stoppedReason} The rows before it are saved.
+              Import the same file again to add the rest. Rows already imported show as duplicates.
+            </p>
+          )}
           {result.skipped.length > 0 && (
             <ul className="mt-3 max-h-80 space-y-1 overflow-y-auto text-xs text-slate-400">
               {result.skipped.map((s, i) => (

@@ -4,18 +4,12 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Loader2 } from 'lucide-react'
 import {
-  APOLLO_FIELD_LABELS, APOLLO_FIELDS, apolloMapping, IMPORT_MAX_ROWS, mapApolloRow, type ApolloField,
+  APOLLO_FIELD_LABELS, APOLLO_FIELDS, APOLLO_IMPORT_LIST_LABELS, APOLLO_IMPORT_LISTS, apolloMapping, emptyApolloReport,
+  IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, mapApolloRow, mergeApolloReports, runInBatches,
+  type ApolloField, type ApolloImportList, type ApolloReport, type ApolloRow,
 } from '@/lib/outreach/rules'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, Card, selectClass } from '@/components/admin/outreach/ui'
-
-interface Report {
-  existing: { lead_id: string; company: string | null; contacts: number }[]
-  created: { lead_id: string; company: string | null; contacts: number }[]
-  duplicates: { row: number; email: string | null; lead_id?: string | null; same_as_row?: number; removed?: boolean }[]
-  dnc: { row: number; key: string }[]
-  errors: { row: number; reason: string }[]
-}
 
 interface Counts {
   contacts_added: number
@@ -26,10 +20,36 @@ interface Counts {
   errors: number
 }
 
+interface Shown {
+  report: ApolloReport
+  counts: Counts
+  // Rows a failed batch left out, with the reason (commit only).
+  notImported: { row: number; reason: string }[]
+  stoppedReason?: string
+}
+
+function countsOf(report: ApolloReport): Counts {
+  return {
+    contacts_added: [...report.existing, ...report.created].reduce((n, b) => n + Number(b.contacts), 0),
+    existing_brands: report.existing.length,
+    new_brands: report.created.length,
+    duplicates: report.duplicates.length,
+    dnc: report.dnc.length,
+    errors: report.errors.length,
+  }
+}
+
+function duplicateText(d: ApolloReport['duplicates'][number]): string {
+  if (d.fingerprint) {return `${d.email ?? d.key ?? ''}: Previously contacted, removed from the CRM`}
+  return `Duplicate contact ${d.email ?? ''}${d.removed && d.lead_id ? `, previously removed contact of ${d.lead_id}` : d.lead_id ? `, already on ${d.lead_id}` : d.same_as_row ? `, same as row ${d.same_as_row}` : ''}`
+}
+
 // Apollo contacts export (Company Name, Website, Employes size, First Name,
-// Last Name, Tittle, Email, Linkedin). Each row becomes a contact on the
-// brand it matches (domain, then website, then exact company name), filling
-// only empty brand fields; unknown companies become new brands, list Apollo.
+// Last Name, Tittle, Email, Linkedin, typos tolerated). Each row becomes a
+// contact on the brand it matches (domain, then website, then exact company
+// name), filling only empty brand fields; unknown companies become new
+// brands on the chosen list. The preview runs as one call; the import runs
+// in IMPORT_BATCH_SIZE batches with progress.
 export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }: {
   fileName: string
   headers: string[]
@@ -40,57 +60,95 @@ export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }
   const { team, toast, bump } = useOutreach()
   const [mapping, setMapping] = useState<Record<string, ApolloField | ''>>(() => apolloMapping(headers))
   const [owner, setOwner] = useState(defaultOwner)
-  const [preview, setPreview] = useState<{ report: Report; counts: Counts } | null>(null)
-  const [done, setDone] = useState<{ report: Report; counts: Counts } | null>(null)
+  const [list, setList] = useState<ApolloImportList>(() => (/^yc[_-]/i.test(fileName) ? 'yc' : 'apollo'))
+  const [preview, setPreview] = useState<Shown | null>(null)
+  const [done, setDone] = useState<Shown | null>(null)
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<{ upTo: number; total: number } | null>(null)
 
   const mapped = useMemo(() => rows.map((cells, i) => mapApolloRow(headers, cells, mapping, i + 2)), [rows, headers, mapping])
   const localErrors = mapped.filter((m) => m.errors.length > 0)
+  const validRows = mapped.filter((m) => m.errors.length === 0).map((m) => m.row)
 
-  const run = async (commit: boolean) => {
-    if (rows.length > IMPORT_MAX_ROWS) {
-      toast('error', `Import up to ${IMPORT_MAX_ROWS.toLocaleString()} rows at a time.`)
-      return
-    }
-    setBusy(true)
+  const send = async (batch: ApolloRow[], commit: boolean) => {
     const res = await fetch('/api/admin/outreach/import/apollo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         source: fileName || 'apollo import',
-        rows: mapped.filter((m) => m.errors.length === 0).map((m) => m.row),
+        rows: batch,
         owner_user_id: owner || null,
         owner_set: true, // the picker's choice is final, Unassigned included
+        list,
         commit,
       }),
     })
-    const data = await readJson<{ message: string; report: Report; counts: Counts }>(res)
-    setBusy(false)
-    if (!res.ok) {
-      toast('error', data.error ?? (commit ? 'Import failed. Nothing was imported.' : 'Preview failed'))
+    const data = await readJson<{ message: string; report: ApolloReport; not_imported?: { row: number; reason: string }[] }>(res)
+    return { res, data }
+  }
+
+  // Rows the browser already rejected are part of the report too.
+  const withLocalErrors = (report: ApolloReport): ApolloReport => ({
+    ...report,
+    errors: [...localErrors.map((m) => ({ row: m.row._row, reason: m.errors.join('; ') })), ...report.errors].sort((a, b) => a.row - b.row),
+  })
+
+  const runPreview = async () => {
+    if (rows.length > IMPORT_MAX_ROWS) {
+      toast('error', `Import up to ${IMPORT_MAX_ROWS.toLocaleString()} rows at a time.`)
       return
     }
-    // Rows the browser already rejected are part of the report too.
-    const report = { ...data.report, errors: [...localErrors.map((m) => ({ row: m.row._row, reason: m.errors.join('; ') })), ...data.report.errors].sort((a, b) => a.row - b.row) }
-    const counts = { ...data.counts, errors: report.errors.length }
-    if (commit) {
-      setDone({ report, counts })
-      setPreview(null)
-      toast('success', data.message)
-      bump()
-    } else {
-      setPreview({ report, counts })
+    setBusy(true)
+    const { res, data } = validRows.length > 0 ? await send(validRows, false) : { res: null, data: null }
+    setBusy(false)
+    if (res && !res.ok) {
+      toast('error', data?.error ?? 'Preview failed')
+      return
     }
+    const report = withLocalErrors(data?.report ?? emptyApolloReport())
+    setPreview({ report, counts: countsOf(report), notImported: [] })
+  }
+
+  const runCommit = async () => {
+    setBusy(true)
+    const run = await runInBatches<ApolloRow, { report: ApolloReport; notImported: { row: number; reason: string }[] }>(
+      validRows,
+      async (batch) => {
+        const { res, data } = await send(batch, true)
+        return res.ok
+          ? { ok: true, value: { report: data.report, notImported: data.not_imported ?? [] } }
+          : { ok: false, reason: data.error ?? `Import failed (HTTP ${res.status}).` }
+      },
+      (upTo, total) => setProgress({ upTo, total }),
+      IMPORT_BATCH_SIZE,
+    )
+    setBusy(false)
+    setProgress(null)
+    const merged = withLocalErrors(run.results.reduce((acc, r) => mergeApolloReports(acc, r.report), emptyApolloReport()))
+    const notImported = [
+      ...run.results.flatMap((r) => r.notImported),
+      ...(run.failed?.rows ?? []).map((r) => ({ row: r._row, reason: `Not imported: ${run.failed?.reason ?? ''}` })),
+    ].sort((a, b) => a.row - b.row)
+    const counts = countsOf(merged)
+    setDone({ report: merged, counts, notImported, stoppedReason: run.failed?.reason })
+    setPreview(null)
+    if (run.failed) {
+      toast('error', counts.contacts_added > 0 ? `${counts.contacts_added} contacts imported, then a batch failed: ${run.failed.reason}` : run.failed.reason)
+    } else {
+      toast('success', `${counts.contacts_added} contacts imported, ${counts.new_brands} new brands`)
+    }
+    if (counts.contacts_added > 0) {bump()}
   }
 
   const shown = done ?? preview
+  const skippedCount = shown ? shown.report.duplicates.length + shown.report.dnc.length + shown.report.errors.length + shown.notImported.length : 0
 
   return (
     <>
       <Card title="2. Apollo contacts: check the columns">
         <p className="mb-3 text-sm text-slate-400">
           Detected an Apollo export. Each row adds a contact to the brand with the same domain, website or company name, and fills only
-          empty brand fields. Companies not found become new brands on the Apollo list.
+          empty brand fields. Companies not found become new brands on the list you pick below.
         </p>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {headers.map((h) => (
@@ -105,19 +163,30 @@ export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }
           ))}
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-slate-300">
+          <span>List for new brands</span>
+          <select value={list} onChange={(e) => { setList(e.target.value as ApolloImportList); setPreview(null) }} disabled={!!done} className={selectClass}>
+            {APOLLO_IMPORT_LISTS.map((l) => <option key={l} value={l}>{APOLLO_IMPORT_LIST_LABELS[l]}</option>)}
+          </select>
           <span>Owner of new brands</span>
           <select value={owner} onChange={(e) => setOwner(e.target.value)} disabled={isMember} className={`${selectClass} disabled:opacity-70`}>
             <option value="">{isMember ? 'Me' : 'Unassigned'}</option>
             {team.map((t) => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
           </select>
-          <button disabled={busy} onClick={() => void run(false)} className={buttonClass}>
+          <button disabled={busy} onClick={() => void runPreview()} className={buttonClass}>
             {busy && !preview ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Preview {rows.length.toLocaleString()} rows
           </button>
         </div>
+        <p className="mt-2 text-xs text-slate-500">Existing brands keep their own list.</p>
       </Card>
 
       {shown && (
         <Card title={done ? '4. Imported' : '3. Preview'}>
+          {shown.stoppedReason && (
+            <p className="mb-3 rounded-lg border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">
+              A batch failed, so {shown.notImported.length.toLocaleString()} rows were not imported: {shown.stoppedReason} The rows before it are saved.
+              Import the same file again to add the rest. Contacts already imported show as duplicates.
+            </p>
+          )}
           <div className="mb-4 grid gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
             {[
               ['Contacts added', shown.counts.contacts_added, 'text-emerald-300'],
@@ -125,7 +194,7 @@ export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }
               ['New brands', shown.counts.new_brands, 'text-slate-200'],
               ['Duplicate contacts', shown.counts.duplicates, 'text-amber-300'],
               ['Do not contact', shown.counts.dnc, 'text-red-300'],
-              ['Errors', shown.counts.errors, 'text-red-400'],
+              ['Errors', shown.counts.errors + shown.notImported.length, 'text-red-400'],
             ].map(([label, n, cls]) => (
               <div key={label as string} className="rounded-lg border border-slate-800 px-3 py-2">
                 <div className={`text-xl font-semibold ${cls}`}>{Number(n).toLocaleString()}</div>
@@ -149,7 +218,7 @@ export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }
           )}
           {shown.report.created.length > 0 && (
             <details className="mb-3" open={shown.report.created.length <= 20}>
-              <summary className="cursor-pointer text-sm font-medium text-slate-200">New brands ({shown.report.created.length})</summary>
+              <summary className="cursor-pointer text-sm font-medium text-slate-200">New brands ({shown.report.created.length}, list {APOLLO_IMPORT_LIST_LABELS[list]})</summary>
               <ul className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
                 {shown.report.created.map((b) => (
                   <li key={b.lead_id} className="text-slate-300">
@@ -159,24 +228,31 @@ export function ApolloImport({ fileName, headers, rows, defaultOwner, isMember }
               </ul>
             </details>
           )}
-          {(shown.report.duplicates.length > 0 || shown.report.dnc.length > 0 || shown.report.errors.length > 0) && (
-            <details>
-              <summary className="cursor-pointer text-sm font-medium text-slate-200">Skipped rows ({shown.report.duplicates.length + shown.report.dnc.length + shown.report.errors.length})</summary>
+          {skippedCount > 0 && (
+            <details open={shown.notImported.length > 0}>
+              <summary className="cursor-pointer text-sm font-medium text-slate-200">Skipped rows ({skippedCount})</summary>
               <ul className="mt-2 max-h-72 space-y-0.5 overflow-y-auto text-xs text-slate-400">
                 {[
-                  ...shown.report.duplicates.map((d) => ({ row: d.row, text: `Duplicate contact ${d.email ?? ''}${d.removed && d.lead_id ? `, previously removed contact of ${d.lead_id}` : d.lead_id ? `, already on ${d.lead_id}` : d.same_as_row ? `, same as row ${d.same_as_row}` : ''}` })),
+                  ...shown.report.duplicates.map((d) => ({ row: d.row, text: duplicateText(d) })),
                   ...shown.report.dnc.map((d) => ({ row: d.row, text: `Do not contact (${d.key})` })),
                   ...shown.report.errors.map((e) => ({ row: e.row, text: e.reason })),
+                  ...shown.notImported.map((e) => ({ row: e.row, text: e.reason })),
                 ].sort((a, b) => a.row - b.row).map((x, i) => <li key={`${x.row}-${i}`}>Row {x.row}: {x.text}</li>)}
               </ul>
             </details>
           )}
 
           {!done && (
-            <div className="mt-4">
-              <button disabled={busy || shown.counts.contacts_added === 0} onClick={() => void run(true)} className={buttonClass}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null} Import {shown.counts.contacts_added.toLocaleString()} contacts
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button disabled={busy || shown.counts.contacts_added === 0} onClick={() => void runCommit()} className={buttonClass}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {progress
+                  ? `Importing ${progress.upTo.toLocaleString()} of ${progress.total.toLocaleString()}`
+                  : `Import ${shown.counts.contacts_added.toLocaleString()} contacts`}
               </button>
+              <span className="text-xs text-slate-500">
+                Rows go in batches of {IMPORT_BATCH_SIZE}. If a batch fails, the batches before it stay imported.
+              </span>
             </div>
           )}
         </Card>
