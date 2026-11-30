@@ -2926,6 +2926,295 @@ async function importBatchesHttpChecks() {
   }
 }
 
+
+// Partners (outreach_partners_migration.sql). Pure: website key (domain vs
+// shared link hosts), duplicate / DNC keys, field validation, the "Managed
+// by" note, retention exemptions.
+async function partnerChecks() {
+  console.log('\nPartner checks (pure)\n')
+  const constants = await import(tsUrl('src/utils/constants.ts'))
+  const lists = { countries: constants.COUNTRIES.map((c) => c.name), platforms: constants.PLATFORMS.map((p) => p.id), niches: constants.NICHES }
+
+  await check('partner website key: the host for a company site, the full URL on shared link / social hosts', () => {
+    assert.deepEqual(rules.partnerSiteKey('https://www.TalentHouse.in/about/'), { type: 'domain', value: 'talenthouse.in' })
+    assert.deepEqual(rules.partnerSiteKey('linktr.ee/NeerajManager'), { type: 'profile_url', value: 'linktr.ee/neerajmanager' })
+    assert.deepEqual(rules.partnerSiteKey('https://agent.substack.com/p/x'), { type: 'profile_url', value: 'agent.substack.com/p/x' })
+    assert.equal(rules.partnerSiteKey(''), null)
+    assert.notDeepEqual(rules.partnerSiteKey('linktr.ee/a'), rules.partnerSiteKey('linktr.ee/b'), 'two people on linktr.ee never clash')
+  })
+
+  await check('partner keys: email, LinkedIn (profile_url), website; DNC keys add the email domain', () => {
+    const p = { email: 'Raj@TalentHouse.in', linkedin: 'https://www.linkedin.com/in/raj/', website: 'talenthouse.in' }
+    assert.deepEqual(rules.partnerKeys(p), [
+      { type: 'email', value: 'raj@talenthouse.in' },
+      { type: 'profile_url', value: 'linkedin.com/in/raj' },
+      { type: 'domain', value: 'talenthouse.in' },
+    ])
+    assert.ok(rules.partnerDncKeys(p).some((k) => k.type === 'domain' && k.value === 'talenthouse.in'))
+    assert.deepEqual(rules.partnerKeys({}), [])
+  })
+
+  await check('validatePartnerFields: name required on add, lists only from COUNTRIES / PLATFORMS / NICHES, URLs and emails cleaned', () => {
+    const ok = rules.validatePartnerFields({
+      name: 'Raj Mehta', type: 'talent_manager', email: 'RAJ@talenthouse.in', website: 'talenthouse.in',
+      countries: ['India', 'India'], platforms: ['youtube'], niches: ['AI & Machine Learning'], introduced_by: 'C-0042', follow_up_date: '2026-12-01',
+    }, lists, false)
+    assert.deepEqual(ok.errors, {})
+    assert.equal(ok.values.email, 'raj@talenthouse.in')
+    assert.equal(ok.values.website, 'https://talenthouse.in')
+    assert.deepEqual(ok.values.countries, ['India'])
+    assert.ok(rules.validatePartnerFields({}, lists, false).errors.name)
+    assert.deepEqual(rules.validatePartnerFields({ notes: 'x' }, lists, true).errors, {}, 'an edit needs no name')
+    const bad = rules.validatePartnerFields({ name: 'X', type: 'boss', countries: ['Mars'], platforms: ['myspace'], email: 'nope', introduced_by: 'B-1', follow_up_date: 'soon', owner: 'x' }, lists, false)
+    assert.deepEqual(Object.keys(bad.errors).sort(), ['countries', 'email', 'follow_up_date', 'introduced_by', 'owner', 'platforms', 'type'])
+    assert.ok(rules.validatePartnerFields({ name: 'x'.repeat(256) }, lists, false).errors.name)
+  })
+
+  await check('"Managed by" note: only for a partner the viewer does not own, naming its owner', () => {
+    assert.equal(rules.managedByNote([]), null)
+    assert.equal(rules.managedByNote([{ owned_by_me: true, owner_name: 'Ali' }]), null)
+    assert.equal(rules.managedByNote([{ owned_by_me: false, owner_name: 'Faizan' }]), 'This creator has a manager. Check with Faizan before contacting.')
+    assert.match(rules.managedByNote([{ owned_by_me: false, owner_name: null }]), /Check with an admin/)
+  })
+
+  await check('partner statuses and retention: Active partner and Paused are kept past 12 months', () => {
+    assert.deepEqual([...rules.PARTNER_STATUSES], ['new', 'in_contact', 'active', 'paused', 'not_a_fit'])
+    assert.deepEqual([...rules.PARTNER_RETENTION_EXEMPT], ['active', 'paused'])
+    assert.deepEqual([...rules.PARTNER_TYPES], ['agency', 'talent_manager', 'connector'])
+  })
+}
+
+// Partners over HTTP. Needs SUPER_ADMIN_TOKEN; OUTREACH_TOKEN and
+// TEST_OUTREACH_TOKEN_2 (two members) add the access checks; ADMIN_TOKEN adds
+// "plain admins don't delete". WRITES DATA: test partners and creator leads,
+// one DNC domain. Partners are removed for good with the service key when
+// .env.local has it (else soft-deleted), creators soft-deleted.
+async function partnersHttpChecks() {
+  const fileEnv = { ...loadEnvFile(path.join(REPO_ROOT, '.env.local')), ...loadEnvFile(path.join(REPO_ROOT, '.env.test.local')) }
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  console.log(`\nPartner HTTP checks against ${BASE_URL} (writes data)\n`)
+  const tokens = { super: getEnv('SUPER_ADMIN_TOKEN'), admin: getEnv('ADMIN_TOKEN'), m1: getEnv('OUTREACH_TOKEN'), m2: getEnv('TEST_OUTREACH_TOKEN_2') }
+  if (!tokens.super) {
+    skip('partner checks', 'SUPER_ADMIN_TOKEN not set in .env.test.local')
+    return
+  }
+  const as = (who) => async (method, urlPath, body) => {
+    const res = await fetch(`${BASE_URL}${urlPath}`, {
+      method, headers: { Cookie: `auth_token=${tokens[who]}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    let json = null
+    try { json = await res.json() } catch { /* empty */ }
+    return { status: res.status, json }
+  }
+  const sup = as('super')
+  const ping = await sup('GET', '/api/admin/outreach/partners?limit=1').catch(() => null)
+  if (!ping) {skip('partner checks', `no server at ${BASE_URL}; start the dev server first`); return}
+  if (ping.status === 409) {skip('partner checks', 'run supabase/outreach_partners_migration.sql first'); return}
+  if (ping.status !== 200) {skip('partner checks', `SUPER_ADMIN_TOKEN was refused (${ping.status}); put a fresh one in .env.test.local`); return}
+
+  // Members (optional): their user ids and display names from /team.
+  const ids = {}
+  const names = {}
+  for (const who of ['m1', 'm2', 'admin']) {
+    if (!tokens[who]) {continue}
+    const r = await as(who)('GET', '/api/admin/outreach/team')
+    if (r.status !== 200) {tokens[who] = ''; continue}
+    ids[who] = r.json.me.user_id
+    names[who] = r.json.team.find((t) => t.user_id === ids[who])?.display_name ?? null
+    if (who !== 'admin' && (r.json.me.role !== 'outreach' || !r.json.team.some((t) => t.user_id === ids[who] && t.is_active))) {tokens[who] = ''}
+  }
+  const members = !!(tokens.m1 && tokens.m2 && ids.m1 !== ids.m2)
+  if (!members) {console.log('  (member access checks skipped: OUTREACH_TOKEN and TEST_OUTREACH_TOKEN_2 must be two active outreach members with fresh tokens)')}
+
+  const url = getEnv('NEXT_PUBLIC_SUPABASE_URL')
+  const key = getEnv('SUPABASE_SERVICE_ROLE_KEY')
+  let db = null
+  if (url && key) {
+    const { createClient } = await import('@supabase/supabase-js')
+    db = createClient(url, key, { auth: { persistSession: false } })
+  }
+
+  const tag = `opt${Date.now()}`
+  const partners = []
+  const creators = []
+  let dncId = null
+  const api = '/api/admin/outreach/partners'
+  const addPartner = async (who, body) => {
+    const r = await as(who)('POST', api, { name: `${tag} ${body.name ?? 'partner'}`, source: 'outreach-check', ...body })
+    if (r.status === 201) {partners.push(r.json.partner.partner_id)}
+    return r
+  }
+  const addCreator = async (body) => {
+    const r = await sup('POST', '/api/admin/outreach/leads/creators', { source: 'outreach-check', ...body })
+    if (r.status === 201) {creators.push(r.json.lead.lead_id)}
+    return r
+  }
+
+  try {
+    let p1 = null
+    await check('partners: add one (P- id, owner set, keys claimed); members can\'t pick another owner', async () => {
+      const r = await addPartner('super', {
+        name: 'Raj', type: 'talent_manager', company: `${tag} Talent`, email: `raj@${tag}-talent.example`,
+        linkedin: `linkedin.com/in/${tag}-raj`, website: `${tag}-talent.example`, countries: ['India'], platforms: ['youtube'],
+        niches: ['AI & Machine Learning'], owner_user_id: members ? ids.m1 : undefined,
+      })
+      assert.equal(r.status, 201, JSON.stringify(r.json))
+      p1 = r.json.partner
+      assert.match(p1.partner_id, /^P-\d+$/)
+      assert.equal(p1.status, 'new')
+      if (members) {
+        assert.equal(p1.owner_user_id, ids.m1)
+        const own = await addPartner('m1', { name: 'mine', email: `mine@${tag}-m1.example`, owner_user_id: ids.m2 })
+        assert.equal(own.status, 201, JSON.stringify(own.json))
+        assert.equal(own.json.partner.owner_user_id, ids.m1, 'members always own what they add')
+      }
+    })
+
+    await check('partners: duplicates on email, LinkedIn and website, across partners and leads, answer 409 naming the holder', async () => {
+      const sameEmail = await addPartner('super', { name: 'dup', email: `RAJ@${tag}-talent.example` })
+      assert.equal(sameEmail.status, 409, JSON.stringify(sameEmail.json))
+      assert.equal(sameEmail.json.duplicates[0].lead_id, p1.partner_id)
+      assert.equal((await addPartner('super', { name: 'dup2', linkedin: `https://www.linkedin.com/in/${tag}-raj/` })).status, 409)
+      assert.equal((await addPartner('super', { name: 'dup3', website: `https://www.${tag}-talent.example/team` })).status, 409, 'same company domain')
+      const creatorSameEmail = await sup('POST', '/api/admin/outreach/leads/creators', { name: 'dup', email: `raj@${tag}-talent.example`, source: 'outreach-check' })
+      assert.equal(creatorSameEmail.status, 409, 'a creator lead can\'t take a partner\'s email')
+      const c = await addCreator({ name: `${tag} Neeraj`, profile_url: `https://youtube.com/@${tag}neeraj`, email: `neeraj@${tag}-creator.example`, country: 'India' })
+      assert.equal(c.status, 201, JSON.stringify(c.json))
+      const partnerSameAsCreator = await addPartner('super', { name: 'dup4', email: `neeraj@${tag}-creator.example` })
+      assert.equal(partnerSameAsCreator.status, 409)
+      assert.equal(partnerSameAsCreator.json.duplicates[0].lead_id, c.json.lead.lead_id)
+      const check2 = await sup('GET', `${api}/check?email=${encodeURIComponent(`raj@${tag}-talent.example`)}&exclude=${p1.partner_id}`)
+      assert.equal(check2.status, 200)
+      assert.equal(check2.json.duplicates.length, 0, 'a partner never clashes with itself')
+    })
+
+    await check('partners: two people on linktr.ee don\'t clash; the same linktr.ee page does', async () => {
+      const a = await addPartner('super', { name: 'lt a', website: `linktr.ee/${tag}a` })
+      const b = await addPartner('super', { name: 'lt b', website: `linktr.ee/${tag}b` })
+      assert.equal(a.status, 201, JSON.stringify(a.json))
+      assert.equal(b.status, 201, JSON.stringify(b.json))
+      assert.equal((await addPartner('super', { name: 'lt a2', website: `https://linktr.ee/${tag}A/` })).status, 409)
+    })
+
+    await check('partners: the do-not-contact list blocks an add', async () => {
+      const d = await sup('POST', '/api/admin/outreach/dnc', { key_type: 'domain', value: `${tag}-dnc.example`, reason: 'other' })
+      assert.equal(d.status, 201, JSON.stringify(d.json))
+      dncId = d.json.entry.id
+      const r = await addPartner('super', { name: 'dnc', email: `x@${tag}-dnc.example` })
+      assert.equal(r.status, 409, JSON.stringify(r.json))
+      assert.match(r.json.error, /do-not-contact/)
+    })
+
+    await check('creator link: set from the partner, shown as "Managed by" on the creator, removed again', async () => {
+      const lead = creators[0]
+      const link = await sup('POST', `${api}/${p1.partner_id}/creators`, { lead_id: lead, link: true })
+      assert.equal(link.status, 200, JSON.stringify(link.json))
+      assert.equal(link.json.changed, true)
+      assert.equal((await sup('POST', `${api}/${p1.partner_id}/creators`, { lead_id: lead, link: true })).json.changed, false, 'linking twice changes nothing')
+      const m = await sup('GET', `/api/admin/outreach/leads/creators/${lead}/managers`)
+      assert.equal(m.status, 200, JSON.stringify(m.json))
+      assert.deepEqual(m.json.managers.map((x) => x.partner_id), [p1.partner_id])
+      assert.equal(m.json.note, null, 'admins see the partner, no note')
+      const detail = await sup('GET', `${api}/${p1.partner_id}`)
+      assert.deepEqual(detail.json.creators.map((c) => c.lead_id), [lead])
+      assert.equal(detail.json.partner.linked_creators, 1)
+      const who = await sup('GET', `${api}?who=1&country=India&limit=200`)
+      assert.equal(who.status, 200)
+      const row = who.json.partners.find((x) => x.partner_id === p1.partner_id)
+      assert.ok(row, 'covers India')
+      assert.equal(row.linked_in_country, 1)
+      const unlink = await sup('POST', `${api}/${p1.partner_id}/creators`, { lead_id: lead, link: false })
+      assert.equal(unlink.json.changed, true)
+      assert.equal((await sup('GET', `/api/admin/outreach/leads/creators/${lead}/managers`)).json.managers.length, 0)
+      await sup('POST', `${api}/${p1.partner_id}/creators`, { lead_id: lead, link: true })
+    })
+
+    if (members) {
+      await check('member access: own partners only (404 otherwise), no owner change, no delete', async () => {
+        const m1 = as('m1')
+        const m2 = as('m2')
+        assert.equal((await m1('GET', `${api}/${p1.partner_id}`)).status, 200)
+        assert.equal((await m2('GET', `${api}/${p1.partner_id}`)).status, 404)
+        assert.equal((await m2('PATCH', `${api}/${p1.partner_id}`, { notes: 'x' })).status, 404)
+        assert.equal((await m2('POST', `${api}/${p1.partner_id}/actions`, { action: 'contacted' })).status, 404)
+        assert.ok(!(await m2('GET', `${api}?limit=200`)).json.partners.some((p) => p.partner_id === p1.partner_id), 'not in another member\'s list')
+        assert.ok(!(await m2('GET', `${api}?owner=${ids.m1}&limit=200`)).json.partners.some((p) => p.partner_id === p1.partner_id), 'owner filter ignored for members')
+        assert.ok((await m1('GET', `${api}?limit=200`)).json.partners.some((p) => p.partner_id === p1.partner_id))
+        assert.equal((await m1('PATCH', `${api}/${p1.partner_id}`, { owner_user_id: ids.m2 })).status, 403)
+        assert.equal((await m1('PATCH', `${api}/${p1.partner_id}`, { notes: `${tag} note` })).status, 200)
+        assert.equal((await m1('DELETE', `${api}/${p1.partner_id}`)).status, 403)
+        if (tokens.admin) {assert.equal((await as('admin')('DELETE', `${api}/${p1.partner_id}`)).status, 403, 'plain admins don\'t delete')}
+      })
+
+      await check('"Managed by" for a member: the other member\'s partner shows by name, with "check with <owner>"', async () => {
+        const c2 = await addCreator({ name: `${tag} Other`, profile_url: `https://youtube.com/@${tag}other`, owner_user_id: ids.m2 })
+        assert.equal(c2.status, 201, JSON.stringify(c2.json))
+        const leadId = c2.json.lead.lead_id
+        assert.equal((await sup('POST', `${api}/${p1.partner_id}/creators`, { lead_id: leadId, link: true })).status, 200)
+        const m = await as('m2')('GET', `/api/admin/outreach/leads/creators/${leadId}/managers`)
+        assert.equal(m.status, 200, JSON.stringify(m.json))
+        assert.equal(m.json.managers[0].owned_by_me, false)
+        assert.equal(m.json.note, `This creator has a manager. Check with ${names.m1 ?? 'an admin'} before contacting.`)
+        // m2 can't link their creator to a partner they don't own, nor m1 to m2's creator.
+        assert.equal((await as('m2')('POST', `${api}/${p1.partner_id}/creators`, { lead_id: leadId, link: false })).status, 404)
+        assert.equal((await as('m1')('POST', `${api}/${p1.partner_id}/creators`, { lead_id: leadId, link: false })).status, 404)
+        // The partner's creator list shows m2's creator to m1 by name only.
+        const detail = await as('m1')('GET', `${api}/${p1.partner_id}`)
+        const row = detail.json.creators.find((c) => c.lead_id === leadId)
+        assert.equal(row.visible, false)
+        assert.equal(row.profile_url, null)
+      })
+    }
+
+    await check('actions: log contact (New → In contact, follow-up on Today), undo puts it back, only once', async () => {
+      const owner = members ? as('m1') : sup
+      const today = rules.karachiToday()
+      const r = await owner('POST', `${api}/${p1.partner_id}/actions`, { action: 'contacted', channel: 'email', note: 'Intro call booked', follow_up_date: today })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.equal(r.json.partner.status, 'in_contact')
+      assert.ok(r.json.partner.last_contacted_at)
+      if (members) {
+        const t = await as('m1')('GET', '/api/admin/outreach/today')
+        assert.ok((t.json.followUps.partners ?? []).some((p) => p.partner_id === p1.partner_id), 'on the owner\'s Today page')
+        assert.equal((await as('m2')('POST', '/api/admin/outreach/partners/undo', { activity_id: r.json.activity_id })).status, 403, 'only your own action')
+      }
+      assert.equal((await sup('POST', '/api/admin/outreach/actions/undo', { activity_id: r.json.activity_id })).status, 400, 'the lead undo refuses partner rows')
+      const u = await owner('POST', '/api/admin/outreach/partners/undo', { activity_id: r.json.activity_id })
+      assert.equal(u.status, 200, JSON.stringify(u.json))
+      const after = await owner('GET', `${api}/${p1.partner_id}`)
+      assert.equal(after.json.partner.status, 'new')
+      assert.equal(after.json.partner.last_contacted_at, null)
+      assert.equal((await owner('POST', '/api/admin/outreach/partners/undo', { activity_id: r.json.activity_id })).status, 409)
+      const s = await owner('POST', `${api}/${p1.partner_id}/actions`, { action: 'status', status: 'active' })
+      assert.equal(s.json.partner.status, 'active')
+      assert.equal((await owner('POST', `${api}/${p1.partner_id}/actions`, { action: 'note' })).status, 400, 'a note needs text')
+    })
+
+    await check('delete: super admins only, soft (still blocks duplicates), restore brings it back', async () => {
+      assert.equal((await sup('DELETE', `${api}/${p1.partner_id}`)).status, 200)
+      if (members) {assert.equal((await as('m1')('GET', `${api}/${p1.partner_id}`)).status, 404, 'a deleted partner is gone for members')}
+      assert.equal((await addPartner('super', { name: 'dup after delete', email: `raj@${tag}-talent.example` })).status, 409)
+      assert.equal((await sup('PATCH', `${api}/${p1.partner_id}`, { notes: 'x' })).status, 409)
+      assert.equal((await sup('POST', `${api}/${p1.partner_id}/restore`)).status, 200)
+      assert.equal((await sup('GET', `${api}/${p1.partner_id}`)).json.partner.deleted_at, null)
+    })
+  } finally {
+    if (dncId) {await sup('DELETE', `/api/admin/outreach/dnc/${dncId}`, { reason: 'outreach-check cleanup' })}
+    if (partners.length > 0) {
+      if (db) {
+        await db.from('outreach_activity').delete().eq('lead_type', 'partner').in('lead_id', partners)
+        await db.from('outreach_partners').delete().in('partner_id', partners)
+      } else {
+        for (const id of partners) {await sup('DELETE', `${api}/${id}`)}
+      }
+    }
+    if (creators.length > 0) {await sup('POST', '/api/admin/outreach/leads/creators/delete', { lead_ids: creators })}
+    console.log(`\nCleanup: ${partners.length} test partners ${db ? 'removed' : 'soft-deleted'}, ${creators.length} test creators soft-deleted${dncId ? ', DNC domain removed' : ''}.`)
+  }
+}
+
 // Team membership never depends on, or changes, a brand / creator account.
 // Needs SUPER_ADMIN_TOKEN plus TEST_TEAM_BRAND_EMAIL / TEST_TEAM_BRAND_PASSWORD:
 // a DISPOSABLE brand account with a completed brand profile, role 'user',
@@ -3087,6 +3376,7 @@ await contactsListsChecks()
 await followUpChecks()
 await assignmentChecks()
 await importBatchChecks()
+await partnerChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
@@ -3101,6 +3391,7 @@ if (args.includes('--http')) {
   await retentionV2HttpChecks()
   await fingerprintHttpChecks()
   await importBatchesHttpChecks()
+  await partnersHttpChecks()
   await teamPromotionHttpChecks()
 }
 

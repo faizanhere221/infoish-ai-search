@@ -148,7 +148,7 @@ export interface OutreachDncEntry {
 export interface DuplicateMatch {
   key_type: string
   key_value: string
-  lead_type: 'creator' | 'brand'
+  lead_type: 'creator' | 'brand' | 'partner' // partner: outreach_partners_migration.sql
   lead_id: string
   owner_name: string | null
   status: string | null
@@ -318,4 +318,63 @@ export interface BrandDbRow extends Omit<BrandDbFields, 'notes'> {
   extra_contacts: number // all contacts of the brand, primary included
   campaigns_count: number
   last_campaign_date: string | null
+}
+
+// ─── Partners (outreach_partners_migration.sql) ──────────────────────────────
+
+export interface OutreachPartner {
+  partner_id: string
+  name: string
+  type: 'agency' | 'talent_manager' | 'connector'
+  company: string | null
+  email: string | null
+  phone: string | null
+  linkedin: string | null
+  website: string | null
+  countries: string[]
+  platforms: string[]
+  niches: string[]
+  other_creators: string | null
+  source: string | null
+  introduced_by: string | null
+  status: 'new' | 'in_contact' | 'active' | 'paused' | 'not_a_fit'
+  terms: string | null
+  response_time: string | null
+  owner_user_id: string | null
+  last_contacted_at: string | null
+  follow_up_date: string | null
+  notes: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  deleted_at: string | null
+}
+
+// A partner row as lists show it: linked creator count, DNC flag.
+export interface OutreachPartnerRow extends OutreachPartner {
+  linked_creators: number
+  linked_in_country?: number // "Who can get me creators in X"
+  dnc: boolean
+}
+
+export interface PartnerCreatorLink {
+  lead_id: string
+  name: string | null
+  profile_url: string | null
+  country: string | null
+  niche: string | null
+  subscribers: number | null
+  owner_user_id: string | null
+  visible: boolean // false: a member's view of a creator they don't own (name only)
+}
+
+// "Managed by" on a creator lead.
+export interface CreatorManager {
+  partner_id: string
+  name: string
+  company: string | null
+  type: string
+  owner_user_id: string | null
+  owner_name: string | null
+  owned_by_me: boolean // members: false hides the partner (name and owner only)
 }

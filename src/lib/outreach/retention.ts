@@ -30,6 +30,10 @@ export interface RetentionCounts {
     contacts_stale_deleted: number
     contacts_removed_deleted: number
   }
+  // outreach_partners_migration.sql: no contact for 12 months (Active partner
+  // and Paused exempt), soft-deleted 30+ days.
+  partners?: { stale_deleted: number; soft_deleted_deleted: number }
+  partners_deleted?: number
   dnc_entries_kept: number
   // outreach_retention_v2_migration.sql: activity rows unlinked (kept for
   // the stats), keys kept as SHA-256 hashes, hashes past 12 months dropped.
@@ -67,6 +71,7 @@ export function retentionSummary(c: RetentionCounts): string {
     `brands: YouTube data cleared ${c.brands.youtube_cleared}, deleted (no contact) ${c.brands.stale_deleted}, ` +
       `deleted (soft-deleted) ${c.brands.soft_deleted_deleted}, contacts deleted (no contact) ${c.brands.contacts_stale_deleted}, ` +
       `contacts deleted (removed) ${c.brands.contacts_removed_deleted}`,
+    ...(c.partners ? [`partners: deleted (no contact ${RETENTION_NO_CONTACT_MONTHS} months, not active or paused) ${c.partners.stale_deleted}, deleted (soft-deleted) ${c.partners.soft_deleted_deleted}`] : []),
     `activity rows unlinked ${c.activity_unlinked ?? 0}`,
     ...(c.dry_run ? [] : [`key hashes written ${c.key_hashes_written ?? 0}`]),
     `key hashes expired ${c.key_hashes_expired ?? 0}`,

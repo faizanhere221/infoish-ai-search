@@ -5,10 +5,11 @@ import Link from 'next/link'
 import { AlertTriangle, Ban, Loader2, X } from 'lucide-react'
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { PLATFORMS } from '@/utils/constants'
-import { CHANNEL_LABELS, CHANNELS, headerKey, STATUS_LABELS, type LeadType } from '@/lib/outreach/rules'
+import { CHANNEL_LABELS, CHANNELS, headerKey, PARTNER_STATUS_LABELS, STATUS_LABELS, type LeadType } from '@/lib/outreach/rules'
 import type { DuplicateMatch, OutreachLeadRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+import { ManagedBy } from '@/components/admin/outreach/ManagedBy'
 
 type FieldKind = 'text' | 'number' | 'bool' | 'textarea' | 'platform' | 'owner' | 'channel' | 'mailbox'
 interface Field { name: string; label: string; kind?: FieldKind; wide?: boolean }
@@ -82,7 +83,7 @@ export function DuplicateNotice({ duplicates }: { duplicates: DuplicateMatch[] }
           ) : d.deleted ? (
             <span>
               Previously deleted:{' '}
-              <Link href={`/admin/outreach/${d.lead_type === 'creator' ? 'creators' : 'brands'}?q=${encodeURIComponent(d.lead_id)}&deleted=1`} className="font-semibold underline">
+              <Link href={`/admin/outreach/${d.lead_type === 'creator' ? 'creators' : d.lead_type === 'partner' ? 'partners' : 'brands'}?q=${encodeURIComponent(d.lead_id)}&deleted=1`} className="font-semibold underline">
                 {d.lead_id}
               </Link>{' '}
               (same {d.key_type.replace('_', ' ')}). An admin restores it from the Deleted filter.
@@ -90,11 +91,11 @@ export function DuplicateNotice({ duplicates }: { duplicates: DuplicateMatch[] }
           ) : (
             <span>
               Already exists:{' '}
-              <Link href={`/admin/outreach/${d.lead_type === 'creator' ? 'creators' : 'brands'}?q=${encodeURIComponent(d.lead_id)}`} className="font-semibold underline">
+              <Link href={`/admin/outreach/${d.lead_type === 'creator' ? 'creators' : d.lead_type === 'partner' ? 'partners' : 'brands'}?q=${encodeURIComponent(d.lead_id)}`} className="font-semibold underline">
                 {d.lead_id}
               </Link>
               {d.owner_name ? `, owned by ${d.owner_name}` : ', no owner'}
-              {d.status ? `, status ${STATUS_LABELS[d.status] ?? d.status}` : ''} (same {d.key_type.replace('_', ' ')})
+              {d.status ? `, status ${(d.lead_type === 'partner' ? PARTNER_STATUS_LABELS[d.status as keyof typeof PARTNER_STATUS_LABELS] : STATUS_LABELS[d.status]) ?? d.status}` : ''} (same {d.key_type.replace('_', ' ')})
             </span>
           )}
         </div>
@@ -260,6 +261,7 @@ export function LeadForm({ leadType, lead, extraKeys = [], onClose, onSaved }: L
           <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="h-5 w-5" /></button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {leadType === 'creator' && lead && <ManagedBy leadId={lead.lead_id} />}
           <DuplicateNotice duplicates={duplicates} />
           {dncHits.length > 0 && (
             <div className="flex items-start gap-2 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">

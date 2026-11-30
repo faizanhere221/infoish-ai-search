@@ -52,6 +52,10 @@ export async function POST(request: NextRequest) {
     // have handed the lead to someone else in between.
     const { data: act } = await supabase
       .from('outreach_activity').select('lead_type, lead_id, created_at').eq('id', parsed.data.activity_id).maybeSingle()
+    // Partner actions have their own undo (outreach_partner_undo()).
+    if (act && act.lead_type !== 'creator' && act.lead_type !== 'brand') {
+      return NextResponse.json({ error: 'Undo this from the partner.', code: 'outreach_bad_action' }, { status: 400 })
+    }
     const { data, error } = await supabase.rpc('outreach_undo_action', {
       p_activity_id: parsed.data.activity_id,
       p_user_id: caller.userId,

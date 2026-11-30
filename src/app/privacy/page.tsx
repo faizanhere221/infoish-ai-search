@@ -185,7 +185,7 @@ export default function PrivacyPolicy() {
               <li><strong>Sharing:</strong> we never sell your details or share them with other companies for their own marketing.</li>
               <li><strong>Opt out:</strong> reply to our email and ask us to stop. We stop contacting you.</li>
               <li><strong>Deletion:</strong> email hello@infoishai.com and we delete your details.</li>
-              <li><strong>How long we keep it:</strong> up to 12 months after our last contact with you, then we delete it. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you.</li>
+              <li><strong>How long we keep it:</strong> up to 12 months after our last contact with you, then we delete it. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you. If you are an agency, talent manager or connector we work with, we also keep your phone or WhatsApp number, the countries and creators you cover, and our agreed terms, for as long as our partnership is active or paused, then up to 12 months after our last contact.</li>
             </ul>
           </section>
 

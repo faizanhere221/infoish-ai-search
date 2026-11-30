@@ -1539,3 +1539,139 @@ export function differentMailboxWarning(
   if (!firstMailboxId || !chosenMailboxId || firstMailboxId === chosenMailboxId) {return null}
   return `First email went from ${firstAddress || 'another mailbox'}; reply from the same mailbox to keep the thread.`
 }
+
+// ─── Partners (outreach_partners_migration.sql) ──────────────────────────────
+// Agencies, talent managers and individual connectors who get us creators in
+// a country or niche. Ids P-0001. Keys in outreach_keys like leads: email,
+// LinkedIn (profile_url), website (domain, or the full URL on a shared host).
+
+export const PARTNER_TYPES = ['agency', 'talent_manager', 'connector'] as const
+export type PartnerType = (typeof PARTNER_TYPES)[number]
+export const PARTNER_TYPE_LABELS: Record<PartnerType, string> = {
+  agency: 'Agency', talent_manager: 'Talent manager', connector: 'Individual connector',
+}
+
+export const PARTNER_STATUSES = ['new', 'in_contact', 'active', 'paused', 'not_a_fit'] as const
+export type PartnerStatus = (typeof PARTNER_STATUSES)[number]
+export const PARTNER_STATUS_LABELS: Record<PartnerStatus, string> = {
+  new: 'New', in_contact: 'In contact', active: 'Active partner', paused: 'Paused', not_a_fit: 'Not a fit',
+}
+// Kept past the 12-month no-contact rule (retention).
+export const PARTNER_RETENTION_EXEMPT: readonly PartnerStatus[] = ['active', 'paused']
+
+// Hosts where many people have a page: the full URL is the key, not the
+// host. Mirrored by outreach_partner_site_key() in SQL: change both.
+export const SHARED_LINK_HOSTS = [
+  'linktr.ee', 'beacons.ai', 'bio.link', 'linkin.bio', 'campsite.bio', 'carrd.co', 'lnk.bio', 'taplink.cc',
+  'linkedin.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'youtube.com', 'facebook.com',
+  'medium.com', 'substack.com', 'github.com', 'notion.site', 'sites.google.com', 'about.me',
+] as const
+const SHARED_HOST_SUFFIXES = ['.substack.com', '.notion.site', '.carrd.co']
+
+export function partnerSiteKey(website: unknown): { type: 'domain' | 'profile_url'; value: string } | null {
+  const host = normalizeDomain(website)
+  if (!host) {return null}
+  const shared = (SHARED_LINK_HOSTS as readonly string[]).includes(host) || SHARED_HOST_SUFFIXES.some((s) => host.endsWith(s))
+  if (shared) {
+    const url = normalizeUrl(website)
+    return url ? { type: 'profile_url', value: url } : null
+  }
+  return { type: 'domain', value: host }
+}
+
+// The keys a partner holds (duplicate check) and the extra DNC keys (email domain).
+export function partnerKeys(p: { email?: unknown; linkedin?: unknown; website?: unknown }): { type: string; value: string }[] {
+  const keys: { type: string; value: string }[] = []
+  const email = normalizeEmail(p.email)
+  if (email) {keys.push({ type: 'email', value: email })}
+  const linkedin = normalizeUrl(p.linkedin)
+  if (linkedin) {keys.push({ type: 'profile_url', value: linkedin })}
+  const site = partnerSiteKey(p.website)
+  if (site) {keys.push(site)}
+  return keys
+}
+
+export function partnerDncKeys(p: { email?: unknown; linkedin?: unknown; website?: unknown }): { type: string; value: string }[] {
+  const keys = partnerKeys(p)
+  const d = emailDomain(normalizeEmail(p.email))
+  if (d) {keys.push({ type: 'domain', value: d })}
+  return keys
+}
+
+export const PARTNER_TEXT_LIMITS: Record<string, number> = {
+  name: 255, company: 255, phone: 50, source: 255, response_time: 100,
+  other_creators: 5000, terms: 5000, notes: 5000,
+}
+
+export interface PartnerLists {
+  countries: readonly string[] // COUNTRIES names
+  platforms: readonly string[] // PLATFORMS ids
+  niches: readonly string[] // NICHES
+}
+
+// Validates a partner create / edit. `partial`: only the keys sent (edit);
+// otherwise name is required. Values come back cleaned: emails lower-case,
+// URLs with https://, arrays de-duplicated in list order, '' → null.
+export function validatePartnerFields(
+  input: Record<string, unknown>,
+  lists: PartnerLists,
+  partial: boolean,
+): { values: Record<string, unknown>; errors: Record<string, string> } {
+  const values: Record<string, unknown> = {}
+  const errors: Record<string, string> = {}
+  const allowed = new Set([
+    'name', 'type', 'company', 'email', 'phone', 'linkedin', 'website', 'countries', 'platforms', 'niches',
+    'other_creators', 'source', 'introduced_by', 'terms', 'response_time', 'owner_user_id', 'follow_up_date', 'notes',
+  ])
+  for (const [k, raw] of Object.entries(input)) {
+    if (!allowed.has(k)) {errors[k] = 'This field is not editable'; continue}
+    if (k === 'countries' || k === 'platforms' || k === 'niches') {
+      const list = lists[k]
+      if (raw === null || raw === undefined) {values[k] = []; continue}
+      if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string')) {errors[k] = 'Pick from the list'; continue}
+      const bad = (raw as string[]).filter((v) => !list.includes(v))
+      if (bad.length > 0) {errors[k] = `Not in the list: ${bad.join(', ')}`; continue}
+      values[k] = list.filter((v) => (raw as string[]).includes(v))
+      continue
+    }
+    if (k === 'type') {
+      if ((PARTNER_TYPES as readonly unknown[]).includes(raw)) {values[k] = raw} else {errors[k] = 'Pick a type'}
+      continue
+    }
+    if (k === 'email' || k === 'linkedin' || k === 'website') {
+      const r = validateLeadField(k, raw)
+      if (r.ok) {values[k] = r.value} else {errors[k] = r.error}
+      continue
+    }
+    if (k === 'introduced_by') {
+      const t = asText(raw)
+      if (t === null) {values[k] = null} else if (/^C-\d+$/.test(t)) {values[k] = t} else {errors[k] = 'Pick a creator lead (C-0123)'}
+      continue
+    }
+    if (k === 'follow_up_date') {
+      const t = asText(raw)
+      if (t === null) {values[k] = null} else if (/^\d{4}-\d{2}-\d{2}$/.test(t) && !Number.isNaN(Date.parse(`${t}T00:00:00Z`))) {values[k] = t} else {errors[k] = 'Enter a date'}
+      continue
+    }
+    if (k === 'owner_user_id') {
+      const t = asText(raw)
+      if (t === null || t.length <= 255) {values[k] = t} else {errors[k] = 'Invalid value'}
+      continue
+    }
+    const t = asText(raw)
+    const max = PARTNER_TEXT_LIMITS[k] ?? 255
+    if (t === null) {values[k] = null} else if (t.length <= max) {values[k] = t} else {errors[k] = `Keep it under ${max.toLocaleString('en-US')} characters`}
+  }
+  if (!partial || 'name' in input) {
+    if (!values.name && !errors.name) {errors.name = 'Enter a name'}
+  }
+  return { values, errors }
+}
+
+// "This creator has a manager. Check with Faizan before contacting." for a
+// member who doesn't own the partner; null when they do (or nobody manages).
+export function managedByNote(managers: { owned_by_me: boolean; owner_name: string | null }[]): string | null {
+  const other = managers.find((m) => !m.owned_by_me)
+  if (!other) {return null}
+  return `This creator has a manager. Check with ${other.owner_name ?? 'an admin'} before contacting.`
+}

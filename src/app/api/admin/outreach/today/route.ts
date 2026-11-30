@@ -5,7 +5,8 @@ import { DM_CHANNELS, karachiToday } from '@/lib/outreach/rules'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { contactedKey, getOutreachCaller, loadContactedInfo, loadTeam, unauthorized, withDncFlags } from '@/lib/outreach/server'
 import { loadMailboxesWithUsage, loadTodayUsage, loadUserStats, memberPaces } from '@/lib/outreach/stats'
-import type { BrandContact, FollowUpRow, OutreachLead, OutreachLeadRow } from '@/lib/outreach/types'
+import { withPartnerExtras } from '@/lib/outreach/partners-server'
+import type { BrandContact, FollowUpRow, OutreachLead, OutreachLeadRow, OutreachPartner, OutreachPartnerRow } from '@/lib/outreach/types'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -95,12 +96,24 @@ export async function GET(request: NextRequest) {
     // With contacts, a brand is due only through a contact that is due.
     const brandFollowUps = brandRows.map(toFollowUp).filter((b) => !features.contacts || b.status === 'contacted' || (b.due_contacts?.length ?? 0) > 0)
 
+    // Partners I own with a follow-up due (not "Not a fit").
+    let partnerFollowUps: OutreachPartnerRow[] = []
+    if (features.partners) {
+      const { data: due, error: pError } = await supabase.from('outreach_partners').select('*')
+        .eq('owner_user_id', me).is('deleted_at', null).neq('status', 'not_a_fit')
+        .not('follow_up_date', 'is', null).lte('follow_up_date', today)
+        .order('follow_up_date').order('partner_id').limit(FOLLOW_UP_LIMIT)
+      if (pError) {throw pError}
+      partnerFollowUps = await withPartnerExtras(supabase, (due ?? []) as OutreachPartner[])
+    }
+
     return NextResponse.json({
       today,
       member,
       followUps: {
         creators: creatorRows.map(toFollowUp),
         brands: brandFollowUps,
+        partners: partnerFollowUps,
       },
       newLeads: {
         creators: await withDncFlags(supabase, (newC.data ?? []) as OutreachLead[]),

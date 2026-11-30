@@ -35,13 +35,20 @@ export interface OutreachFeatures {
   // outreach_import_batches_migration.sql (version 11): Apollo import list
   // choice, fingerprints in the preview, one bad row never fails the batch
   importBatches: boolean
+  // outreach_partners_migration.sql (version 12): the Partners tab
+  partners: boolean
 }
 
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12,
   }
+}
+
+export const NEEDS_PARTNERS_MIGRATION = {
+  error: 'Run supabase/outreach_partners_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_IMPORT_BATCHES_MIGRATION = {

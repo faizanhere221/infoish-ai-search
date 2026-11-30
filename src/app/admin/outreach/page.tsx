@@ -5,11 +5,11 @@ import Link from 'next/link'
 import { Download } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import {
-  CHANNEL_LABELS, contactedLine, contactName, followUpQuickOpen, karachiSlotLabel, leadLinks, mailboxState, viaLabel, withHttps,
+  CHANNEL_LABELS, contactedLine, PARTNER_STATUS_LABELS, PARTNER_TYPE_LABELS, contactName, followUpQuickOpen, karachiSlotLabel, leadLinks, mailboxState, viaLabel, withHttps,
   type LeadLink, type Pace,
 } from '@/lib/outreach/rules'
 import type {
-  ContactedInfo, DueContact, FollowUpRow, OutreachBrand, OutreachCreator, OutreachLeadRow, OutreachMailboxWithUsage, OutreachTeamMember,
+  ContactedInfo, DueContact, FollowUpRow, OutreachBrand, OutreachCreator, OutreachLeadRow, OutreachMailboxWithUsage, OutreachPartnerRow, OutreachTeamMember,
 } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ActionDialog, LeadActions } from '@/components/admin/outreach/LeadActions'
@@ -20,7 +20,7 @@ import {
 interface TodayData {
   today: string
   member: OutreachTeamMember | null
-  followUps: { creators: FollowUpRow[]; brands: FollowUpRow[] }
+  followUps: { creators: FollowUpRow[]; brands: FollowUpRow[]; partners?: OutreachPartnerRow[] }
   newLeads: { creators: OutreachLeadRow[]; brands: OutreachLeadRow[]; totalCreators: number; totalBrands: number }
   sends: { total: number; contacted: number; followedUp: number; dailyTarget: number }
   pace: { creators: Pace; brands: Pace; dailyTarget: number } | null
@@ -288,6 +288,31 @@ export default function OutreachTodayPage() {
       <Card title={`Follow-ups due (${followUps.length})`}>
         <FollowUpList leads={followUps} />
       </Card>
+
+      {(data.followUps.partners?.length ?? 0) > 0 && (
+        <Card title={`Partner follow-ups due (${data.followUps.partners?.length ?? 0})`}
+          actions={<Link href="/admin/outreach/partners" className="text-xs text-violet-300 hover:text-violet-200">All partners</Link>}>
+          <ul className="divide-y divide-slate-800">
+            {(data.followUps.partners ?? []).map((p) => (
+              <li key={p.partner_id} className="flex items-center gap-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-slate-500">{p.partner_id}</span>
+                    <Link href={`/admin/outreach/partners?q=${encodeURIComponent(p.partner_id)}&open=${encodeURIComponent(p.partner_id)}`} className="truncate text-sm text-violet-300 hover:underline">
+                      {p.name}{p.company ? ` (${p.company})` : ''}
+                    </Link>
+                    {p.dnc && <DncBadge />}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {[PARTNER_TYPE_LABELS[p.type], p.countries.join(', '), `due ${p.follow_up_date}`, p.email].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <span className="text-xs text-slate-400">{PARTNER_STATUS_LABELS[p.status]}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <Card
         title={`New leads assigned to me (${(data.newLeads.totalCreators + data.newLeads.totalBrands).toLocaleString()})`}
