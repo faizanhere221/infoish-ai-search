@@ -2659,6 +2659,74 @@ async function importBatchChecks() {
     assert.deepEqual(rules.mergeApolloReports(rules.emptyApolloReport(), rules.emptyApolloReport()), rules.emptyApolloReport())
   })
 
+  await check('groupApolloBatches: rows sharing an email, domain, website or company (even through other rows) share a batch, in file order', () => {
+    const r = (i, company, website, email) => ({ _row: i, company, website, domain: rules.normalizeDomain(website), email })
+    const rows = [
+      r(2, 'Acme', 'https://acme.io', 'a@acme.io'),
+      ...Array.from({ length: 250 }, (_, i) => r(i + 3, `Solo ${i}`, `https://solo${i}.io`, `p@solo${i}.io`)),
+      r(253, 'ACME ', 'https://other.io', 'b@other.io'), // same company as row 2, other domain
+      r(254, 'Third', 'https://third.io', 'b@other.io'), // same email as row 253 → joins Acme's group too
+      r(255, 'Solo 0', 'https://late.io', 'z@late.io'), // same company as row 3
+    ]
+    const batches = rules.groupApolloBatches(rows, 200)
+    const where = new Map(batches.flatMap((b, i) => b.map((x) => [x._row, i])))
+    assert.equal(where.get(2), where.get(253))
+    assert.equal(where.get(253), where.get(254), 'joined through a shared email')
+    assert.equal(where.get(3), where.get(255))
+    assert.ok(batches.every((b) => b.length <= 200))
+    assert.deepEqual(batches.flat().map((x) => x._row).sort((a, b) => a - b), rows.map((x) => x._row), 'every row exactly once')
+    for (const b of batches) {assert.deepEqual(b.map((x) => x._row), [...b.map((x) => x._row)].sort((p, q) => p - q), 'file order inside a batch')}
+    // One company with 300 contacts stays whole: a batch of its own.
+    const big = rules.groupApolloBatches([...Array.from({ length: 300 }, (_, i) => r(i + 2, 'Big', 'https://big.io', `p${i}@big.io`)), r(302, 'Small', 'https://small.io', 's@small.io')], 200)
+    assert.deepEqual(big.map((b) => b.length), [300, 1])
+    // 1,174 unrelated rows → 200-row batches
+    const many = Array.from({ length: 1174 }, (_, i) => r(i + 2, `C${i}`, `https://c${i}.io`, `x@c${i}.io`))
+    assert.deepEqual(rules.groupApolloBatches(many).map((b) => b.length), [200, 200, 200, 200, 200, 174])
+  })
+
+  await check('grouped batches give the same preview as one whole-file call (simulated repeat / new-brand rules)', () => {
+    // The repeat and new-brand rules of outreach_import_contacts(), no database:
+    // an email seen earlier is a repeat; a row whose domain, website or
+    // company matches a brand created earlier joins it, else creates one.
+    const simulate = (rows) => {
+      const seen = new Map(); const brands = new Map(); const created = []; const dups = []
+      for (const row of rows) {
+        const keys = rules.apolloRowKeys(row)
+        const email = keys.find((k) => k.startsWith('e:'))
+        if (email && seen.has(email)) {dups.push([row._row, seen.get(email)]); continue}
+        const brandKeys = keys.filter((k) => !k.startsWith('e:'))
+        let b = ['d:', 'w:', 'c:'].map((p) => brandKeys.find((k) => k.startsWith(p))).map((k) => k && brands.get(k)).find(Boolean)
+        if (!b) {b = { first: row._row, contacts: 0 }; created.push(b); for (const k of brandKeys) {brands.set(k, b)}}
+        b.contacts += 1
+        if (email) {seen.set(email, row._row)}
+      }
+      return { created: created.map((b) => `${b.first}:${b.contacts}`).sort(), dups: dups.map((d) => d.join('<')).sort() }
+    }
+    // 1,174 rows, ~2 contacts per company, repeats far apart, companies
+    // reappearing with another domain, emails reused across companies.
+    let seed = 7
+    const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n }
+    const rows = []
+    for (let i = 0; i < 1174; i++) {
+      const co = rand(600)
+      const site = rand(10) === 0 ? `https://alt${rand(50)}.io` : `https://co${co}.io`
+      // One row in twelve repeats an earlier row's email, often far back.
+      const email = i > 0 && rand(12) === 0 ? rows[rand(i)].email : `p${i}@co${co}.io`
+      rows.push({ _row: i + 2, company: `Co ${co}`, website: site, domain: rules.normalizeDomain(site), email })
+    }
+    const whole = simulate(rows)
+    const parts = rules.groupApolloBatches(rows, 200).map(simulate)
+    assert.ok(whole.dups.length > 10, 'the file has repeats to judge')
+    assert.deepEqual({ created: parts.flatMap((p) => p.created).sort(), dups: parts.flatMap((p) => p.dups).sort() }, whole)
+  })
+
+  await check('tagPreviewBrands: preview ids "new-N" from different batches stay apart after merging', () => {
+    const part = { existing: [], created: [{ lead_id: 'new-1', company: 'A', contacts: 1 }], duplicates: [], dnc: [], errors: [] }
+    const merged = rules.mergeApolloReports(rules.tagPreviewBrands(part, 0), rules.tagPreviewBrands({ ...part, created: [{ lead_id: 'new-1', company: 'B', contacts: 2 }] }, 1))
+    assert.deepEqual(merged.created, [{ lead_id: 'new-1-1', company: 'A', contacts: 1 }, { lead_id: 'new-2-1', company: 'B', contacts: 2 }])
+    assert.equal(rules.tagPreviewBrands({ ...part, created: [{ lead_id: 'B-0001', company: 'A', contacts: 1 }] }, 3).created[0].lead_id, 'B-0001')
+  })
+
   await check('Apollo import lists: apollo (default), yc, sponsor, manual', () => {
     assert.deepEqual([...rules.APOLLO_IMPORT_LISTS], ['apollo', 'yc', 'sponsor', 'manual'])
   })
@@ -2760,6 +2828,26 @@ async function importBatchesHttpChecks() {
       assert.ok(r.dnc.some((x) => x.row === 902), 'row 902 is on the do-not-contact list')
       if (planted) {assert.ok(r.duplicates.some((x) => x.row === 952 && x.fingerprint), 'row 952 is fingerprinted')}
       assert.equal(r.errors.length, 0, JSON.stringify(r.errors.slice(0, 3)))
+    })
+
+    await check('Apollo preview in grouped batches (as the page sends it) gives the same counts as one request', async () => {
+      const ms = []
+      const run = await rules.runBatches(rules.groupApolloBatches(rows), async (batch) => {
+        const t0 = Date.now()
+        const r = await sup('POST', '/api/admin/outreach/import/apollo', body(batch, false))
+        ms.push(Date.now() - t0)
+        return r.status === 200 ? { ok: true, value: r.json.report } : { ok: false, reason: `${r.status} ${r.json?.error}` }
+      })
+      timings('Apollo preview batches', ms)
+      assert.ok(!run.failed, `stopped after ${run.done} rows: ${run.failed?.reason}`)
+      const merged = run.results.reduce((acc, x, i) => rules.mergeApolloReports(acc, rules.tagPreviewBrands(x, i)), rules.emptyApolloReport())
+      const sum = (rep) => ({
+        contacts: [...rep.existing, ...rep.created].reduce((n, b) => n + Number(b.contacts), 0),
+        created: rep.created.length, existing: rep.existing.length,
+        duplicates: rep.duplicates.map((d) => `${d.row}:${d.same_as_row ?? ''}:${d.fingerprint ? 'f' : ''}`).sort(),
+        dnc: rep.dnc.map((d) => d.row).sort(), errors: rep.errors.length,
+      })
+      assert.deepEqual(sum(merged), sum(preview.json.report))
     })
 
     await check(`Apollo commit of ${N.toLocaleString()} rows in 200-row batches: every batch answers 200, per-row skips never fail a batch`, async () => {

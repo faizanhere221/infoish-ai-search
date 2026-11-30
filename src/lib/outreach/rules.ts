@@ -1288,11 +1288,20 @@ export async function runInBatches<T, R>(
   onProgress?: (upTo: number, total: number) => void,
   size: number = IMPORT_BATCH_SIZE,
 ): Promise<BatchRun<T, R>> {
-  const batches = chunkRows(rows, size)
+  return runBatches(chunkRows(rows, size), send, onProgress)
+}
+
+// The same, for batches already made (groupApolloBatches()).
+export async function runBatches<T, R>(
+  batches: T[][],
+  send: (batch: T[], index: number) => Promise<BatchOutcome<R>>,
+  onProgress?: (upTo: number, total: number) => void,
+): Promise<BatchRun<T, R>> {
+  const total = batches.reduce((n, b) => n + b.length, 0)
   const results: R[] = []
   let done = 0
   for (let i = 0; i < batches.length; i++) {
-    onProgress?.(done + batches[i].length, rows.length)
+    onProgress?.(done + batches[i].length, total)
     let outcome: BatchOutcome<R>
     try {
       outcome = await send(batches[i], i)
@@ -1320,8 +1329,87 @@ export function emptyApolloReport(): ApolloReport {
   return { existing: [], created: [], duplicates: [], dnc: [], errors: [] }
 }
 
+// The keys outreach_import_contacts() links rows by, normalised like the SQL:
+// the contact email (repeats), and the brand's domain (domain, else website),
+// website and lower-cased company (brands created earlier in the file).
+export function apolloRowKeys(row: { email?: unknown; domain?: unknown; website?: unknown; company?: unknown }): string[] {
+  const keys: string[] = []
+  const email = normalizeEmail(row.email)
+  if (email) {keys.push(`e:${email}`)}
+  const domainSource = typeof row.domain === 'string' && row.domain.trim() ? row.domain : row.website
+  const domain = normalizeDomain(domainSource)
+  if (domain) {keys.push(`d:${domain}`)}
+  const web = normalizeUrl(row.website)
+  if (web) {keys.push(`w:${web}`)}
+  const company = typeof row.company === 'string' ? row.company.trim().toLowerCase() : ''
+  if (company) {keys.push(`c:${company}`)}
+  return keys
+}
+
+// Batches for outreach_import_contacts() whose results add up to exactly
+// the whole-file result: rows that share any key (same email, domain,
+// website or company, directly or through other rows) always go in the
+// same batch, in file order, so a repeat or a company seen twice is
+// judged with the rows it repeats. Groups are packed into batches of up
+// to `size` rows; a group bigger than that (one company with 300 contacts)
+// is a batch on its own.
+export function groupApolloBatches<T extends { email?: unknown; domain?: unknown; website?: unknown; company?: unknown }>(
+  rows: T[],
+  size: number = IMPORT_BATCH_SIZE,
+): T[][] {
+  const parent = rows.map((_, i) => i)
+  const find = (i: number): number => {
+    while (parent[i] !== i) {
+      parent[i] = parent[parent[i]]
+      i = parent[i]
+    }
+    return i
+  }
+  const firstWithKey = new Map<string, number>()
+  rows.forEach((row, i) => {
+    for (const k of apolloRowKeys(row)) {
+      const j = firstWithKey.get(k)
+      if (j === undefined) {firstWithKey.set(k, i)}
+      else {
+        const a = find(i)
+        const b = find(j)
+        if (a !== b) {parent[Math.max(a, b)] = Math.min(a, b)}
+      }
+    }
+  })
+  // Groups in the order of their first row; rows in file order.
+  const groups = new Map<number, number[]>()
+  rows.forEach((_, i) => {
+    const root = find(i)
+    const g = groups.get(root)
+    if (g) {g.push(i)} else {groups.set(root, [i])}
+  })
+  const n = Math.max(1, Math.floor(size))
+  const batches: number[][] = []
+  let current: number[] = []
+  for (const g of groups.values()) {
+    if (current.length > 0 && current.length + g.length > n) {
+      batches.push(current)
+      current = []
+    }
+    current = current.concat(g)
+  }
+  if (current.length > 0) {batches.push(current)}
+  return batches.map((b) => b.sort((x, y) => x - y).map((i) => rows[i]))
+}
+
+// A preview names the brands it would create "new-1", "new-2"... per call;
+// across batches those ids repeat, so each batch's get a batch prefix.
+export function tagPreviewBrands(report: ApolloReport, batchIndex: number): ApolloReport {
+  return {
+    ...report,
+    created: report.created.map((c) => ({ ...c, lead_id: c.lead_id.startsWith('new-') ? `new-${batchIndex + 1}-${c.lead_id.slice(4)}` : c.lead_id })),
+  }
+}
+
 // Two batch reports as one: contacts per existing brand add up (a later
-// batch also reaches brands an earlier one created), rows stay in order.
+// batch also reaches brands an earlier one created), rows stay in order,
+// brands sorted by company like the SQL report.
 export function mergeApolloReports(a: ApolloReport, b: ApolloReport): ApolloReport {
   const created = new Map(a.created.map((x) => [x.lead_id, { ...x }]))
   const existing = new Map(a.existing.map((x) => [x.lead_id, { ...x }]))
@@ -1333,9 +1421,11 @@ export function mergeApolloReports(a: ApolloReport, b: ApolloReport): ApolloRepo
   }
   for (const x of b.created) {created.set(x.lead_id, { ...x })}
   const byRow = <X extends { row: number }>(xs: X[]) => [...xs].sort((p, q) => p.row - q.row)
+  const byCompany = <X extends { company: string | null }>(xs: X[]) =>
+    [...xs].sort((p, q) => ((p.company ?? '') < (q.company ?? '') ? -1 : (p.company ?? '') > (q.company ?? '') ? 1 : 0))
   return {
-    existing: [...existing.values()],
-    created: [...created.values()],
+    existing: byCompany([...existing.values()]),
+    created: byCompany([...created.values()]),
     duplicates: byRow([...a.duplicates, ...(b.duplicates ?? [])]),
     dnc: byRow([...a.dnc, ...(b.dnc ?? [])]),
     errors: byRow([...a.errors, ...(b.errors ?? [])]),

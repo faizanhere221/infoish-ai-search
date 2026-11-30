@@ -4,8 +4,8 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logActivity } from '@/lib/activity'
 import {
-  APOLLO_IMPORT_LISTS, chunkRows, cleanApolloRow, emptyApolloReport, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner,
-  mergeApolloReports, type ApolloReport,
+  APOLLO_IMPORT_LISTS, cleanApolloRow, emptyApolloReport, groupApolloBatches, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner,
+  mergeApolloReports, tagPreviewBrands, type ApolloReport, type ApolloRow,
 } from '@/lib/outreach/rules'
 import { isMissingSchema, NEEDS_IMPORT_BATCHES_MIGRATION, NEEDS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, loadAssignDefaults, loadTeam, mapDbError, unauthorized } from '@/lib/outreach/server'
@@ -29,9 +29,10 @@ const schema = z.object({
 // only empty brand fields, and creates missing brands on `list`.
 // Same report both ways: contacts per existing brand, new brands,
 // duplicate contacts (fingerprints included), DNC hits, errors.
-// The page sends 200-row batches; a commit is also split here into
-// IMPORT_BATCH_SIZE calls, each its own transaction. When a call fails,
-// the calls before it stay imported and `not_imported` lists the rest.
+// The page sends groupApolloBatches() batches for both; a bigger request is
+// split here the same way, one call (and, on commit, one transaction) per
+// batch. When a commit call fails, the calls before it stay imported and
+// `not_imported` lists the rest.
 export async function POST(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -48,7 +49,7 @@ export async function POST(request: NextRequest) {
     if (!features.contacts) {return NextResponse.json(NEEDS_MIGRATION, { status: 409 })}
     if (list !== 'apollo' && !features.importBatches) {return NextResponse.json(NEEDS_IMPORT_BATCHES_MIGRATION, { status: 409 })}
     // The list argument exists from schema 11; older functions take 4 arguments.
-    const callArgs = (batch: Record<string, unknown>[], doCommit: boolean) => ({
+    const callArgs = (batch: object[], doCommit: boolean) => ({
       p_rows: batch, p_source: source, p_user_id: caller.userId, p_commit: doCommit,
       ...(features.importBatches ? { p_list: list } : {}),
     })
@@ -62,19 +63,54 @@ export async function POST(request: NextRequest) {
 
     // Re-check every row on the server; invalid rows are reported, not sent.
     const errors: ApolloReport['errors'] = []
-    const valid: (Record<string, unknown> & { _row: number })[] = []
+    const valid: (ApolloRow & { owner_user_id: string | null })[] = []
     rows.forEach((raw, i) => {
       const { row, errors: rowErrors } = cleanApolloRow({ ...raw, _row: typeof raw._row === 'number' ? raw._row : i + 2 })
       if (rowErrors.length > 0) {errors.push({ row: row._row, reason: rowErrors.join('; ') })}
       else {valid.push({ ...row, owner_user_id: owner })}
     })
 
+    // Preview and commit both run in groupApolloBatches() batches: rows
+    // sharing an email, domain, website or company stay in one batch, so
+    // the merged report equals a whole-file run (repeats and brands seen
+    // twice included), and no call runs long enough to time out.
+    const batches = groupApolloBatches(valid, IMPORT_BATCH_SIZE)
+    type Run = { report: ApolloReport; notImported: { row: number; reason: string }[] } | { error: NextResponse }
+    const runAll = async (doCommit: boolean): Promise<Run> => {
+      let report = emptyApolloReport()
+      const notImported: { row: number; reason: string }[] = []
+      for (let i = 0; i < batches.length; i++) {
+        const { data, error } = await supabase.rpc('outreach_import_contacts', callArgs(batches[i], doCommit))
+        if (error) {
+          if (isMissingSchema(error)) {return { error: NextResponse.json(NEEDS_MIGRATION, { status: 409 }) }}
+          const mapped = mapDbError(error)
+          const reason = mapped && mapped.code !== 'outreach_duplicate'
+            ? mapped.message
+            : `The database refused this batch (${error.code ?? 'unknown error'}).`
+          if (!mapped || mapped.code === 'outreach_timeout' || mapped.code === 'outreach_duplicate') {
+            captureError(error, { route: 'POST /api/admin/outreach/import/apollo', rows: batches[i].length, batch: i, commit: doCommit })
+          }
+          // Nothing saved yet (or a preview): answer with the real reason.
+          if (i === 0 || !doCommit) {
+            const status = mapped && mapped.code !== 'outreach_duplicate' ? mapped.status : 500
+            return { error: NextResponse.json({ error: `${reason}${doCommit ? ' Nothing was imported.' : ''}`, code: mapped?.code ?? null }, { status }) }
+          }
+          for (const r of batches.slice(i).flat()) {notImported.push({ row: r._row, reason: `Not imported: ${reason}` })}
+          break
+        }
+        const part = data as ApolloReport
+        report = mergeApolloReports(report, doCommit ? part : tagPreviewBrands(part, i))
+      }
+      return { report, notImported }
+    }
+
     // Members add contacts only to brands they own: a file matching anyone
     // else's brand is refused as a whole (an admin imports it instead).
+    let previewRun: Run | null = null
     if (!caller.isAdmin && valid.length > 0) {
-      const { data: dry, error: dryError } = await supabase.rpc('outreach_import_contacts', callArgs(valid, false))
-      if (dryError) {throw dryError}
-      const matched = ((dry ?? {}) as ApolloReport).existing.map((b) => b.lead_id)
+      previewRun = await runAll(false)
+      if ('error' in previewRun) {return previewRun.error}
+      const matched = previewRun.report.existing.map((b) => b.lead_id)
       if (matched.length > 0) {
         const { data: owners, error: ownersError } = await supabase
           .from('outreach_brands').select('lead_id, owner_user_id').in('lead_id', matched)
@@ -89,32 +125,9 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // A preview runs as one call (it writes nothing and must see the whole
-    // file to spot repeats); a commit runs in batches.
-    let report = emptyApolloReport()
-    const notImported: { row: number; reason: string }[] = []
-    const batches = commit ? chunkRows(valid, IMPORT_BATCH_SIZE) : valid.length > 0 ? [valid] : []
-    for (let i = 0; i < batches.length; i++) {
-      const { data, error } = await supabase.rpc('outreach_import_contacts', callArgs(batches[i], commit))
-      if (error) {
-        if (isMissingSchema(error)) {return NextResponse.json(NEEDS_MIGRATION, { status: 409 })}
-        const mapped = mapDbError(error)
-        const reason = mapped && mapped.code !== 'outreach_duplicate'
-          ? mapped.message
-          : `The database refused this batch (${error.code ?? 'unknown error'}).`
-        if (!mapped || mapped.code === 'outreach_timeout' || mapped.code === 'outreach_duplicate') {
-          captureError(error, { route: 'POST /api/admin/outreach/import/apollo', rows: batches[i].length, batch: i, commit })
-        }
-        // Nothing saved yet: answer with the real reason.
-        if (i === 0) {
-          const status = mapped && mapped.code !== 'outreach_duplicate' ? mapped.status : 500
-          return NextResponse.json({ error: `${reason}${commit ? ' Nothing was imported.' : ''}`, code: mapped?.code ?? null }, { status })
-        }
-        for (const r of batches.slice(i).flat()) {notImported.push({ row: r._row, reason: `Not imported: ${reason}` })}
-        break
-      }
-      report = mergeApolloReports(report, data as ApolloReport)
-    }
+    const run = !commit && previewRun ? previewRun : await runAll(commit)
+    if ('error' in run) {return run.error}
+    const { report, notImported } = run
     report.errors = [...errors, ...report.errors].sort((a, b) => a.row - b.row)
 
     const added = [...report.existing, ...report.created].reduce((n, b) => n + Number(b.contacts), 0)
