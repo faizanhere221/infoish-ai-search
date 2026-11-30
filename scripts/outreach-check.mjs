@@ -1518,7 +1518,7 @@ async function httpChecks() {
         const body = (commit) => ({ source: `apollo_${tag}.csv`, rows, commit })
         const p = await call('POST', '/api/admin/outreach/import/apollo', body(false))
         assert.equal(p.status, 200, JSON.stringify(p.json))
-        assert.deepEqual(p.json.counts, { contacts_added: 3, existing_brands: 1, new_brands: 1, duplicates: 1, dnc: 1, errors: 1 })
+        assert.deepEqual(p.json.counts, { contacts_added: 3, existing_brands: 1, new_brands: 1, duplicates: 1, dnc: 1, errors: 1, not_imported: 0 })
         assert.equal(p.json.report.existing[0].lead_id, contactBrand)
         assert.equal((await call('GET', `/api/admin/outreach/leads/brands?q=${encodeURIComponent(`${tag} Newco`)}`)).json.total, 0, 'preview wrote nothing')
         const c = await call('POST', '/api/admin/outreach/import/apollo', body(true))
