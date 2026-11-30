@@ -2820,10 +2820,18 @@ async function importBatchesHttpChecks() {
         const r = await sup('GET', `/api/admin/outreach/leads/brands?q=${encodeURIComponent(tag)}&limit=200&ids=1`)
         ids.push(...(r.json?.ids ?? []))
       }
+      // With the service key the purge goes straight to the database, so a
+      // dev server that stopped answering still leaves no test brands.
       for (const chunk of rules.chunkRows(ids, 200)) {
-        await sup('POST', '/api/admin/outreach/leads/brands/delete', { lead_ids: chunk })
-        const p = await sup('POST', '/api/admin/outreach/leads/brands/purge', { lead_ids: chunk, commit: true })
-        purged += p.json?.purge?.brands ?? 0
+        if (db) {
+          await db.rpc('outreach_delete_leads', { p_lead_type: 'brand', p_lead_ids: chunk, p_user_id: null })
+          const p = await db.rpc('outreach_purge_deleted_brands', { p_lead_ids: chunk, p_dry_run: false })
+          purged += p.data?.brands ?? 0
+        } else {
+          await sup('POST', '/api/admin/outreach/leads/brands/delete', { lead_ids: chunk }).catch(() => null)
+          const p = await sup('POST', '/api/admin/outreach/leads/brands/purge', { lead_ids: chunk, commit: true }).catch(() => null)
+          purged += p?.json?.purge?.brands ?? 0
+        }
       }
     }
     console.log(`\nCleanup: ${purged} test brands purged${dncId ? ', DNC domain removed' : ''}${planted ? ', planted hash removed' : ''}.`)
