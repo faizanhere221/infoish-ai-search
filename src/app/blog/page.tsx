@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '67',
+    title: "Running a Multi-Country Tech Influencer Campaign: Sequencing, Localisation and Compliance",
+    excerpt: "Plan a multi-country tech influencer campaign: choose launch markets, localise messaging, manage creators across time zones and keep disclosure compliant.",
+    date: '2026-11-30',
+    author: 'Infoishai Team',
+    category: 'Strategy',
+    readTime: '9 min read',
+    slug: 'multi-country-tech-influencer-campaign',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '66',
     title: "How to Evaluate the Technical Credibility of a Tech Influencer",
     excerpt: "Check whether a tech influencer truly understands your category: expertise signals, sample questions, content audits and a short test brief before you commit.",
