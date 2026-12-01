@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '68',
+    title: "Free Tools for B2B Influencer Marketers: Vetting, Tracking and Reporting",
+    excerpt: "A curated list of free tools for B2B influencer marketers covering vetting, link tracking, reporting and contracts, with honest notes on what each will not do.",
+    date: '2026-12-01',
+    author: 'Infoishai Team',
+    category: 'Tools',
+    readTime: '8 min read',
+    slug: 'free-tools-b2b-influencer-marketers',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '67',
     title: "Running a Multi-Country Tech Influencer Campaign: Sequencing, Localisation and Compliance",
     excerpt: "Plan a multi-country tech influencer campaign: choose launch markets, localise messaging, manage creators across time zones and keep disclosure compliant.",
