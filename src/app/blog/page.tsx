@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '69',
+    title: "Influencer Campaign Report Template for B2B Tech Teams",
+    excerpt: "Use this influencer campaign report template for B2B tech teams: KPIs by funnel stage, weekly cadence, narrative notes and what leadership wants to see.",
+    date: '2026-12-01',
+    author: 'Infoishai Team',
+    category: 'Strategy',
+    readTime: '8 min read',
+    slug: 'influencer-campaign-report-template',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '68',
     title: "Free Tools for B2B Influencer Marketers: Vetting, Tracking and Reporting",
     excerpt: "A curated list of free tools for B2B influencer marketers covering vetting, link tracking, reporting and contracts, with honest notes on what each will not do.",
