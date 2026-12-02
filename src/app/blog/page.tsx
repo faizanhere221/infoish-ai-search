@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '71',
+    title: "Tech Influencer Cost Calculator: Estimate a Creator Fee Before You Ask for a Quote",
+    excerpt: "Estimate a tech creator fee from views, platform and deliverable type. Learn the formula behind the calculator, its limits and how to use it in negotiation.",
+    date: '2026-12-02',
+    author: 'Infoishai Team',
+    category: 'Strategy',
+    readTime: '7 min read',
+    slug: 'tech-influencer-cost-calculator',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '70',
     title: "Tech Influencer Marketing Glossary: 40 Terms Explained for B2B Teams",
     excerpt: "Plain-English definitions of 40 tech influencer marketing terms, from CPM and usage rights to whitelisting and media kits, with links to deeper guides.",
