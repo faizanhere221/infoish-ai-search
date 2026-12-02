@@ -24,6 +24,19 @@ interface BlogPost {
 
 const blogPosts: BlogPost[] = [
   {
+    id: '70',
+    title: "Tech Influencer Marketing Glossary: 40 Terms Explained for B2B Teams",
+    excerpt: "Plain-English definitions of 40 tech influencer marketing terms, from CPM and usage rights to whitelisting and media kits, with links to deeper guides.",
+    date: '2026-12-02',
+    author: 'Infoishai Team',
+    category: 'Guide',
+    readTime: '11 min read',
+    slug: 'tech-influencer-marketing-glossary',
+    featured: true,
+    views: '0',
+    isNew: true
+  },
+  {
     id: '69',
     title: "Influencer Campaign Report Template for B2B Tech Teams",
     excerpt: "Use this influencer campaign report template for B2B tech teams: KPIs by funnel stage, weekly cadence, narrative notes and what leadership wants to see.",
