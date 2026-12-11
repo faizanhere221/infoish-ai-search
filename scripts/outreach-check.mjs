@@ -42,6 +42,12 @@
 //   Pure checks also cover assignment rules: round-robin split, Interested,
 //   Stale, import owner, claim cap and allowance.
 //
+//   Agents (outreach_agents_migration.sql): pure checks for key format,
+//   hashing and scopes; with AGENT_KEY in .env.test.local the HTTP run checks
+//   the key reads what its scopes allow, every write and other section is
+//   refused, approvals dedupe, decisions are idempotent (ADMIN_TOKEN or
+//   SUPER_ADMIN_TOKEN) and a revoked key answers 401 (SUPER_ADMIN_TOKEN).
+//
 // Outreach role access (403 outside the section) lives in
 // scripts/security-check.mjs (OUTREACH_TOKEN).
 
@@ -3370,6 +3376,166 @@ async function teamPromotionHttpChecks() {
   }
 }
 
+// ─── Agents: keys, scopes, approvals (outreach_agents_migration.sql) ─────────
+
+async function agentChecks() {
+  console.log('\nAgent key checks (pure)\n')
+  const ak = await import(tsUrl('src/lib/agent-access.ts'))
+  const O = '/api/admin/outreach'
+
+  await check('agent keys: iak_<8 hex>_<43 chars>, random, prefix kept, SHA-256 hex hash', async () => {
+    const a = ak.generateAgentKey()
+    const b = ak.generateAgentKey()
+    assert.ok(ak.isAgentKeyFormat(a), a.slice(0, 13))
+    assert.notEqual(a, b)
+    assert.equal(ak.agentKeyPrefix(a), a.slice(0, 12))
+    const h = await ak.hashAgentKey(a)
+    assert.match(h, /^[0-9a-f]{64}$/)
+    assert.equal(h, await ak.hashAgentKey(a))
+    assert.notEqual(h, await ak.hashAgentKey(b))
+    assert.ok(!ak.isAgentKeyFormat('iak_123'))
+    assert.ok(!ak.isAgentKeyFormat('eyJhbGciOiJIUzI1NiJ9.x.y'))
+  })
+
+  await check('scopes: reads, approvals and runs allowed; every lead / partner / team write refused', () => {
+    const all = ak.DEFAULT_AGENT_SCOPES.outreach
+    const yes = [
+      ['GET', O + '/mailboxes'], ['GET', O + '/check-duplicate'], ['GET', O + '/leads/creators/C-0012'],
+      ['GET', O + '/leads/brands/B-0003/contacts'], ['GET', O + '/leads/creators/C-0012/managers'],
+      ['GET', O + '/partners'], ['GET', O + '/partners/P-0001'], ['GET', O + '/database/creators/C-0012'],
+      ['POST', O + '/approvals'], ['GET', O + '/approvals'], ['POST', O + '/agent-runs'],
+      ['PATCH', O + '/agent-runs/abc-123'], ['GET', O + '/agent-runs/latest'], ['GET', O + '/agent-runs/usage'], ['POST', O + '/learnings'],
+    ]
+    for (const [m, p] of yes) {assert.ok(ak.scopeAllows(all, m, p), m + ' ' + p)}
+    const no = [
+      ['POST', O + '/leads/creators'], ['PATCH', O + '/leads/creators/C-0012'], ['POST', O + '/actions'],
+      ['PATCH', O + '/approvals/abc'], ['GET', O + '/team'], ['POST', O + '/agents'], ['DELETE', O + '/agent-keys/x'],
+      ['POST', O + '/partners'], ['GET', O + '/export/already-in-sheet'], ['POST', O + '/claim'],
+      ['GET', O + '/leads/creators/C-0012/../../team'], ['GET', '/api/admin/users'],
+    ]
+    for (const [m, p] of no) {assert.ok(!ak.scopeAllows(all, m, p), m + ' ' + p)}
+    assert.ok(!ak.scopeAllows(['leads:read'], 'POST', O + '/approvals'), 'a key without approvals:write can not add items')
+    assert.ok(!ak.scopeAllows([], 'GET', O + '/mailboxes'))
+    assert.ok(!ak.scopeAllows(['no_such_scope'], 'GET', O + '/mailboxes'))
+  })
+
+  await check('agent accounts: <agent>@agents.invalid, never a real address', () => {
+    assert.equal(ak.agentEmail('outreach'), 'outreach@agents.invalid')
+    assert.equal(ak.agentFromEmail('outreach@agents.invalid'), 'outreach')
+    assert.equal(ak.agentFromEmail('outreach@infoishai.com'), null)
+  })
+}
+
+// Agent keys over HTTP. Needs AGENT_KEY (an outreach agent key from the Team
+// page) in .env.test.local; ADMIN_TOKEN or SUPER_ADMIN_TOKEN adds the
+// approval decision checks; SUPER_ADMIN_TOKEN adds the revoked-key check.
+// WRITES DATA: two question items in the approval queue (decided at once,
+// none left pending) and one extra key, revoked at once.
+async function agentHttpChecks() {
+  const fileEnv = loadEnvFile(path.join(REPO_ROOT, '.env.test.local'))
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  const KEY = getEnv('AGENT_KEY')
+  const ADMIN = getEnv('SUPER_ADMIN_TOKEN') || getEnv('ADMIN_TOKEN')
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  console.log('\nAgent HTTP checks against ' + BASE_URL + ' (writes data)\n')
+  if (!KEY) {
+    skip('agent key checks', 'AGENT_KEY not set in .env.test.local')
+    return
+  }
+  const call = async (method, urlPath, { bearer, cookie, body } = {}) => {
+    const h = { 'Content-Type': 'application/json' }
+    if (bearer) {h.Authorization = 'Bearer ' + bearer}
+    if (cookie) {h.Cookie = 'auth_token=' + cookie}
+    const res = await fetch(BASE_URL + urlPath, { method, headers: h, body: body ? JSON.stringify(body) : undefined })
+    let json = null
+    try { json = await res.json() } catch { /* non-JSON */ }
+    return { status: res.status, json }
+  }
+  const O = '/api/admin/outreach'
+  const ping = await call('GET', O + '/mailboxes', { bearer: KEY }).catch(() => null)
+  if (!ping) {
+    skip('agent key checks', 'no server at ' + BASE_URL)
+    return
+  }
+
+  await check('agent key: reads mailboxes, duplicates, usage', async () => {
+    assert.equal(ping.status, 200, JSON.stringify(ping.json))
+    assert.equal((await call('GET', O + '/check-duplicate?type=creator&email=nobody%40outreach-check.invalid', { bearer: KEY })).status, 200)
+    const u = await call('GET', O + '/agent-runs/usage', { bearer: KEY })
+    assert.equal(u.status, 200)
+    assert.equal(typeof u.json.cost.spent_usd, 'number')
+  })
+
+  await check('agent key: writes and other sections refused (403), a bad key 401', async () => {
+    assert.equal((await call('POST', O + '/leads/creators', { bearer: KEY, body: { name: 'x' } })).status, 403)
+    assert.equal((await call('GET', O + '/team', { bearer: KEY })).status, 403)
+    assert.equal((await call('PATCH', O + '/approvals/x', { bearer: KEY, body: { decision: 'approve' } })).status, 403)
+    assert.equal((await call('GET', '/api/admin/users', { bearer: KEY })).status, 403)
+    assert.equal((await call('GET', '/api/dashboard/action-needed', { bearer: KEY })).status, 403)
+    const bad = 'iak_00000000_' + 'A'.repeat(43)
+    assert.equal((await call('GET', O + '/mailboxes', { bearer: bad })).status, 401)
+  })
+
+  const tag = 'agentcheck' + Date.now()
+  const ids = []
+  await check('approvals: an agent adds an item; the same dedupe key adds nothing; bad payloads refused', async () => {
+    const item = { type: 'question', priority: 'normal', note: 'outreach-check ' + tag, context: { category: 'other' }, dedupe_key: 'check:' + tag + ':1' }
+    const a = await call('POST', O + '/approvals', { bearer: KEY, body: item })
+    assert.equal(a.status, 201, JSON.stringify(a.json))
+    ids.push(a.json.approval.id)
+    const again = await call('POST', O + '/approvals', { bearer: KEY, body: item })
+    assert.equal(again.status, 200)
+    assert.equal(again.json.duplicate, true)
+    const b = await call('POST', O + '/approvals', { bearer: KEY, body: { ...item, dedupe_key: 'check:' + tag + ':2' } })
+    assert.equal(b.status, 201)
+    ids.push(b.json.approval.id)
+    assert.equal((await call('POST', O + '/approvals', { bearer: KEY, body: { type: 'status_change', lead_type: 'creator', lead_id: 'C-0', payload: { action: 'signed_up' } } })).status, 404, 'unknown lead')
+    assert.equal((await call('POST', O + '/approvals', { bearer: KEY, body: { type: 'opt_out', payload: { dnc: { key_type: 'email', value: 'not-an-email' } } } })).status, 400)
+    assert.equal((await call('POST', O + '/approvals', { bearer: KEY, body: { ...item, context: { secret: 1 } } })).status, 400, 'context keys are fixed')
+  })
+
+  if (!ADMIN) {
+    skip('approval decisions', 'ADMIN_TOKEN / SUPER_ADMIN_TOKEN not set')
+  } else if (ids.length === 2) {
+    await check('approvals: approve is idempotent, a different decision after it is 409, reject needs a note', async () => {
+      const p = (id, body) => call('PATCH', O + '/approvals/' + id, { cookie: ADMIN, body })
+      const first = await p(ids[0], { decision: 'approve' })
+      assert.equal(first.status, 200, JSON.stringify(first.json))
+      assert.equal(first.json.approval.status, 'approved')
+      assert.ok(first.json.approval.decided_by && first.json.approval.decided_at)
+      assert.equal((await p(ids[0], { decision: 'approve' })).status, 200)
+      assert.equal((await p(ids[0], { decision: 'reject', note: 'late' })).status, 409)
+      assert.equal((await p(ids[1], { decision: 'reject' })).status, 400, 'reject without a note')
+      const rej = await p(ids[1], { decision: 'reject', note: 'outreach-check' })
+      assert.equal(rej.status, 200)
+      assert.equal(rej.json.approval.status, 'rejected')
+      const mine = await call('GET', O + '/approvals?status=rejected&since=' + encodeURIComponent(new Date(Date.now() - 600000).toISOString()), { bearer: KEY })
+      assert.equal(mine.status, 200)
+      assert.ok(mine.json.approvals.some((x) => x.id === ids[1]), 'the agent reads its own decided items')
+    })
+  }
+
+  if (!SUPER) {
+    skip('revoked agent key', 'SUPER_ADMIN_TOKEN not set')
+    return
+  }
+  await check('a revoked key answers 401 on the next request', async () => {
+    const list = await call('GET', O + '/agents', { cookie: SUPER })
+    assert.equal(list.status, 200)
+    const agent = list.json.agents.find((x) => x.agent === 'outreach')
+    assert.ok(agent, 'add the outreach agent on the Team page first')
+    const made = await call('POST', O + '/agents/' + encodeURIComponent(agent.user_id) + '/keys', { cookie: SUPER, body: { label: 'outreach-check ' + tag, scopes: ['mailboxes:read'], reason: 'outreach-check revoke test' } })
+    assert.equal(made.status, 201, JSON.stringify(made.json))
+    const key = made.json.key
+    assert.equal((await call('GET', O + '/mailboxes', { bearer: key })).status, 200)
+    assert.equal((await call('GET', O + '/check-duplicate?type=creator&email=a%40b.co', { bearer: key })).status, 403, 'outside its one scope')
+    const rev = await call('DELETE', O + '/agent-keys/' + encodeURIComponent(made.json.agent_key.id), { cookie: SUPER, body: { reason: 'outreach-check revoke test' } })
+    assert.equal(rev.status, 200, JSON.stringify(rev.json))
+    assert.equal((await call('GET', O + '/mailboxes', { bearer: key })).status, 401)
+  })
+}
+
 await pureChecks()
 await databaseChecks()
 await contactsListsChecks()
@@ -3377,6 +3543,7 @@ await followUpChecks()
 await assignmentChecks()
 await importBatchChecks()
 await partnerChecks()
+await agentChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
@@ -3393,6 +3560,7 @@ if (args.includes('--http')) {
   await importBatchesHttpChecks()
   await partnersHttpChecks()
   await teamPromotionHttpChecks()
+  await agentHttpChecks()
 }
 
 console.log(`\n${passCount} passed, ${failCount} failed, ${skipCount} skipped`)

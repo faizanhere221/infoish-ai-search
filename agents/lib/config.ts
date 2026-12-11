@@ -1,0 +1,50 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse } from 'yaml'
+import { z } from 'zod'
+import { AGENTS_DIR } from './env.ts'
+
+const modelSchema = z.object({
+  model: z.string().min(1),
+  effort: z.enum(['low', 'medium', 'high']).default('medium'),
+  max_tokens: z.number().int().min(256).max(32_000).default(2000),
+})
+
+const priceSchema = z.object({
+  input: z.number().min(0),
+  output: z.number().min(0),
+  cache_write: z.number().min(0),
+  cache_read: z.number().min(0),
+})
+
+export const outreachConfigSchema = z.object({
+  agent: z.literal('outreach'),
+  enabled: z.boolean(),
+  draft_only: z.boolean(),
+  caps: z.object({
+    max_replies_per_run: z.number().int().min(1).max(500),
+    first_run_days: z.number().int().min(1).max(60),
+    max_message_chars: z.number().int().min(1000).max(100_000),
+    max_images_per_reply: z.number().int().min(0).max(10),
+  }),
+  folders: z.array(z.string().min(1)).min(1),
+  models: z.object({ classify: modelSchema, extract: modelSchema, draft: modelSchema }),
+  prices_per_mtok: z.record(z.string(), priceSchema),
+  budget: z.object({ monthly_usd: z.number().min(1), pause_at_pct: z.number().min(1).max(100) }),
+  signatures: z.object({
+    default: z.string().min(1),
+    by_mailbox: z.record(z.string(), z.string()).default({}),
+    company_line: z.string().min(1),
+  }),
+  generic_email_domains: z.array(z.string()).default([]),
+})
+export type OutreachConfig = z.infer<typeof outreachConfigSchema>
+
+export function loadOutreachConfig(): OutreachConfig {
+  const raw = parse(readFileSync(join(AGENTS_DIR, 'outreach', 'config.yaml'), 'utf8'))
+  const parsed = outreachConfigSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(`outreach/config.yaml is invalid:\n${z.prettifyError(parsed.error)}`)
+  }
+  return parsed.data
+}

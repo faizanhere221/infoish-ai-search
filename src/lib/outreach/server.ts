@@ -16,25 +16,40 @@ type Supabase = ReturnType<typeof createServerSupabase>
 //   admin         every lead, + assign, delete/restore, bulk changes,
 //                 mailboxes, targets, DNC, erase
 //   super_admin   + add / remove team members, change their role
+//   agent         an agent key (src/lib/agent-access.ts). Middleware already
+//                 limited it to the routes its scopes name. Inside them it
+//                 READS every lead / partner (it matches replies on anyone's
+//                 leads), is never an admin, and writes only what its
+//                 scopes allow (approvals, runs, learnings in Phase 1).
 
 export interface OutreachCaller {
   userId: string
   role: string
   isAdmin: boolean
   isSuperAdmin: boolean
+  isAgent: boolean
+  agentName: string | null
+  agentKeyId: string | null
 }
 
 export function getOutreachCaller(request: NextRequest): OutreachCaller | null {
   const userId = request.headers.get('x-user-id')
   const role = request.headers.get('x-user-role') ?? ''
-  if (!userId || !['admin', 'super_admin', 'outreach'].includes(role)) {return null}
+  if (!userId || !['admin', 'super_admin', 'outreach', 'agent'].includes(role)) {return null}
+  const isAgent = role === 'agent'
   return {
     userId,
     role,
     isAdmin: role === 'admin' || role === 'super_admin',
     isSuperAdmin: role === 'super_admin',
+    isAgent,
+    agentName: isAgent ? request.headers.get('x-agent-name') : null,
+    agentKeyId: isAgent ? request.headers.get('x-agent-key-id') : null,
   }
 }
+
+// Agent-only routes (approvals POST, runs, learnings).
+export const agentOnly = () => NextResponse.json({ error: 'Agent key required' }, { status: 403 })
 
 export const unauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 export const adminOnly = () => NextResponse.json({ error: 'Admin access required' }, { status: 403 })
@@ -72,7 +87,8 @@ export async function leadAccess(
   leadType: LeadType,
   leadId: string,
 ): Promise<boolean> {
-  if (caller.isAdmin) {return true}
+  // Agents read every lead; their scopes give them no lead write route.
+  if (caller.isAdmin || caller.isAgent) {return true}
   const { data, error } = await supabase.from(leadTable(leadType)).select('owner_user_id').eq('lead_id', leadId).maybeSingle()
   if (error) {throw error}
   return !!data && data.owner_user_id === caller.userId
@@ -81,7 +97,7 @@ export async function leadAccess(
 // Lists, counts and exports: a member only ever sees their own leads,
 // whatever owner filter they send.
 export function scopeToCaller<T extends { owner?: unknown }>(filters: T, caller: OutreachCaller): T {
-  if (!caller.isAdmin) {(filters as { owner?: unknown }).owner = caller.userId}
+  if (!caller.isAdmin && !caller.isAgent) {(filters as { owner?: unknown }).owner = caller.userId}
   return filters
 }
 

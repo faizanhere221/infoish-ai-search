@@ -1,0 +1,151 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, RefreshCw } from 'lucide-react'
+import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { APPROVAL_STATUSES, APPROVAL_TYPE_LABELS, APPROVAL_TYPES, type ApprovalDecision } from '@/lib/outreach/approvals'
+import type { MonthCost } from '@/lib/outreach/agent-runs'
+import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
+import { ApprovalCard, type ApprovalItem } from '@/components/admin/outreach/ApprovalCard'
+import { Card, ghostButtonClass, ProgressBar, selectClass } from '@/components/admin/outreach/ui'
+
+interface ListResponse {
+  ready: boolean
+  approvals: ApprovalItem[]
+  total: number
+  pending?: { opt_out: number; urgent: number; normal: number }
+  agents?: string[]
+  cost?: MonthCost
+}
+
+const PAGE = 50
+
+// /admin/outreach/approvals (admin, super_admin): everything the agents want
+// to do that needs a person. Opt-outs first, then brand replies, then the rest.
+export default function ApprovalsPage() {
+  useDocumentTitle('Approvals')
+  const { me, toast, bump } = useOutreach()
+  const [status, setStatus] = useState('pending')
+  const [type, setType] = useState('')
+  const [agent, setAgent] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [data, setData] = useState<ListResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const qs = new URLSearchParams({ status, limit: String(PAGE), offset: String(offset) })
+    if (type) {qs.set('type', type)}
+    if (agent) {qs.set('agent', agent)}
+    const res = await fetch(`/api/admin/outreach/approvals?${qs}`)
+    const body = await readJson<ListResponse>(res)
+    setLoading(false)
+    if (!res.ok) {
+      toast('error', body.error ?? 'Failed to load approvals')
+      return
+    }
+    setData(body)
+  }, [status, type, agent, offset, toast])
+
+  useEffect(() => { if (me?.is_admin) {void load()} }, [load, me])
+
+  if (me && !me.is_admin) {return <p className="text-sm text-slate-400">Only admins review agent work.</p>}
+
+  const decide = async (item: ApprovalItem, decision: ApprovalDecision, body: Record<string, unknown>): Promise<boolean> => {
+    const res = await fetch(`/api/admin/outreach/approvals/${encodeURIComponent(item.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, ...body }),
+    })
+    const out = await readJson<{ message: string }>(res)
+    if (!res.ok) {
+      toast('error', out.error ?? 'Failed')
+      await load()
+      return false
+    }
+    toast('success', out.message)
+    bump()
+    await load()
+    return true
+  }
+
+  const pending = data?.pending
+  const cost = data?.cost
+  const costState = !cost ? 'ok' : cost.pct >= 90 ? 'bad' : cost.pct >= 70 ? 'warn' : 'ok'
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-white">Approvals</h1>
+          <p className="text-sm text-slate-400">Agent drafts and proposed CRM changes. Approving a CRM change applies it as you; nothing is emailed in this phase.</p>
+        </div>
+        <button onClick={() => void load()} className={ghostButtonClass}><RefreshCw className="h-4 w-4" /> Refresh</button>
+      </div>
+
+      {data && !data.ready && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+          Run supabase/outreach_agents_migration.sql in the Supabase SQL Editor to use the approval queue.
+        </p>
+      )}
+
+      {pending && (pending.opt_out > 0 || pending.urgent > 0) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+          <AlertTriangle className="h-4 w-4" />
+          {pending.opt_out > 0 && <span>{pending.opt_out} opt-out{pending.opt_out === 1 ? '' : 's'} to confirm</span>}
+          {pending.opt_out > 0 && pending.urgent > 0 && <span>·</span>}
+          {pending.urgent > 0 && <span>{pending.urgent} brand repl{pending.urgent === 1 ? 'y' : 'ies'} waiting</span>}
+        </div>
+      )}
+
+      {cost && (
+        <Card title="Agent API spend this month (estimate)">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <span className="text-2xl font-semibold text-white">${cost.spent_usd.toFixed(2)}</span>
+            <span className="text-sm text-slate-400">of ${cost.budget_usd.toFixed(0)} · {cost.pct}% · {cost.runs} run{cost.runs === 1 ? '' : 's'} in {cost.month}</span>
+          </div>
+          <div className="mt-2"><ProgressBar value={cost.spent_usd} max={cost.budget_usd} state={costState} /></div>
+          {cost.paused_non_urgent && (
+            <p className="mt-2 text-xs text-red-300">Over 90% of the budget: non-urgent agent work is paused. Reading replies and opt-outs keep running.</p>
+          )}
+        </Card>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <select value={status} onChange={(e) => { setStatus(e.target.value); setOffset(0) }} className={selectClass} aria-label="Status">
+          {APPROVAL_STATUSES.map((s) => <option key={s} value={s}>{s === 'pending' ? 'Waiting for you' : s[0].toUpperCase() + s.slice(1)}</option>)}
+          <option value="all">All</option>
+        </select>
+        <select value={type} onChange={(e) => { setType(e.target.value); setOffset(0) }} className={selectClass} aria-label="Type">
+          <option value="">Every type</option>
+          {APPROVAL_TYPES.map((t) => <option key={t} value={t}>{APPROVAL_TYPE_LABELS[t]}</option>)}
+        </select>
+        <select value={agent} onChange={(e) => { setAgent(e.target.value); setOffset(0) }} className={selectClass} aria-label="Agent">
+          <option value="">Every agent</option>
+          {(data?.agents ?? []).map((a) => <option key={a} value={a}>{a}</option>)}
+        </select>
+        {data && <span className="text-xs text-slate-500">{data.total.toLocaleString()} item{data.total === 1 ? '' : 's'}</span>}
+      </div>
+
+      {loading && !data ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : (data?.approvals ?? []).length === 0 ? (
+        <p className="rounded-xl border border-slate-800 bg-slate-900 px-4 py-10 text-center text-sm text-slate-500">
+          {status === 'pending' ? 'Nothing waiting for you.' : 'No items.'}
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {(data?.approvals ?? []).map((a) => <ApprovalCard key={`${a.id}-${a.status}-${a.apply_error ?? ''}`} item={a} onDecide={decide} />)}
+        </div>
+      )}
+
+      {data && data.total > PAGE && (
+        <div className="flex items-center justify-end gap-2 text-sm text-slate-400">
+          <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))} className={ghostButtonClass}>Previous</button>
+          <span>{offset + 1}–{Math.min(offset + PAGE, data.total)} of {data.total}</span>
+          <button disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)} className={ghostButtonClass}>Next</button>
+        </div>
+      )}
+    </div>
+  )
+}

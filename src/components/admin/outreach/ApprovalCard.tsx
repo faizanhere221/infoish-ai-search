@@ -1,0 +1,307 @@
+'use client'
+
+import { useMemo, useState } from 'react'
+import Link from 'next/link'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, RotateCcw, ShieldOff, X } from 'lucide-react'
+import { cn } from '@/lib/utils'
+import {
+  AGENT_STATUS_ACTIONS, APPLY_TYPES, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
+} from '@/lib/outreach/approvals'
+import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
+import { PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
+import { ReasonDialog } from '@/components/admin/ReasonDialog'
+import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+
+export type ApprovalItem = ApprovalRow & { lead_name: string | null; decided_by_name: string | null }
+
+type Payload = Record<string, unknown>
+type Rate = { platform?: string; format?: string; price?: unknown; currency?: string; usage_note?: string | null }
+
+function leadHref(leadId: string | null): string | null {
+  if (!leadId) {return null}
+  if (/^C-\d+$/.test(leadId)) {return `/admin/outreach/creators?q=${encodeURIComponent(leadId)}`}
+  if (/^B-\d+$/.test(leadId)) {return `/admin/outreach/brands?q=${encodeURIComponent(leadId)}`}
+  if (/^P-\d+$/.test(leadId)) {return `/admin/outreach/partners?open=${encodeURIComponent(leadId)}`}
+  return null
+}
+
+const PRIORITY_STYLE: Record<string, string> = {
+  opt_out: 'bg-red-500/15 text-red-300 border-red-500/40',
+  urgent: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+  normal: 'bg-slate-800 text-slate-400 border-slate-700',
+}
+const PRIORITY_LABEL: Record<string, string> = { opt_out: 'Opt-out', urgent: 'Brand reply · urgent', normal: 'Normal' }
+
+const listText = (v: unknown): string => (Array.isArray(v) ? v.join(', ') : v === null || v === undefined ? '' : String(v))
+const fromListText = (s: string): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
+
+const DB_LIST_FIELDS = ['payment_methods', 'audience_countries', 'audience_languages', 'past_collabs', 'tags']
+const DB_FIELD_LABELS: Record<string, string> = {
+  availability: 'Availability (available, limited, booked)', next_available_date: 'Next available (YYYY-MM-DD)',
+  min_lead_days: 'Days of notice', payment_methods: 'Payment methods (wise, payoneer, bank, paypal, crypto)',
+  upfront_pct: 'Upfront %', audience_countries: 'Top audience countries', audience_languages: 'Audience languages',
+  past_collabs: 'Past collaborations', followers: 'Followers (platform: count)', tags: 'Tags', notes: 'Notes (added with a date)',
+}
+
+// Payload editors: what approving does, editable before Edit & approve.
+function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payload: Payload; onChange: (p: Payload) => void }) {
+  if (item.type === 'status_change') {
+    const actions: readonly string[] = item.lead_type === 'brand' ? AGENT_STATUS_ACTIONS.brand : AGENT_STATUS_ACTIONS.creator
+    return (
+      <label className="flex items-center gap-2 text-sm text-slate-300">
+        Set status to
+        <select value={String(payload.action ?? '')} onChange={(e) => onChange({ ...payload, action: e.target.value })} className={selectClass}>
+          {actions.map((a) => <option key={a} value={a}>{a.replace(/_/g, ' ')}</option>)}
+        </select>
+      </label>
+    )
+  }
+  if (item.type === 'database_update') {
+    const fields = (payload.fields as Payload | undefined) ?? {}
+    const rates = ((payload.rates as Rate[] | undefined) ?? [])
+    const setField = (k: string, v: string) => {
+      const next = { ...fields }
+      if (v.trim() === '') {delete next[k]}
+      else if (DB_LIST_FIELDS.includes(k)) {next[k] = fromListText(v)}
+      else if (k === 'min_lead_days' || k === 'upfront_pct') {next[k] = Number(v)}
+      else {next[k] = v}
+      onChange({ ...payload, fields: next })
+    }
+    const setRate = (i: number, patch: Partial<Rate>) => onChange({ ...payload, rates: rates.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+    return (
+      <div className="space-y-3">
+        <div className="grid gap-2 md:grid-cols-2">
+          {Object.keys(DB_FIELD_LABELS).filter((k) => k in fields || k === 'notes').map((k) => (
+            <label key={k} className="flex flex-col gap-1 text-xs text-slate-400">
+              {DB_FIELD_LABELS[k]}
+              {k === 'followers' ? (
+                <input value={JSON.stringify(fields[k] ?? {})} readOnly className={cn(inputClass, 'opacity-70')} />
+              ) : (
+                <input defaultValue={listText(fields[k])} onBlur={(e) => setField(k, e.target.value)} className={inputClass} />
+              )}
+            </label>
+          ))}
+        </div>
+        <div>
+          <p className="mb-1 text-xs text-slate-400">Rates</p>
+          {rates.length === 0 && <p className="text-xs text-slate-500">No rates in this reply.</p>}
+          {rates.map((r, i) => (
+            <div key={i} className="mb-1 flex flex-wrap items-center gap-2">
+              <select value={r.platform ?? ''} onChange={(e) => setRate(i, { platform: e.target.value })} className={selectClass}>
+                {DB_PLATFORMS.map((p) => <option key={p} value={p}>{DB_PLATFORM_LABELS[p]}</option>)}
+              </select>
+              <select value={r.format ?? ''} onChange={(e) => setRate(i, { format: e.target.value })} className={selectClass}>
+                {RATE_FORMATS.map((f) => <option key={f} value={f}>{RATE_FORMAT_LABELS[f]}</option>)}
+              </select>
+              <input defaultValue={String(r.price ?? '')} onBlur={(e) => setRate(i, { price: e.target.value })} className={cn(inputClass, 'w-28')} aria-label="Price" />
+              <select value={r.currency ?? 'USD'} onChange={(e) => setRate(i, { currency: e.target.value })} className={selectClass}>
+                {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <button onClick={() => onChange({ ...payload, rates: rates.filter((_, j) => j !== i) })} className="rounded p-1 text-slate-500 hover:text-red-400" aria-label="Remove rate">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+  if (item.type === 'partner_link') {
+    const partner = (payload.partner as Payload | undefined) ?? null
+    const leadIds = (payload.lead_ids as string[] | undefined) ?? []
+    const setP = (k: string, v: unknown) => onChange({ ...payload, partner: { ...(partner ?? {}), [k]: v } })
+    return (
+      <div className="space-y-2">
+        {payload.partner_id ? (
+          <p className="text-sm text-slate-300">Existing partner <span className="font-mono">{String(payload.partner_id)}</span></p>
+        ) : partner && (
+          <div className="grid gap-2 md:grid-cols-3">
+            <label className="flex flex-col gap-1 text-xs text-slate-400">Name
+              <input defaultValue={String(partner.name ?? '')} onBlur={(e) => setP('name', e.target.value)} className={inputClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400">Type
+              <select value={String(partner.type ?? 'talent_manager')} onChange={(e) => setP('type', e.target.value)} className={selectClass}>
+                {PARTNER_TYPES.map((t) => <option key={t} value={t}>{PARTNER_TYPE_LABELS[t]}</option>)}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400">Email
+              <input defaultValue={String(partner.email ?? '')} onBlur={(e) => setP('email', e.target.value || null)} className={inputClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400">Company
+              <input defaultValue={String(partner.company ?? '')} onBlur={(e) => setP('company', e.target.value || null)} className={inputClass} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400 md:col-span-2">Terms
+              <input defaultValue={String(partner.terms ?? '')} onBlur={(e) => setP('terms', e.target.value || null)} className={inputClass} />
+            </label>
+          </div>
+        )}
+        <label className="flex flex-col gap-1 text-xs text-slate-400">Link to creators (C-0123, comma-separated)
+          <input defaultValue={leadIds.join(', ')} onBlur={(e) => onChange({ ...payload, lead_ids: fromListText(e.target.value) })} className={inputClass} />
+        </label>
+      </div>
+    )
+  }
+  return null
+}
+
+export function ApprovalCard({ item, onDecide }: {
+  item: ApprovalItem
+  onDecide: (item: ApprovalItem, decision: ApprovalDecision, body: { draft?: string | null; payload?: Payload; note?: string | null }) => Promise<boolean>
+}) {
+  const [open, setOpen] = useState(item.priority !== 'normal')
+  const [draft, setDraft] = useState(item.draft ?? '')
+  const [payload, setPayload] = useState<Payload>(item.payload ?? {})
+  const [busy, setBusy] = useState(false)
+  const [dialog, setDialog] = useState<'reject' | 'redo' | null>(null)
+  const pending = item.status === 'pending'
+  const appliesChange = APPLY_TYPES.includes(item.type)
+  const draftEdited = draft !== (item.draft ?? '')
+  const payloadEdited = useMemo(() => JSON.stringify(payload) !== JSON.stringify(item.payload ?? {}), [payload, item.payload])
+  const edited = draftEdited || payloadEdited
+  const href = leadHref(item.lead_id)
+  const ctx = item.context ?? {}
+
+  const decide = async (decision: ApprovalDecision, note?: string) => {
+    setBusy(true)
+    const body: { draft?: string | null; payload?: Payload; note?: string | null } = { note: note ?? null }
+    if (decision === 'edit_approve') {
+      if (draftEdited) {body.draft = draft}
+      if (payloadEdited) {body.payload = payload}
+    }
+    const ok = await onDecide(item, decision, body)
+    setBusy(false)
+    if (ok) {setDialog(null)}
+  }
+
+  return (
+    <article className={cn('rounded-xl border bg-slate-900', item.priority === 'opt_out' ? 'border-red-500/40' : item.priority === 'urgent' ? 'border-amber-500/40' : 'border-slate-800')}>
+      <header className="flex flex-wrap items-start gap-3 px-4 py-3">
+        <button onClick={() => setOpen(!open)} className="mt-0.5 text-slate-500 hover:text-white" aria-label={open ? 'Collapse' : 'Expand'}>
+          {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{PRIORITY_LABEL[item.priority]}</span>
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{APPROVAL_TYPE_LABELS[item.type]}</span>
+            <span className="text-slate-500">{item.agent} agent · {new Date(item.created_at).toLocaleString()}</span>
+            {ctx.category && <span className="text-slate-500">· {ctx.category.replace(/_/g, ' ')}</span>}
+            {ctx.confidence && ctx.confidence !== 'high' && <span className="text-amber-300">· {ctx.confidence} confidence</span>}
+          </div>
+          <p className="mt-1 text-sm text-white">
+            {href ? <Link href={href} className="text-violet-300 hover:underline">{item.lead_name ?? item.lead_id}</Link> : <span>{ctx.from ?? 'Unknown sender'}</span>}
+            {item.lead_id && <span className="ml-1 font-mono text-xs text-slate-500">{item.lead_id}</span>}
+            <span className="text-slate-400"> · {approvalSummary(item)}</span>
+          </p>
+          {item.subject && <p className="truncate text-xs text-slate-500">Subject: {item.subject}</p>}
+          {item.apply_error && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" /> Not applied: {item.apply_error}</p>
+          )}
+          {!pending && (
+            <p className="mt-1 text-xs text-slate-500">
+              {item.status} by {item.decided_by_name ?? 'an admin'}{item.decided_at ? ` · ${new Date(item.decided_at).toLocaleString()}` : ''}
+              {item.applied_at ? ' · applied' : ''}{item.decision_note ? ` · "${item.decision_note}"` : ''}
+            </p>
+          )}
+        </div>
+      </header>
+
+      {open && (
+        <div className="space-y-4 border-t border-slate-800 px-4 py-4">
+          {item.note && (
+            <p className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-sm text-slate-200"><span className="text-slate-400">Agent note: </span>{item.note}</p>
+          )}
+          {(ctx.flags ?? []).length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {(ctx.flags ?? []).map((f) => <span key={f} className="rounded bg-amber-500/10 px-1.5 py-0.5 text-xs text-amber-300">{f.replace(/_/g, ' ')}</span>)}
+            </div>
+          )}
+
+          {(ctx.thread ?? []).length > 0 && (
+            <div>
+              <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">
+                Thread{ctx.mailbox ? ` · ${ctx.mailbox}` : ''}{ctx.folder && ctx.folder !== 'INBOX' ? ` (${ctx.folder})` : ''}
+              </p>
+              <div className="max-h-96 space-y-2 overflow-y-auto">
+                {(ctx.thread ?? []).map((m, i) => (
+                  <div key={i} className="rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2">
+                    <p className="mb-1 text-xs text-slate-500">{m.from ?? 'Unknown'}{m.date ? ` · ${new Date(m.date).toLocaleString()}` : ''}</p>
+                    <p className="whitespace-pre-wrap text-sm text-slate-200">{m.text}</p>
+                  </div>
+                ))}
+              </div>
+              {(ctx.attachments ?? []).length > 0 && (
+                <p className="mt-1 text-xs text-slate-500">Attachments: {(ctx.attachments ?? []).map((a) => a.filename).join(', ')}</p>
+              )}
+            </div>
+          )}
+
+          {ctx.extracted && Object.keys(ctx.extracted).length > 0 && (
+            <div>
+              <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">What the agent read from the reply</p>
+              <dl className="grid gap-x-4 gap-y-1 text-sm md:grid-cols-2">
+                {Object.entries(ctx.extracted).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)).map(([k, v]) => (
+                  <div key={k} className="flex gap-2">
+                    <dt className="shrink-0 text-slate-500">{k.replace(/_/g, ' ')}:</dt>
+                    <dd className="text-slate-200">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+
+          {appliesChange && (
+            <div className="rounded-lg border border-slate-800 p-3">
+              <p className="mb-2 text-xs uppercase tracking-wide text-slate-500">Change to apply when approved</p>
+              {pending ? <PayloadEditor item={item} payload={payload} onChange={setPayload} /> : <p className="text-sm text-slate-300">{approvalSummary(item)}</p>}
+              {item.type === 'opt_out' && (
+                <p className="mt-2 flex items-center gap-1 text-xs text-slate-400"><ShieldOff className="h-3.5 w-3.5" /> Marks the lead Opted out and adds its email to the do-not-contact list.</p>
+              )}
+            </div>
+          )}
+
+          {(item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
+            <div>
+              <p className="mb-1 flex items-center gap-1 text-xs uppercase tracking-wide text-slate-500">
+                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : 'Draft'}{pending ? ' (edit in place)' : ''}
+              </p>
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))}
+                className={cn(inputClass, 'font-sans leading-relaxed')} />
+              {item.type === 'reply' && pending && (
+                <p className="mt-1 text-xs text-slate-500">Nothing is sent yet: approving marks the draft approved. Copy it into the mailbox to reply.</p>
+              )}
+              {!pending && item.original_draft && item.original_draft !== item.draft && (
+                <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">Agent's original draft</summary>
+                  <p className="mt-1 whitespace-pre-wrap">{item.original_draft}</p>
+                </details>
+              )}
+            </div>
+          )}
+
+          {pending && (
+            <div className="flex flex-wrap justify-end gap-2">
+              <button disabled={busy} onClick={() => setDialog('redo')} className={ghostButtonClass}><RotateCcw className="h-4 w-4" /> Redo</button>
+              <button disabled={busy} onClick={() => setDialog('reject')} className={ghostButtonClass}><X className="h-4 w-4" /> Reject</button>
+              <button disabled={busy || !edited} onClick={() => void decide('edit_approve')} className={ghostButtonClass} title={edited ? '' : 'Edit the draft or the change first'}>
+                <Pencil className="h-4 w-4" /> Edit &amp; approve
+              </button>
+              <button disabled={busy || edited} onClick={() => void decide('approve')} className={buttonClass} title={edited ? 'You edited it: use Edit & approve' : ''}>
+                <Check className="h-4 w-4" /> {appliesChange ? 'Approve and apply' : 'Approve'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {dialog && (
+        <ReasonDialog
+          title={dialog === 'redo' ? 'Send back to the agent?' : 'Reject this item?'}
+          description={dialog === 'redo' ? 'Say what to change. The agent drafts a new item on its next run.' : 'Say why. The agent saves it as a lesson.'}
+          confirmLabel={dialog === 'redo' ? 'Send back' : 'Reject'}
+          danger={dialog === 'reject'}
+          onConfirm={(note) => decide(dialog, note)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </article>
+  )
+}

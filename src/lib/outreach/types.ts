@@ -110,6 +110,11 @@ export interface OutreachMailbox {
   is_active: boolean
   custom_limit: number | null
   webmail_url?: string | null // after outreach_followups_migration.sql
+  // after outreach_agents_migration.sql
+  agent_enabled?: boolean
+  followups_per_day?: number | null
+  followup_after_days?: number
+  max_followups?: number
   created_at: string
 }
 

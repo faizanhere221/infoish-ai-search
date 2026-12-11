@@ -1,0 +1,36 @@
+# Infoishai agents
+
+Runners for the Infoishai Agent System (docs/agent-system-spec.md). Separate from the Next.js app: own package.json, own dependencies, excluded from the app's tsconfig. Agents never touch the database; they call the admin API with an agent key.
+
+## Agent 5: Outreach & CRM (Phase 1, reading only)
+
+Reads replies in the mailboxes switched on for agents (INBOX and Junk/Spam, read-only: EXAMINE + BODY.PEEK, nothing is marked read, moved or deleted), matches each to a lead, brand contact or partner, and puts every intended change in the approval queue at /admin/outreach/approvals: status changes, Creator Database rows, partner links, opt-outs and reply drafts. **It never sends email.** `draft_only: true` in `outreach/config.yaml`; the runner refuses to start without it.
+
+Files: `outreach/prompt.md` (system prompt), `outreach/config.yaml` (models, caps, budget, signatures), `outreach/run.ts` (the run). Every run reads `docs/playbook.md` and `docs/agent-admin-map.md` and writes one `agent_runs` row.
+
+### Setup
+
+1. Run `supabase/outreach_agents_migration.sql` in the Supabase SQL Editor.
+2. /admin/outreach/team → Agents (super admin): add the `outreach` agent, then "New key". Copy the key (shown once).
+3. /admin/outreach/mailboxes → Agents: switch on the mailboxes the agent reads.
+4. `cp .env.example .env.local` and fill it in (key, Anthropic key, one `IMAP_PASSWORD_<ADDRESS>` per mailbox).
+5. `npm install`
+
+### Commands
+
+```bash
+npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11   # dry run: reads, prints the plan, writes nothing
+npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11 --no-llm   # same, no model calls ($0)
+npm run outreach                                                 # live run: approvals + agent_runs
+npm run typecheck
+```
+
+Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages). `--until` is the first day not read. A live run reads new mail after the saved cursor (the first run: the last `first_run_days` days), at most `max_replies_per_run` (50) messages.
+
+### Cost
+
+Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`). The system prompt, playbook and admin map are cached. Token use and the estimated cost go in `agent_runs.counts` / `cost_usd`; the Approvals page shows month to date against `budget.monthly_usd` ($50). At 90% the agent skips non-urgent work; reading, brand alerts and opt-outs never pause.
+
+### Railway (prepared, not deployed)
+
+`Dockerfile` and `railway.json` are ready. Create a Railway service from this repo with the root directory as build context and `agents/railway.json` as the config file; set the env vars from `.env.example` in Railway (never in the image). Cron `0 1,7,13,19 * * *` (UTC) runs it every 6 hours, starting 06:00 PKT. The start command is `npm run outreach`. Point `INFOISHAI_API_URL` at production only after the dry run and a few manual live runs look right.

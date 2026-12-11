@@ -1,0 +1,94 @@
+# Agent admin map (Phase 1)
+
+Every route, table, field and status Agent 5 (Outreach & CRM) uses in Phase 1. Every agent run reads this file together with docs/playbook.md. When a route or field changes, update this file in the same change (master prompt rule 11).
+
+Phase 1 is reading only. The agent never sends email and never changes CRM data itself: it reads, then puts every intended change in the approval queue. A person approves it, and the change runs as that person through the same SQL functions the team uses.
+
+## How the agent signs in
+
+- One service account per agent: `users.role = 'agent'`, email `<agent>@agents.invalid` (outreach@agents.invalid), user_type `admin`, no profile, a random password nobody knows. It never signs in: `/api/auth/login`, `/admin/login` and forgot-password refuse it.
+- It calls the admin API with an agent key: `Authorization: Bearer iak_<8 hex>_<secret>`. Super admins make and revoke keys on the Team page ("Agents"). The key is shown once; only its SHA-256 hash is stored (`agent_keys.key_hash`).
+- `src/middleware.ts` checks every request with a key, live: the key exists and is not revoked, the account is active, not deleted and still has role `agent`, and the key's scopes allow this method and path. Otherwise 401 (bad / revoked key, account off) or 403 (scope). Keys work only under `/api/admin/outreach/*`.
+- Base URL: `INFOISHAI_API_URL` (default `http://localhost:3000`); all paths below are under `/api/admin/outreach`.
+
+## Scopes and routes
+
+| Scope | Method and path | Used for |
+|---|---|---|
+| `mailboxes:read` | GET `/mailboxes` | Which mailboxes to read (`is_active` and `agent_enabled`), our own addresses |
+| `match:read` | GET `/check-duplicate?type=creator&email=` | Match a sender email to a creator, brand contact or partner |
+| `match:read` | GET `/check-duplicate?type=brand&domain=` | Match a sender's company domain to a brand |
+| `leads:read` | GET `/leads/creators/C-0123`, GET `/leads/brands/B-0123` | The lead, its DNC flag and last 50 activity rows (subjects of our sends) |
+| `leads:read` | GET `/leads/brands/B-0123/contacts` | The brand's contacts and their statuses |
+| `leads:read` | GET `/leads/creators/C-0123/managers` | Who manages a creator ("Managed by") |
+| `leads:read` | GET `/leads/creators`, GET `/leads/brands` | Lead lists (filters as in the tables) |
+| `partners:read` | GET `/partners?q=`, GET `/partners/check`, GET `/partners/P-0001` | Find an existing partner before proposing a new one |
+| `database:read` | GET `/database/creators/C-0123` | A creator's Database entry and rates |
+| `approvals:write` | POST `/approvals` | Add an item to the queue |
+| `approvals:read` | GET `/approvals?status=edited\|rejected\|redo&since=` | The agent's own decided items (feedback, redo) |
+| `runs:write` | POST `/agent-runs`, PATCH `/agent-runs/<id>`, GET `/agent-runs/latest`, GET `/agent-runs/usage` | Start / finish a run, the saved cursor, month-to-date cost |
+| `learnings:write` | POST `/learnings` | Save a lesson from an edited, rejected or redone item |
+
+An agent reads every lead and partner (no owner filter), never writes a lead, and gets 403 on every other admin route.
+
+## Matching a reply
+
+`check-duplicate` returns `{duplicates: [...], dnc: [...]}`. Each duplicate: `key_type`, `key_value`, `lead_type` (`creator`, `brand`, `partner`), `lead_id`, `owner_name`, `status`, `deleted`, `contact_id` (a brand contact's email), `contact_removed`, `removed`. Skip deleted leads, removed contacts and `removed` (purged) keys.
+
+Order: the Reply-To and From address as an email key (one email exists once across creators, brands, brand contacts and partners), then the sender's domain as a brand domain, never for free-mail domains (`generic_email_domains` in config.yaml). A bounce matches on the failed recipient in the bounce text.
+
+## Statuses
+
+- Creator leads: `found → contacted → followed_up → replied → signed_up`; end states `not_interested`, `no_reply`, `bounced`, `opted_out`.
+- Brand leads: `found → contacted → followed_up → replied → call_booked → won`; same end states.
+- Brand contacts: `found`, `contacted`, `followed_up`, `replied`, `bounced`, `opted_out`, `not_interested`, `no_reply`. The brand's status follows its furthest-along contact.
+- Partners: `new`, `in_contact`, `active`, `paused`, `not_a_fit`. Types: `agency`, `talent_manager`, `connector`.
+- Status actions an agent may propose: `replied`, `not_interested`, `bounced`, `opted_out`. They run through `outreach_log_action()` when approved, so undo, logging, the DNC list and the Interested owner rule work as for a person. `opted_out` adds the email and profile URL to the do-not-contact list; `bounced` adds the email.
+
+## The approval queue (table `approvals`)
+
+POST `/approvals` body:
+
+| Field | Notes |
+|---|---|
+| `type` | `reply`, `question`, `status_change`, `database_update`, `partner_link`, `opt_out` in Phase 1 (also `post`, `dm`, `shortlist`, `report`, `rule_change` for later agents) |
+| `priority` | `opt_out` (top), `urgent` (any brand reply, sensitive messages), `normal` |
+| `lead_type`, `lead_id` | `creator` + `C-0123`, `brand` + `B-0123`, `partner` + `P-0001`, or null when not in the CRM |
+| `contact_id` | The brand contact who wrote |
+| `partner_id` | For partner items |
+| `mailbox_id` | The mailbox the reply came to (the reply goes out from it) |
+| `thread_ref` | The Message-ID being answered |
+| `subject`, `draft` | The reply draft (`reply`) |
+| `note` | One or two lines for the reviewer |
+| `context` | `from`, `to`, `mailbox`, `folder`, `received_at`, `message_id`, `category`, `confidence`, `flags`, `thread` [{from, date, text}], `extracted`, `lead_name`, `attachments` [{filename, content_type, size}], `redo_of`. No other keys. |
+| `payload` | Per type, below |
+| `run_id` | The current `agent_runs.id` |
+| `dedupe_key` | `outreach:<message hash>:<type>`; a second POST with the same key answers `duplicate: true` and adds nothing |
+
+Payload per type (checked when added and again when an admin edits it):
+
+- `status_change`: `{action: 'replied'|'not_interested'|'bounced'|'opted_out', contact_id}` (contact for brands).
+- `opt_out`: matched lead `{contact_id}`; no lead `{dnc: {key_type: 'email', value: '<sender>'}}`.
+- `database_update` (creators only): `{fields: {...}, rates: [...]}`.
+  - Fields: `availability` (`available`, `limited`, `booked`), `next_available_date` (YYYY-MM-DD), `min_lead_days`, `payment_methods` (`wise`, `payoneer`, `bank`, `paypal`, `crypto`), `upfront_pct` (0-100), `audience_countries`, `audience_languages`, `past_collabs`, `followers`, `tags`, `notes` (appended with a date). Never `quality_rating`.
+  - Rates (up to 30): `platform` (`youtube`, `linkedin`, `twitter`, `tiktok`, `instagram`), `format` (`dedicated_video`, `integration`, `short`, `post`, `thread`, `story`, `live`, `newsletter`, `other`), `price`, `currency` (`USD`, `EUR`, `GBP`, `CAD`, `AUD`, `SGD`, `INR`, `PKR`), `usage_rights`, `usage_note`, `quoted_at`. A rate already saved is skipped.
+- `partner_link`: `{partner_id: 'P-0001', lead_ids: ['C-0123']}` or `{partner: {name, type, company, email, linkedin, website, countries (country names), platforms (ids), niches, other_creators, source, introduced_by, terms, response_time, notes}, lead_ids}`. A new partner is owned by the approving admin.
+- `reply`, `question`: `{}`.
+
+Item statuses: `pending → approved | edited | rejected | redo`. `decided_by`, `decided_at`, `decision_note` are set by the decision; `applied_at`, `apply_result`, `apply_error` by the apply step. Approving `status_change`, `database_update`, `partner_link` or `opt_out` applies it as the approving admin; a failed apply puts the item back to pending with `apply_error`. Approving a `reply` only marks it approved in Phase 1: nothing is sent. Reject and Redo need a note; Redo asks the agent for a new draft on its next run (dedupe `outreach:redo:<id>`, `context.redo_of`).
+
+## Runs (table `agent_runs`)
+
+- POST `/agent-runs` `{draft_only: true, counts: {budget_usd}}` → `{run: {id}}`, status `running`.
+- PATCH `/agent-runs/<id>` `{status: 'ok'|'partial'|'error', counts, cursor, cost_usd, error}`. `finished_at` is set when the status is not `running`.
+- `counts`: `read`, `matched`, `unmatched`, `skipped_own`, `by_category`, `approvals_added`, `approvals_duplicate`, `approvals_refused`, `learnings`, `redrafts`, `errors`, `paused_non_urgent`, `mailboxes`, `tokens` per model `{input, output, cache_write, cache_read, calls}`, `budget_usd`.
+- `cursor`: `{mailboxes: {<mailbox id>: {<folder>: {uidvalidity, last_uid}}}, feedback_since}`. GET `/agent-runs/latest` returns the latest `ok` or `partial` run's cursor; an `error` run keeps the old one.
+- GET `/agent-runs/usage` → `{cost: {month, spent_usd, budget_usd, pct, paused_non_urgent, runs}}` (UTC month). At `pause_at_pct` (90%) the agent skips non-urgent work. Reading replies, brand alerts and opt-outs never pause.
+
+## Lessons (table `learnings`)
+
+POST `/learnings` `{what_happened, lesson, proposed_rule, approval_id, run_id}`. One per decided item (`approval_id` is unique). Status `new → proposed → approved | rejected | retired`; a person decides.
+
+## Mailboxes (table `outreach_mailboxes`, Mailboxes tab, "Agents" card)
+
+`agent_enabled` (default off), `followups_per_day` (null = the mailbox limit decides, 0-40), `followup_after_days` (default 4, 1-30), `max_followups` (follow-ups per lead, default 1, 0-5). Phase 1 reads only `agent_enabled`; the rest is stored for Phase 2 sending. IMAP passwords never live in the database: `IMAP_PASSWORD_<ADDRESS>` env vars on the agent's machine.

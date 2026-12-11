@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { jwtVerify } from 'jose'
 import { isStaffRole, loadLiveAccess } from '@/lib/staff-access'
+import { AGENT_KEY_PREFIX, checkAgentKey } from '@/lib/agent-access'
 
 function isPublicApiRoute(pathname: string, method: string): boolean {
   if (pathname.startsWith('/api/auth/')) {return true}
@@ -38,7 +39,7 @@ function isOptionalAuthApiRoute(pathname: string, method: string): boolean {
   return false
 }
 
-const AUTH_HEADER_NAMES = ['x-user-id', 'x-user-type', 'x-profile-id', 'x-user-role']
+const AUTH_HEADER_NAMES = ['x-user-id', 'x-user-type', 'x-profile-id', 'x-user-role', 'x-agent-key-id', 'x-agent-name']
 
 // ── Restricted tokens ─────────────────────────────────────────────────────────
 // Staff access comes from `role` only, never from user_type.
@@ -57,6 +58,9 @@ const AUTH_HEADER_NAMES = ['x-user-id', 'x-user-type', 'x-profile-id', 'x-user-r
 //   2. mustChangePassword (team accounts created with a temporary
 //      password): only the change-password page and route until it is set.
 // admin and super_admin tokens without the flag are unaffected.
+//   3. role 'agent' (agent service accounts): never a JWT, never a staff
+//      role for a token. Agents call the API with an agent key only (the
+//      iak_ branch in the API section below).
 //
 // LIVE ROLE: the JWT role is only the first gate. On every /api/admin/*
 // request, every /admin/* page and any request whose token claims a staff
@@ -179,6 +183,28 @@ export async function middleware(request: NextRequest) {
     const optionalAuth = isOptionalAuthApiRoute(pathname, method)
 
     const authHeader = request.headers.get('authorization')
+
+    // ── Agent keys (src/lib/agent-access.ts) ──────────────────────────────
+    // Agents never hold a JWT. A bearer token starting with iak_ is an agent
+    // key: hashed, looked up, the account's live role checked and the route
+    // matched against the key's scopes, on every request. Only
+    // /api/admin/outreach/* routes the scopes name are reachable. The route
+    // sees x-user-role 'agent' (getOutreachCaller() → isAgent).
+    if (authHeader?.startsWith(`Bearer ${AGENT_KEY_PREFIX}`)) {
+      const check = await checkAgentKey(authHeader.slice(7).trim(), method, pathname)
+      if (!check.ok) {
+        return withSecurityHeaders(NextResponse.json({ error: check.error, code: check.code }, { status: check.status }))
+      }
+      const agentHeaders = new Headers(cleanHeaders)
+      agentHeaders.set('x-user-id', check.userId)
+      agentHeaders.set('x-user-type', 'admin')
+      agentHeaders.set('x-profile-id', '')
+      agentHeaders.set('x-user-role', 'agent')
+      agentHeaders.set('x-agent-key-id', check.keyId)
+      agentHeaders.set('x-agent-name', check.agent)
+      return withSecurityHeaders(NextResponse.next({ request: { headers: agentHeaders } }))
+    }
+
     const cookieToken = request.cookies.get('auth_token')?.value
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : cookieToken
 

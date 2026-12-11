@@ -40,7 +40,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (cError) {throw cError}
     // A member sees their own creators in full, others by name only.
     const toLink = (c: Record<string, unknown>): PartnerCreatorLink => {
-      const visible = caller.isAdmin || c.owner_user_id === caller.userId
+      const visible = caller.isAdmin || caller.isAgent || c.owner_user_id === caller.userId
       return {
         lead_id: c.lead_id as string,
         name: (c.name as string | null) ?? null,

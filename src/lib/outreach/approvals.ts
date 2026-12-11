@@ -1,0 +1,240 @@
+import { z } from 'zod'
+import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
+import { validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+
+// The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
+// Agents add items (POST /api/admin/outreach/approvals, scope approvals:write);
+// admins decide (PATCH /api/admin/outreach/approvals/[id]). Pure rules
+// here, shared by the routes and the page.
+
+export const APPROVAL_TYPES = [
+  'reply', 'post', 'dm', 'shortlist', 'question', 'report', 'rule_change',
+  'status_change', 'database_update', 'partner_link', 'opt_out',
+] as const
+export type ApprovalType = (typeof APPROVAL_TYPES)[number]
+
+export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
+  reply: 'Reply draft', post: 'Post', dm: 'DM to send', shortlist: 'Shortlist', question: 'Question',
+  report: 'Report', rule_change: 'Rule change', status_change: 'Status change',
+  database_update: 'Creator Database', partner_link: 'Partner', opt_out: 'Opt-out',
+}
+
+// Approving one of these applies the change, as the approving admin,
+// through the same SQL functions people use (approvals-apply.ts). Every
+// other type is only marked approved in Phase 1 (nothing is sent).
+export const APPLY_TYPES: readonly ApprovalType[] = ['status_change', 'database_update', 'partner_link', 'opt_out']
+
+export const APPROVAL_PRIORITIES = ['opt_out', 'urgent', 'normal'] as const
+export type ApprovalPriority = (typeof APPROVAL_PRIORITIES)[number]
+
+export const APPROVAL_STATUSES = ['pending', 'approved', 'edited', 'rejected', 'redo'] as const
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number]
+
+export const APPROVAL_DECISIONS = ['approve', 'edit_approve', 'reject', 'redo'] as const
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
+
+export const DECISION_STATUS: Record<ApprovalDecision, ApprovalStatus> = {
+  approve: 'approved', edit_approve: 'edited', reject: 'rejected', redo: 'redo',
+}
+
+// Status changes an agent may propose (through outreach_log_action()).
+export const AGENT_STATUS_ACTIONS = {
+  creator: ['replied', 'not_interested', 'bounced', 'opted_out'],
+  brand: ['replied', 'not_interested', 'bounced', 'opted_out'],
+} as const
+
+export interface ApprovalRow {
+  id: string
+  type: ApprovalType
+  agent: string
+  priority: ApprovalPriority
+  lead_type: 'creator' | 'brand' | 'partner' | null
+  lead_id: string | null
+  contact_id: string | null
+  partner_id: string | null
+  mailbox_id: string | null
+  thread_ref: string | null
+  subject: string | null
+  draft: string | null
+  original_draft: string | null
+  attachment: string | null
+  note: string | null
+  context: ApprovalContext
+  payload: Record<string, unknown>
+  status: ApprovalStatus
+  decided_by: string | null
+  decided_at: string | null
+  decision_note: string | null
+  applied_at: string | null
+  apply_result: Record<string, unknown> | null
+  apply_error: string | null
+  run_id: string | null
+  created_at: string
+}
+
+// What the reviewer sees next to the draft.
+export interface ApprovalContext {
+  from?: string | null
+  to?: string | null
+  mailbox?: string | null
+  folder?: string | null
+  received_at?: string | null
+  message_id?: string | null
+  category?: string | null
+  confidence?: string | null
+  flags?: string[]
+  // The thread, oldest first; the reply being answered is last.
+  thread?: { from: string | null; date: string | null; text: string }[]
+  extracted?: Record<string, unknown>
+  lead_name?: string | null
+  attachments?: { filename: string; content_type: string; size: number }[]
+  redo_of?: string | null
+}
+
+const text = (max: number) => z.string().max(max).nullable().optional()
+
+const contextSchema = z.object({
+  from: text(500), to: text(500), mailbox: text(255), folder: text(100), received_at: text(50), message_id: text(1000),
+  category: text(50), confidence: text(20),
+  flags: z.array(z.string().max(100)).max(20).optional(),
+  thread: z.array(z.object({ from: z.string().max(500).nullable(), date: z.string().max(50).nullable(), text: z.string().max(20_000) })).max(20).optional(),
+  extracted: z.record(z.unknown()).optional(),
+  lead_name: text(255),
+  attachments: z.array(z.object({ filename: z.string().max(255), content_type: z.string().max(100), size: z.number().int().min(0) })).max(20).optional(),
+  redo_of: text(255),
+}).strict()
+
+export const approvalCreateSchema = z.object({
+  type: z.enum(APPROVAL_TYPES),
+  priority: z.enum(APPROVAL_PRIORITIES).default('normal'),
+  lead_type: z.enum(['creator', 'brand', 'partner']).nullable().optional(),
+  lead_id: z.string().max(255).nullable().optional(),
+  contact_id: z.string().max(255).nullable().optional(),
+  partner_id: z.string().max(255).nullable().optional(),
+  mailbox_id: z.string().max(255).nullable().optional(),
+  thread_ref: text(1000),
+  subject: text(1000),
+  draft: text(20_000),
+  attachment: text(2000),
+  note: text(5000),
+  context: contextSchema.default({}),
+  payload: z.record(z.unknown()).default({}),
+  run_id: z.string().max(255).nullable().optional(),
+  dedupe_key: z.string().min(1).max(255).nullable().optional(),
+})
+export type ApprovalCreate = z.infer<typeof approvalCreateSchema>
+
+export const approvalDecisionSchema = z.object({
+  decision: z.enum(APPROVAL_DECISIONS),
+  draft: z.string().max(20_000).nullable().optional(),
+  payload: z.record(z.unknown()).optional(),
+  note: z.string().trim().max(2000).nullable().optional(),
+})
+
+// ─── Payload rules per type ──────────────────────────────────────────────────
+// Checked when an agent adds an item AND again when an admin edits it, so
+// an approval never holds a change the SQL functions would refuse for a
+// shape reason.
+
+export interface PayloadCheck {
+  ok: boolean
+  error?: string
+  payload?: Record<string, unknown>
+}
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+export function checkApprovalPayload(
+  item: { type: ApprovalType; lead_type?: string | null; lead_id?: string | null },
+  payload: Record<string, unknown>,
+  lists: PartnerLists,
+): PayloadCheck {
+  const leadType = item.lead_type ?? null
+  const leadId = item.lead_id ?? null
+  switch (item.type) {
+    case 'status_change': {
+      if (leadType !== 'creator' && leadType !== 'brand') {return { ok: false, error: 'A status change needs a creator or brand lead' }}
+      if (!leadId) {return { ok: false, error: 'A status change needs a lead' }}
+      const allowed: readonly string[] = AGENT_STATUS_ACTIONS[leadType]
+      if (typeof payload.action !== 'string' || !allowed.includes(payload.action)) {
+        return { ok: false, error: `Pick a status: ${allowed.join(', ')}` }
+      }
+      const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
+      return { ok: true, payload: { action: payload.action, contact_id: leadType === 'brand' ? contactId : null } }
+    }
+    case 'opt_out': {
+      // Matched lead: opted_out through the action. Unmatched sender: the
+      // email goes straight on the do-not-contact list.
+      if (leadId) {
+        if (leadType !== 'creator' && leadType !== 'brand') {return { ok: false, error: 'An opt-out needs a creator or brand lead' }}
+        const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
+        return { ok: true, payload: { action: 'opted_out', contact_id: leadType === 'brand' ? contactId : null } }
+      }
+      const dnc = isObj(payload.dnc) ? payload.dnc : null
+      const email = dnc && typeof dnc.value === 'string' ? dnc.value.trim().toLowerCase() : ''
+      if (!dnc || dnc.key_type !== 'email' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255) {
+        return { ok: false, error: 'An opt-out without a lead needs the sender email' }
+      }
+      return { ok: true, payload: { dnc: { key_type: 'email', value: email } } }
+    }
+    case 'database_update': {
+      if (leadType !== 'creator' || !leadId) {return { ok: false, error: 'Creator Database updates need a creator lead' }}
+      const fieldsIn = isObj(payload.fields) ? payload.fields : {}
+      // quality_rating stays a person's call.
+      const { values, errors } = validateDbFields('creator', fieldsIn, { isAdmin: false })
+      const firstField = Object.keys(errors)[0]
+      if (firstField) {return { ok: false, error: `${firstField}: ${errors[firstField]}` }}
+      const ratesIn = Array.isArray(payload.rates) ? payload.rates : []
+      if (ratesIn.length > 30) {return { ok: false, error: 'Up to 30 rates at a time' }}
+      const rates: Record<string, unknown>[] = []
+      for (const [i, r] of ratesIn.entries()) {
+        if (!isObj(r)) {return { ok: false, error: `Rate ${i + 1}: send an object` }}
+        const v = validateDbItem('rates', r, false)
+        const bad = Object.keys(v.errors)[0]
+        if (bad) {return { ok: false, error: `Rate ${i + 1} ${bad}: ${v.errors[bad]}` }}
+        rates.push(v.values)
+      }
+      if (Object.keys(values).length === 0 && rates.length === 0) {return { ok: false, error: 'Nothing to save' }}
+      return { ok: true, payload: { fields: values, rates } }
+    }
+    case 'partner_link': {
+      const leadIds = Array.isArray(payload.lead_ids) ? payload.lead_ids : []
+      if (leadIds.length > 50 || leadIds.some((l) => typeof l !== 'string' || !/^C-\d+$/.test(l))) {
+        return { ok: false, error: 'lead_ids: creator leads only (C-0123), up to 50' }
+      }
+      const partnerId = typeof payload.partner_id === 'string' && /^P-\d+$/.test(payload.partner_id) ? payload.partner_id : null
+      if (partnerId) {return { ok: true, payload: { partner_id: partnerId, lead_ids: leadIds } }}
+      if (!isObj(payload.partner)) {return { ok: false, error: 'Send partner_id or the new partner' }}
+      const { owner_user_id: _owner, ...fields } = payload.partner
+      void _owner
+      const { values, errors } = validatePartnerFields(fields, lists, false)
+      const bad = Object.keys(errors)[0]
+      if (bad) {return { ok: false, error: `partner.${bad}: ${errors[bad]}` }}
+      return { ok: true, payload: { partner: values, lead_ids: leadIds } }
+    }
+    default:
+      return { ok: true, payload }
+  }
+}
+
+// One line for the list view: what approving it does.
+export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_id'>): string {
+  const p = a.payload ?? {}
+  switch (a.type) {
+    case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}`
+    case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`
+    case 'database_update': {
+      const fields = Object.keys((p.fields as Record<string, unknown> | undefined) ?? {})
+      const rates = Array.isArray(p.rates) ? p.rates.length : 0
+      return `Creator Database for ${a.lead_id}: ${[fields.length ? fields.join(', ') : '', rates ? `${rates} rate${rates === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ')}`
+    }
+    case 'partner_link': {
+      const name = p.partner_id ? String(p.partner_id) : String((p.partner as Record<string, unknown> | undefined)?.name ?? 'new partner')
+      const n = Array.isArray(p.lead_ids) ? p.lead_ids.length : 0
+      return `${p.partner_id ? 'Link' : 'Add partner'} ${name}${n ? `, linked to ${n} creator${n === 1 ? '' : 's'}` : ''}`
+    }
+    default: return APPROVAL_TYPE_LABELS[a.type]
+  }
+}

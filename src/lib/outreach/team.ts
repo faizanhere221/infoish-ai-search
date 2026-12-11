@@ -80,6 +80,8 @@ export async function checkAccount(supabase: Supabase, email: string): Promise<A
     team_active: member.data?.is_active === true,
   }
 
+  // Agent service accounts never become people on the team (Agents section below).
+  if (account.role === 'agent') {return { ok: false, status: 409, error: 'This is an agent service account. Manage it under Agents.', account }}
   if (account.team_active) {return { ok: false, status: 409, error: 'Already on the team.', account }}
   const reactivate = !account.is_active
   if (reactivate && (hasProfile(account) || account.role !== 'user')) {

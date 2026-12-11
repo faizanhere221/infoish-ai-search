@@ -27,6 +27,8 @@ export async function partnerAccess(supabase: Supabase, caller: OutreachCaller, 
   if (!data) {return null}
   const p = data as OutreachPartner
   if (caller.isAdmin) {return p}
+  // Agents read every partner that isn't deleted (their scopes are read-only here).
+  if (caller.isAgent) {return p.deleted_at ? null : p}
   return p.owner_user_id === caller.userId && !p.deleted_at ? p : null
 }
 

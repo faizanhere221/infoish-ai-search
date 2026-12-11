@@ -1,0 +1,85 @@
+# Agent 5: Outreach and CRM (Phase 1: reading only).
+# Every run reads docs/playbook.md and docs/agent-admin-map.md.
+agent: outreach
+enabled: true
+
+# Phase 1: every change goes to /admin/outreach/approvals. The runner
+# refuses to start with draft_only: false. Nothing is ever sent.
+draft_only: true
+
+# Schedule (Railway cron, UTC): 0 1,7,13,19 * * *  = 06:00, 12:00, 18:00,
+# 00:00 PKT. Phase 1 runs by hand: npm run outreach.
+
+caps:
+  max_replies_per_run: 50      # messages read per run, all mailboxes together
+  first_run_days: 7            # no cursor yet: read the last N days
+  max_message_chars: 12000     # body text sent to the model per message
+  max_images_per_reply: 3      # screenshots (rate cards, analytics) per message
+
+# Read-only (EXAMINE + BODY.PEEK). \Junk = the server's Junk/Spam folder.
+folders:
+  - INBOX
+  - \Junk
+
+# One model per task (rule 13). effort: low | medium | high.
+models:
+  classify:
+    model: claude-haiku-5-5
+    effort: low
+    max_tokens: 1000
+  extract:
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 3000
+  draft:
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 2000
+
+# USD per million tokens, for the cost estimate in agent_runs.
+prices_per_mtok:
+  claude-haiku-5-5:
+    input: 0.10
+    output: 0.50
+    cache_write: 0.125
+    cache_read: 0.01
+  claude-sonnet-5-5:
+    input: 2.00
+    output: 10.00
+    cache_write: 2.50
+    cache_read: 0.10
+
+# Month-to-date estimate shown on the Approvals page. At pause_at_pct the
+# agent skips non-urgent work (creator reply drafts, Creator Database
+# extraction, lessons). Reading replies, brand alerts and opt-outs never pause.
+budget:
+  monthly_usd: 50
+  pause_at_pct: 90
+
+signatures:
+  default: "Faizan Islam\nFounder, Infoishai"
+  by_mailbox:
+    farhan@getinfoishai.com: "Farhan Islam\nCo-Founder, Infoishai"
+  company_line: "Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverhampton, WV6 0SR, UK"
+
+# A sender at one of these is never matched to a brand by domain.
+generic_email_domains:
+  - gmail.com
+  - googlemail.com
+  - yahoo.com
+  - yahoo.co.uk
+  - outlook.com
+  - hotmail.com
+  - hotmail.co.uk
+  - live.com
+  - icloud.com
+  - me.com
+  - aol.com
+  - proton.me
+  - protonmail.com
+  - gmx.com
+  - gmx.de
+  - web.de
+  - zoho.com
+  - yandex.com
+  - mail.com

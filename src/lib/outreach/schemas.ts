@@ -140,9 +140,18 @@ export const mailboxCreateSchema = z.object({
     }
     return r.value as string | null
   }),
+  // Agent settings (outreach_agents_migration.sql). Phase 1 only stores them;
+  // Phase 2 sending reads them.
+  agent_enabled: z.boolean().optional(),
+  followups_per_day: z.number().int().min(0).max(40).nullable().optional(),
+  followup_after_days: z.number().int().min(1).max(30).optional(),
+  max_followups: z.number().int().min(0).max(5).optional(),
 })
 
 export const mailboxUpdateSchema = mailboxCreateSchema.partial()
+
+// Mailbox fields that only exist after outreach_agents_migration.sql.
+export const MAILBOX_AGENT_FIELDS = ['agent_enabled', 'followups_per_day', 'followup_after_days', 'max_followups'] as const
 
 // Add a team member: an EXISTING account, found by email. Nobody's password
 // is ever created or set here. A plain account (signed up at /signup, no

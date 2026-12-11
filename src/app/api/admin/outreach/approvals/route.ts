@@ -1,0 +1,178 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServerSupabase } from '@/lib/db'
+import { captureError } from '@/lib/error-tracking'
+import {
+  APPROVAL_PRIORITIES, APPROVAL_STATUSES, APPROVAL_TYPES, approvalCreateSchema, checkApprovalPayload, type ApprovalRow,
+} from '@/lib/outreach/approvals'
+import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
+import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { monthToDateCost } from '@/lib/outreach/agent-runs'
+import { adminOnly, getOutreachCaller, leadTypeFromId, loadTeam, teamNameMap, unauthorized } from '@/lib/outreach/server'
+
+export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
+
+const MAX_LIMIT = 100
+
+function pick<T extends string>(v: string | null, list: readonly T[]): T | null {
+  return v && (list as readonly string[]).includes(v) ? (v as T) : null
+}
+
+// GET /api/admin/outreach/approvals
+//   admins: ?status=pending (default) | approved | edited | rejected | redo | all,
+//           &type=, &agent=, &priority=, &limit=, &offset=.
+//           Pending sorts opt-outs, then urgent, then oldest first. Also
+//           returns pending counts per priority and the agents' month-to-date cost.
+//   agents (approvals:read): only their own items, for feedback: decided
+//           items (?status=edited|rejected|redo) since ?since=<ISO time>.
+export async function GET(request: NextRequest) {
+  const caller = getOutreachCaller(request)
+  if (!caller) {return unauthorized()}
+  if (!caller.isAdmin && !caller.isAgent) {return adminOnly()}
+
+  try {
+    const supabase = createServerSupabase()
+    if (!(await outreachFeatures(supabase)).agents) {
+      if (caller.isAgent) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
+      return NextResponse.json({ approvals: [], total: 0, ready: false })
+    }
+    const sp = request.nextUrl.searchParams
+    const limit = Math.min(Math.max(Number(sp.get('limit')) || 50, 1), MAX_LIMIT)
+    const offset = Math.max(Number(sp.get('offset')) || 0, 0)
+    const statusParam = sp.get('status') ?? 'pending'
+    const status = statusParam === 'all' ? null : pick(statusParam, APPROVAL_STATUSES) ?? 'pending'
+    const type = pick(sp.get('type'), APPROVAL_TYPES)
+    const priority = pick(sp.get('priority'), APPROVAL_PRIORITIES)
+
+    if (caller.isAgent) {
+      const since = sp.get('since')
+      let q = supabase.from('approvals')
+        .select('id, type, agent, priority, lead_type, lead_id, contact_id, partner_id, mailbox_id, thread_ref, subject, draft, original_draft, status, decided_at, decision_note, context, payload, dedupe_key')
+        .eq('agent', caller.agentName ?? '')
+        .order('decided_at', { ascending: true, nullsFirst: false })
+        .range(offset, offset + limit - 1)
+      q = status ? q.eq('status', status) : q
+      if (since && !Number.isNaN(Date.parse(since))) {q = q.gt('decided_at', new Date(since).toISOString())}
+      const { data, error } = await q
+      if (error) {throw error}
+      return NextResponse.json({ approvals: data ?? [] })
+    }
+
+    let q = supabase.from('approvals').select('*', { count: 'exact' })
+    if (status) {q = q.eq('status', status)}
+    if (type) {q = q.eq('type', type)}
+    if (priority) {q = q.eq('priority', priority)}
+    const agent = sp.get('agent')
+    if (agent) {q = q.eq('agent', agent.slice(0, 50))}
+    q = status === 'pending'
+      ? q.order('priority_rank', { ascending: true }).order('created_at', { ascending: true })
+      : q.order('decided_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false })
+    const { data, error, count } = await q.range(offset, offset + limit - 1)
+    if (error) {throw error}
+    const rows = (data ?? []) as ApprovalRow[]
+
+    // Names for the CRM links.
+    const names = new Map<string, string>()
+    const creatorIds = rows.map((r) => r.lead_id).filter((id): id is string => !!id && leadTypeFromId(id) === 'creator')
+    const brandIds = rows.map((r) => r.lead_id).filter((id): id is string => !!id && leadTypeFromId(id) === 'brand')
+    const [creators, brands, pendingRows, team, cost, agentsRes] = await Promise.all([
+      creatorIds.length ? supabase.from('outreach_creators').select('lead_id, name, email').in('lead_id', creatorIds) : Promise.resolve({ data: [], error: null }),
+      brandIds.length ? supabase.from('outreach_brands').select('lead_id, company, domain').in('lead_id', brandIds) : Promise.resolve({ data: [], error: null }),
+      supabase.from('approvals').select('priority').eq('status', 'pending').limit(5000),
+      loadTeam(supabase),
+      monthToDateCost(supabase),
+      supabase.from('approvals').select('agent').limit(1000),
+    ])
+    for (const r of [creators, brands, pendingRows, agentsRes]) {if (r.error) {throw r.error}}
+    for (const c of (creators.data ?? []) as { lead_id: string; name: string | null; email: string | null }[]) {names.set(c.lead_id, c.name || c.email || c.lead_id)}
+    for (const b of (brands.data ?? []) as { lead_id: string; company: string | null; domain: string | null }[]) {names.set(b.lead_id, b.company || b.domain || b.lead_id)}
+    const pending = { opt_out: 0, urgent: 0, normal: 0 }
+    for (const p of (pendingRows.data ?? []) as { priority: keyof typeof pending }[]) {pending[p.priority] = (pending[p.priority] ?? 0) + 1}
+    const people = teamNameMap(team)
+
+    return NextResponse.json({
+      ready: true,
+      approvals: rows.map((r) => ({
+        ...r,
+        lead_name: r.lead_id ? names.get(r.lead_id) ?? r.context?.lead_name ?? null : r.context?.lead_name ?? null,
+        decided_by_name: r.decided_by ? people.get(r.decided_by) ?? null : null,
+      })),
+      total: count ?? rows.length,
+      pending,
+      agents: [...new Set(((agentsRes.data ?? []) as { agent: string }[]).map((a) => a.agent))].sort(),
+      cost,
+    })
+  } catch (err) {
+    captureError(err, { route: 'GET /api/admin/outreach/approvals' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
+
+// POST (agents, scope approvals:write): add an item to the queue. The
+// agent comes from its key, never from the body. A dedupe_key already in
+// the queue answers 200 with the existing item (re-runs are safe).
+export async function POST(request: NextRequest) {
+  const caller = getOutreachCaller(request)
+  if (!caller) {return unauthorized()}
+  if (!caller.isAgent || !caller.agentName) {return NextResponse.json({ error: 'Only agents add approval items' }, { status: 403 })}
+
+  try {
+    const parsed = approvalCreateSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })
+    }
+    const supabase = createServerSupabase()
+    if (!(await outreachFeatures(supabase)).agents) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
+    const input = parsed.data
+
+    // The lead must exist and match its type.
+    if (input.lead_id) {
+      const t = input.lead_type === 'partner' ? (/^P-\d+$/.test(input.lead_id) ? 'partner' : null) : leadTypeFromId(input.lead_id)
+      if (!t || t !== input.lead_type) {return NextResponse.json({ error: 'lead_type and lead_id do not match' }, { status: 400 })}
+      const table = t === 'creator' ? 'outreach_creators' : t === 'brand' ? 'outreach_brands' : 'outreach_partners'
+      const { data, error } = await supabase.from(table).select(t === 'partner' ? 'partner_id' : 'lead_id').eq(t === 'partner' ? 'partner_id' : 'lead_id', input.lead_id).maybeSingle()
+      if (error) {throw error}
+      if (!data) {return NextResponse.json({ error: 'Lead not found' }, { status: 404 })}
+    }
+
+    const check = checkApprovalPayload(input, input.payload, PARTNER_LISTS)
+    if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
+
+    if (input.dedupe_key) {
+      const { data: existing, error } = await supabase.from('approvals').select('id, status').eq('dedupe_key', input.dedupe_key).maybeSingle()
+      if (error) {throw error}
+      if (existing) {return NextResponse.json({ message: 'Already in the queue', approval: existing, duplicate: true })}
+    }
+
+    const { data, error } = await supabase.from('approvals').insert({
+      type: input.type,
+      agent: caller.agentName,
+      priority: input.priority,
+      lead_type: input.lead_type ?? null,
+      lead_id: input.lead_id ?? null,
+      contact_id: input.contact_id ?? null,
+      partner_id: input.partner_id ?? null,
+      mailbox_id: input.mailbox_id ?? null,
+      thread_ref: input.thread_ref ?? null,
+      subject: input.subject ?? null,
+      draft: input.draft ?? null,
+      original_draft: input.draft ?? null,
+      attachment: input.attachment ?? null,
+      note: input.note ?? null,
+      context: input.context,
+      payload: check.payload ?? {},
+      run_id: input.run_id ?? null,
+      key_id: caller.agentKeyId,
+      dedupe_key: input.dedupe_key ?? null,
+    }).select('id, status').single()
+    if (error) {
+      if (error.code === '23505') {return NextResponse.json({ message: 'Already in the queue', duplicate: true })}
+      if (error.code === '23503') {return NextResponse.json({ error: 'Unknown mailbox or run' }, { status: 400 })}
+      throw error
+    }
+    return NextResponse.json({ message: 'Added to the approval queue', approval: data }, { status: 201 })
+  } catch (err) {
+    captureError(err, { route: 'POST /api/admin/outreach/approvals' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}

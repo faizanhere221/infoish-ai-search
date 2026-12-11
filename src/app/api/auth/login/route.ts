@@ -77,6 +77,15 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // Agent service accounts never sign in (their password is random and
+    // unknown; they use agent keys). Refused even if a password matched.
+    if (user.role === 'agent') {
+      return NextResponse.json(
+        { error: 'Invalid email or password' },
+        { status: 401 }
+      )
+    }
+
     // Outreach-only team accounts (no brand / creator account behind them)
     // sign in through the admin login only. A brand or creator who is also
     // on the outreach team signs in here as usual. Checked after the

@@ -1,0 +1,190 @@
+// The Infoishai admin API, called with the agent's key (Bearer iak_...).
+// Middleware checks the key, its scopes and the agent account on every
+// request. The agent never talks to the database directly.
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public body: unknown) {
+    super(message)
+  }
+}
+
+export interface DuplicateMatch {
+  key_type: string
+  key_value: string
+  lead_type: 'creator' | 'brand' | 'partner'
+  lead_id: string
+  owner_name: string | null
+  status: string | null
+  deleted: boolean
+  contact_removed?: boolean
+  contact_id?: string | null
+  removed?: boolean
+}
+
+export interface Mailbox {
+  id: string
+  address: string
+  kind?: string
+  is_active: boolean
+  agent_enabled?: boolean
+  followups_per_day?: number | null
+  followup_after_days?: number
+  max_followups?: number
+}
+
+export interface Lead {
+  lead_id: string
+  name?: string | null
+  company?: string | null
+  email?: string | null
+  status: string
+  country?: string | null
+  niche?: string | null
+  owner_user_id?: string | null
+  deleted_at?: string | null
+  dnc?: boolean
+  [key: string]: unknown
+}
+
+export interface Contact {
+  id: string
+  name: string | null
+  role: string | null
+  email: string | null
+  status: string
+  is_primary?: boolean
+}
+
+export interface Activity {
+  action: string
+  created_at: string
+  subject?: string | null
+  undone_at?: string | null
+}
+
+export interface ApprovalInput {
+  type: string
+  priority?: 'opt_out' | 'urgent' | 'normal'
+  lead_type?: 'creator' | 'brand' | 'partner' | null
+  lead_id?: string | null
+  contact_id?: string | null
+  partner_id?: string | null
+  mailbox_id?: string | null
+  thread_ref?: string | null
+  subject?: string | null
+  draft?: string | null
+  note?: string | null
+  context?: Record<string, unknown>
+  payload?: Record<string, unknown>
+  run_id?: string | null
+  dedupe_key?: string | null
+}
+
+export interface DecidedApproval {
+  id: string
+  type: string
+  priority: string
+  contact_id: string | null
+  partner_id: string | null
+  mailbox_id: string | null
+  thread_ref: string | null
+  lead_type: string | null
+  lead_id: string | null
+  subject: string | null
+  draft: string | null
+  original_draft: string | null
+  status: string
+  decided_at: string | null
+  decision_note: string | null
+  context: Record<string, unknown>
+  payload: Record<string, unknown>
+  dedupe_key: string | null
+}
+
+export interface Usage {
+  month: string
+  spent_usd: number
+  budget_usd: number
+  pct: number
+  paused_non_urgent: boolean
+  runs: number
+}
+
+export class AdminApi {
+  private base: string
+
+  constructor(baseUrl: string, private key: string) {
+    this.base = baseUrl.replace(/\/+$/, '') + '/api/admin/outreach'
+  }
+
+  private async call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
+    const res = await fetch(this.base + path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.key}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    let json: unknown = null
+    try { json = text ? JSON.parse(text) : null } catch { json = text }
+    if (!res.ok) {
+      const msg = json && typeof json === 'object' && 'error' in json ? String((json as { error: unknown }).error) : text.slice(0, 200)
+      throw new ApiError(res.status, `${method} ${path}: ${res.status} ${msg}`, json)
+    }
+    return json as T
+  }
+
+  mailboxes() {
+    return this.call<{ mailboxes: Mailbox[]; features?: { agentSettings?: boolean } }>('GET', '/mailboxes')
+  }
+
+  checkDuplicate(type: 'creator' | 'brand', keys: { email?: string; domain?: string; website?: string; profile_url?: string }) {
+    const p = new URLSearchParams({ type })
+    for (const [k, v] of Object.entries(keys)) {if (v) {p.set(k, v)}}
+    return this.call<{ duplicates: DuplicateMatch[]; dnc: string[] }>('GET', `/check-duplicate?${p}`)
+  }
+
+  lead(type: 'creator' | 'brand', leadId: string) {
+    return this.call<{ lead: Lead; activity: Activity[] }>('GET', `/leads/${type === 'creator' ? 'creators' : 'brands'}/${encodeURIComponent(leadId)}`)
+  }
+
+  contacts(leadId: string) {
+    return this.call<{ contacts: Contact[] }>('GET', `/leads/brands/${encodeURIComponent(leadId)}/contacts`)
+  }
+
+  partners(q: string) {
+    return this.call<{ partners: { partner_id: string; name: string; email: string | null; company: string | null }[] }>('GET', `/partners?q=${encodeURIComponent(q)}`)
+  }
+
+  usage() {
+    return this.call<{ cost: Usage }>('GET', '/agent-runs/usage')
+  }
+
+  latestRun() {
+    return this.call<{ run: { id: string; cursor: Record<string, unknown> | null } | null }>('GET', '/agent-runs/latest')
+  }
+
+  startRun(draftOnly: boolean, counts: Record<string, unknown>) {
+    return this.call<{ run: { id: string } }>('POST', '/agent-runs', { draft_only: draftOnly, counts })
+  }
+
+  finishRun(id: string, body: { status: 'ok' | 'partial' | 'error'; counts?: Record<string, unknown>; cursor?: Record<string, unknown>; cost_usd?: number; error?: string | null }) {
+    return this.call<unknown>('PATCH', `/agent-runs/${encodeURIComponent(id)}`, body)
+  }
+
+  addApproval(item: ApprovalInput) {
+    return this.call<{ message: string; duplicate?: boolean; approval?: { id: string } }>('POST', '/approvals', item)
+  }
+
+  decidedApprovals(status: 'edited' | 'rejected' | 'redo', since: string | null) {
+    const p = new URLSearchParams({ status, limit: '100' })
+    if (since) {p.set('since', since)}
+    return this.call<{ approvals: DecidedApproval[] }>('GET', `/approvals?${p}`)
+  }
+
+  addLearning(body: { what_happened: string; lesson: string; proposed_rule?: string | null; approval_id?: string | null; run_id?: string | null }) {
+    return this.call<unknown>('POST', '/learnings', body)
+  }
+}

@@ -43,11 +43,12 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase()
     const { data: user } = await supabase
       .from('users')
-      .select('id, email')
+      .select('id, email, role')
       .eq('email', parsed.data.email.toLowerCase())
       .single()
 
-    if (!user) {
+    // Agent service accounts have no password to reset (they use agent keys).
+    if (!user || user.role === 'agent') {
       return genericResponse
     }
 

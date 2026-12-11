@@ -1,0 +1,212 @@
+// Agent API keys (outreach_agents_migration.sql). Agents never sign in and
+// never hold a JWT: each agent is a service account with users.role 'agent'
+// and one or more keys in agent_keys. A key is sent as
+//   Authorization: Bearer iak_<prefix>_<secret>
+// middleware.ts hands any bearer token starting with "iak_" to
+// checkAgentKey() below, on every request:
+//   1. SHA-256 of the whole key, looked up in agent_keys (only the hash is stored)
+//   2. not revoked
+//   3. the account's LIVE state: role still 'agent', active, not deleted
+//   4. the route is under /api/admin/outreach and one of the key's scopes
+//      allows this method + path (AGENT_SCOPES below)
+// A failed lookup never grants access (503). Like staff-access.ts this is
+// edge-safe on purpose: Web Crypto + plain fetch to PostgREST, no Node APIs.
+
+export const AGENT_KEY_PREFIX = 'iak_'
+
+// The agents of the spec. A service account's email is <name>@agents.invalid
+// (.invalid never receives mail), so the name is also how the account is found.
+export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo'] as const
+export type AgentName = (typeof AGENT_NAMES)[number]
+export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
+
+export function agentEmail(agent: AgentName): string {
+  return `${agent}@${AGENT_EMAIL_DOMAIN}`
+}
+
+export function agentFromEmail(email: string | null | undefined): string | null {
+  const m = /^([a-z_]+)@agents\.invalid$/.exec(String(email ?? '').toLowerCase())
+  return m ? m[1] : null
+}
+
+// ─── Scopes ──────────────────────────────────────────────────────────────────
+// Each scope = the exact routes it opens. Nothing else under /api/admin is
+// reachable with a key. Lead / partner ids are matched by their own pattern
+// so that sibling routes (export, assign, bulk, ...) never fall inside a scope.
+
+const O = '/api/admin/outreach'
+const LEAD = '(?:creators/C-\\d+|brands/B-\\d+)'
+const PARTNER = 'P-\\d+'
+
+interface ScopeRule {
+  method: 'GET' | 'POST' | 'PATCH'
+  path: RegExp
+}
+
+export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }> = {
+  'leads:read': {
+    label: 'Read leads, brand contacts and "Managed by"',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/leads/(?:creators|brands)$`) },
+      { method: 'GET', path: new RegExp(`^${O}/leads/${LEAD}$`) },
+      { method: 'GET', path: new RegExp(`^${O}/leads/brands/B-\\d+/contacts$`) },
+      { method: 'GET', path: new RegExp(`^${O}/leads/creators/C-\\d+/managers$`) },
+    ],
+  },
+  'match:read': {
+    label: 'Find the lead, contact or partner holding an email / URL / domain',
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/check-duplicate$`) }],
+  },
+  'partners:read': {
+    label: 'Read partners',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/partners$`) },
+      { method: 'GET', path: new RegExp(`^${O}/partners/check$`) },
+      { method: 'GET', path: new RegExp(`^${O}/partners/${PARTNER}$`) },
+    ],
+  },
+  'database:read': {
+    label: 'Read the Creator / Client Database',
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/database/${LEAD}$`) }],
+  },
+  'mailboxes:read': {
+    label: 'Read mailboxes and their agent settings',
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/mailboxes$`) }],
+  },
+  'approvals:read': {
+    label: "Read its own approval items (decisions, redo requests)",
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/approvals$`) }],
+  },
+  'approvals:write': {
+    label: 'Add items to the approval queue',
+    rules: [{ method: 'POST', path: new RegExp(`^${O}/approvals$`) }],
+  },
+  'runs:write': {
+    label: 'Record its runs and read its month-to-date cost',
+    rules: [
+      { method: 'POST', path: new RegExp(`^${O}/agent-runs$`) },
+      { method: 'PATCH', path: new RegExp(`^${O}/agent-runs/[A-Za-z0-9-]+$`) },
+      { method: 'GET', path: new RegExp(`^${O}/agent-runs/latest$`) },
+      { method: 'GET', path: new RegExp(`^${O}/agent-runs/usage$`) },
+    ],
+  },
+  'learnings:write': {
+    label: 'Save lessons',
+    rules: [{ method: 'POST', path: new RegExp(`^${O}/learnings$`) }],
+  },
+}
+
+export type AgentScope = keyof typeof AGENT_SCOPES
+
+export function isAgentScope(s: string): s is AgentScope {
+  return Object.prototype.hasOwnProperty.call(AGENT_SCOPES, s)
+}
+
+// Agent 5 in Phase 1 reads and queues. It has no write scope on leads,
+// contacts, partners or the Database: those changes go to approvals.
+export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
+  outreach: ['leads:read', 'match:read', 'partners:read', 'database:read', 'mailboxes:read', 'approvals:read', 'approvals:write', 'runs:write', 'learnings:write'],
+  briefing: ['approvals:read', 'runs:write'],
+  creator_discovery: ['match:read', 'runs:write', 'learnings:write'],
+  brand_discovery: ['match:read', 'runs:write', 'learnings:write'],
+  shortlists: ['database:read', 'leads:read', 'approvals:write', 'runs:write', 'learnings:write'],
+  posting: ['approvals:write', 'runs:write', 'learnings:write'],
+  seo: ['approvals:write', 'runs:write', 'learnings:write'],
+}
+
+export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {
+  for (const s of scopes) {
+    if (!isAgentScope(s)) {continue}
+    for (const r of AGENT_SCOPES[s].rules) {
+      if (r.method === method && r.path.test(pathname)) {return true}
+    }
+  }
+  return false
+}
+
+// ─── Keys ────────────────────────────────────────────────────────────────────
+// iak_<8 hex prefix>_<43 base64url chars = 32 random bytes>
+
+export const AGENT_KEY_PATTERN = /^iak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/
+
+export function isAgentKeyFormat(token: string): boolean {
+  return AGENT_KEY_PATTERN.test(token)
+}
+
+export function agentKeyPrefix(token: string): string {
+  return token.slice(0, AGENT_KEY_PREFIX.length + 8)
+}
+
+export async function hashAgentKey(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let s = ''
+  for (const b of bytes) {s += String.fromCharCode(b)}
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function generateAgentKey(): string {
+  const prefix = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${AGENT_KEY_PREFIX}${prefix}_${base64Url(crypto.getRandomValues(new Uint8Array(32)))}`
+}
+
+// ─── The live check ──────────────────────────────────────────────────────────
+
+export type AgentKeyCheck =
+  | { ok: true; userId: string; keyId: string; agent: string }
+  | { ok: false; status: number; error: string; code: string }
+
+const deny = (status: number, error: string, code: string): AgentKeyCheck => ({ ok: false, status, error, code })
+
+export async function checkAgentKey(token: string, method: string, pathname: string): Promise<AgentKeyCheck> {
+  if (!isAgentKeyFormat(token)) {return deny(401, 'Invalid agent key', 'agent_key_invalid')}
+  if (!pathname.startsWith(`${O}/`) && pathname !== O) {
+    return deny(403, 'Agent keys only work on the outreach API.', 'agent_scope')
+  }
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !key) {return deny(503, 'Could not check the agent key. Try again.', 'agent_check_failed')}
+  const headers = { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' }
+
+  try {
+    const hash = await hashAgentKey(token)
+    const res = await fetch(
+      `${url}/rest/v1/agent_keys?select=id,agent,user_id,scopes,revoked_at&key_hash=eq.${hash}&limit=1`,
+      { headers, cache: 'no-store' },
+    )
+    if (!res.ok) {return deny(503, 'Could not check the agent key. Try again.', 'agent_check_failed')}
+    const rows = (await res.json()) as { id: string; agent: string; user_id: string; scopes: string[] | null; revoked_at: string | null }[]
+    const row = rows[0]
+    if (!row) {return deny(401, 'Invalid agent key', 'agent_key_invalid')}
+    if (row.revoked_at) {return deny(401, 'This agent key was revoked.', 'agent_key_revoked')}
+
+    const userRes = await fetch(
+      `${url}/rest/v1/users?select=role,is_active,deleted_at&id=eq.${encodeURIComponent(row.user_id)}&limit=1`,
+      { headers, cache: 'no-store' },
+    )
+    if (!userRes.ok) {return deny(503, 'Could not check the agent key. Try again.', 'agent_check_failed')}
+    const user = ((await userRes.json()) as { role: string | null; is_active: boolean | null; deleted_at: string | null }[])[0]
+    if (!user || user.role !== 'agent' || user.is_active === false || user.deleted_at) {
+      return deny(401, 'This agent account is no longer active.', 'agent_inactive')
+    }
+
+    if (!scopeAllows(row.scopes ?? [], method, pathname)) {
+      return deny(403, 'This agent key has no scope for this route.', 'agent_scope')
+    }
+
+    // Best effort, never awaited by the request: when the key was last used.
+    void fetch(`${url}/rest/v1/agent_keys?id=eq.${encodeURIComponent(row.id)}`, {
+      method: 'PATCH',
+      headers: { ...headers, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ last_used_at: new Date().toISOString() }),
+      cache: 'no-store',
+    }).catch(() => undefined)
+
+    return { ok: true, userId: row.user_id, keyId: row.id, agent: row.agent }
+  } catch {
+    return deny(503, 'Could not check the agent key. Try again.', 'agent_check_failed')
+  }
+}

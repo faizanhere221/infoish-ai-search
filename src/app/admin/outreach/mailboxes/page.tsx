@@ -41,16 +41,19 @@ export default function OutreachMailboxesPage() {
   const [windowDraft, setWindowDraft] = useState('')
   // Webmail URL column (outreach_followups_migration.sql)
   const [webmailReady, setWebmailReady] = useState(false)
+  // Agent settings columns (outreach_agents_migration.sql)
+  const [agentReady, setAgentReady] = useState(false)
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/outreach/mailboxes')
-    const data = await readJson<{ mailboxes: OutreachMailboxWithUsage[]; capacity: Capacity; today: string; features?: { webmailUrl: boolean } }>(res)
+    const data = await readJson<{ mailboxes: OutreachMailboxWithUsage[]; capacity: Capacity; today: string; features?: { webmailUrl: boolean; agentSettings?: boolean } }>(res)
     if (!res.ok) {
       toast('error', data.error ?? 'Failed to load mailboxes')
       return
     }
     setMailboxes(data.mailboxes)
     setWebmailReady(!!data.features?.webmailUrl)
+    setAgentReady(!!data.features?.agentSettings)
     setCapacity(data.capacity)
     setToday(data.today)
     const sr = await fetch('/api/admin/outreach/settings')
@@ -239,6 +242,68 @@ export default function OutreachMailboxesPage() {
         Warm-up: week 1 = 10/day, week 2 = 15, week 3 = 25, week 4+ = 30. A custom limit (max {MAILBOX_MAX_LIMIT}) replaces the schedule.
         Personal mailboxes skip warm-up: 30/day unless a custom limit is set. Contacted and followed up both count. A warning shows at 80% and sends stop at the limit.
       </p>
+
+      <Card title="Agents">
+        {!agentReady ? (
+          <p className="text-sm text-slate-400">Run supabase/outreach_agents_migration.sql to turn agents on for a mailbox.</p>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Mailbox</th><th className="px-3 py-2">Agents use it</th>
+                    <th className="px-3 py-2">Follow-ups per day</th><th className="px-3 py-2">Days before a follow-up</th>
+                    <th className="px-3 py-2">Follow-ups per lead</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {mailboxes.map((m) => (
+                    <tr key={m.id} className={m.is_active ? '' : 'opacity-50'}>
+                      <td className="px-3 py-2 text-slate-200">{m.address}</td>
+                      <td className="px-3 py-2">
+                        <input type="checkbox" checked={!!m.agent_enabled} disabled={!isAdmin}
+                          onChange={() => void save(m.id, { agent_enabled: !m.agent_enabled })} aria-label={`Agents use ${m.address}`} />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input type="number" min={0} max={40} defaultValue={m.followups_per_day ?? ''} key={`fpd-${m.followups_per_day ?? ''}`} placeholder="No cap" disabled={!isAdmin}
+                          aria-label={`Follow-ups per day for ${m.address}`}
+                          onBlur={(e) => {
+                            const v = e.target.value === '' ? null : Number(e.target.value)
+                            if (v !== (m.followups_per_day ?? null)) {void save(m.id, { followups_per_day: v })}
+                          }}
+                          className="w-24 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input type="number" min={1} max={30} defaultValue={m.followup_after_days ?? 4} key={`fad-${m.followup_after_days ?? 4}`} disabled={!isAdmin}
+                          aria-label={`Days before a follow-up for ${m.address}`}
+                          onBlur={(e) => {
+                            const v = Number(e.target.value)
+                            if (e.target.value !== '' && v !== m.followup_after_days) {void save(m.id, { followup_after_days: v })}
+                          }}
+                          className="w-20 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input type="number" min={0} max={5} defaultValue={m.max_followups ?? 1} key={`mf-${m.max_followups ?? 1}`} disabled={!isAdmin}
+                          aria-label={`Follow-ups per lead for ${m.address}`}
+                          onBlur={(e) => {
+                            const v = Number(e.target.value)
+                            if (e.target.value !== '' && v !== m.max_followups) {void save(m.id, { max_followups: v })}
+                          }}
+                          className="w-20 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-white" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              Agents read replies only from mailboxes switched on here (Inbox and Junk, read-only). Sending is not built yet: the
+              follow-up settings are stored now and used when agents start sending. Follow-ups always stay inside the mailbox limit above.
+            </p>
+          </>
+        )}
+      </Card>
 
       {isAdmin && (
         <Card title="Add a mailbox">

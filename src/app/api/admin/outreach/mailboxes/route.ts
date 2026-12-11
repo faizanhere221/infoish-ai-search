@@ -3,8 +3,8 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import { karachiToday } from '@/lib/outreach/rules'
-import { isMissingSchema, NEEDS_FOLLOWUPS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
-import { mailboxCreateSchema } from '@/lib/outreach/schemas'
+import { isMissingSchema, NEEDS_AGENTS_MIGRATION, NEEDS_FOLLOWUPS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { MAILBOX_AGENT_FIELDS, mailboxCreateSchema } from '@/lib/outreach/schemas'
 import { adminOnly, getOutreachCaller, loadTeam, unauthorized } from '@/lib/outreach/server'
 import { capacitySummary, loadMailboxesWithUsage, loadUserStats, memberPaces } from '@/lib/outreach/stats'
 
@@ -28,7 +28,8 @@ export async function GET(request: NextRequest) {
     ])
     const capacity = capacitySummary(mailboxes, memberPaces(team, stats, today))
     // webmailUrl: the webmail_url column exists (outreach_followups_migration.sql).
-    return NextResponse.json({ mailboxes, capacity, today, features: { webmailUrl: features.followUps } })
+    // agentSettings: agent_enabled + follow-up settings exist (outreach_agents_migration.sql).
+    return NextResponse.json({ mailboxes, capacity, today, features: { webmailUrl: features.followUps, agentSettings: features.agents } })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/mailboxes' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -53,6 +54,7 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase()
     const { data, error } = await supabase.from('outreach_mailboxes').insert(row).select('*').single()
     if (error) {
+      if (isMissingSchema(error) && MAILBOX_AGENT_FIELDS.some((k) => fields[k] !== undefined)) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
       if (webmail_url && isMissingSchema(error)) {return NextResponse.json(NEEDS_FOLLOWUPS_MIGRATION, { status: 409 })}
       if (error.code === '23505') {return NextResponse.json({ error: 'This mailbox already exists' }, { status: 409 })}
       if (error.code === '23503') {return NextResponse.json({ error: 'Owner not found' }, { status: 400 })}

@@ -31,7 +31,8 @@ export async function GET(request: NextRequest) {
     const limit = Math.min(Math.max(Number(sp.get('limit')) || 50, 1), MAX_LIMIT)
     const offset = Math.max(Number(sp.get('offset')) || 0, 0)
     const ownerParam = sp.get('owner')
-    const owner = !caller.isAdmin ? caller.userId : ownerParam === 'me' ? caller.userId : ownerParam || null
+    // Members: their own partners only. Agents read all (no "me": an agent owns none).
+    const owner = !caller.isAdmin && !caller.isAgent ? caller.userId : ownerParam === 'me' ? caller.userId : ownerParam || null
     const country = PARTNER_LISTS.countries.includes(sp.get('country') ?? '') ? sp.get('country') : null
     const platform = PARTNER_LISTS.platforms.includes(sp.get('platform') ?? '') ? sp.get('platform') : null
     const niche = PARTNER_LISTS.niches.includes(sp.get('niche') ?? '') ? sp.get('niche') : null
