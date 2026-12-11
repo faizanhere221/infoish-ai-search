@@ -69,6 +69,8 @@ const classifySchema = z.object({
   manages_other_creators: z.boolean(),
   flags: z.array(z.enum(['legal_terms', 'payment_details', 'exclusivity', 'suspicious', 'asks_newsletter', 'mentions_budget'])),
   summary: z.string(),
+  signature_name: z.string().nullable().describe("The sender's name as signed, or null"),
+  signature_title: z.string().nullable().describe("The sender's job title as signed, or null"),
 })
 type Classified = z.infer<typeof classifySchema>
 
@@ -127,9 +129,31 @@ const BOUNCE_SUBJECT_RE = /undeliver|delivery status notification|failure notice
 const OOO_RE = /out of (the )?office|automatic reply|auto-?reply|on (annual )?leave|on vacation|away until/i
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
 
-function isStop(m: MailMessage): boolean {
-  const firstLines = m.text.split('\n').slice(0, 6).join('\n')
-  return STOP_RE.test(firstLines) || /^\s*(stop|unsubscribe)\s*$/i.test(m.subject ?? '')
+// The line that makes this a STOP reply (first 6 lines of the reply, or the
+// subject), or null.
+function stopLine(m: MailMessage): string | null {
+  for (const line of m.text.split('\n').slice(0, 6)) {
+    if (STOP_RE.test(line)) {return line.trim()}
+  }
+  if (/^\s*(stop|unsubscribe)\s*$/i.test(m.subject ?? '')) {return `Subject: ${m.subject}`}
+  return null
+}
+
+// Name and title from the reply's signature: the line holding the sender's
+// display name near the end, and the short line under it.
+function signatureGuess(m: MailMessage): { first_name: string | null; last_name: string | null; title: string | null } {
+  const name = (m.from_name ?? '').replace(/["']/g, '').trim()
+  const parts = name && !name.includes('@') ? name.split(/\s+/) : []
+  const first = parts[0] ?? null
+  const last = parts.length > 1 ? parts.slice(1).join(' ') : null
+  let title: string | null = null
+  if (name) {
+    const lines = m.text.split('\n').map((l) => l.trim()).filter(Boolean).slice(-15)
+    const i = lines.findIndex((l) => l.toLowerCase() === name.toLowerCase())
+    const next = i >= 0 ? lines[i + 1] : undefined
+    if (next && next.length <= 80 && !/[@:]|https?:|www\.|\d{4,}/.test(next)) {title = next.replace(/\s*[|,]\s*$/, '')}
+  }
+  return { first_name: first?.slice(0, 255) ?? null, last_name: last?.slice(0, 255) ?? null, title: title?.slice(0, 255) ?? null }
 }
 function isBounce(m: MailMessage): boolean {
   return BOUNCE_FROM_RE.test(m.from_address ?? '') || BOUNCE_SUBJECT_RE.test(m.subject ?? '')
@@ -188,6 +212,10 @@ interface Counts {
   errors: number
   paused_non_urgent: boolean
   mailboxes: Record<string, { folders: string[]; read: number; error?: string; more?: boolean }>
+  by_folder: Record<string, number> // "mailbox [folder]" -> messages read
+  match_kinds: Record<string, number> // creator, brand_contact, brand_domain, partner, none
+  stop_hits: { mailbox: string; from: string | null; date: string | null; line: string }[]
+  unmatched_senders: { mailbox: string; from: string | null; subject: string | null; date: string | null }[]
 }
 
 // ─── The run ─────────────────────────────────────────────────────────────────
@@ -218,7 +246,7 @@ async function main() {
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
     approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, learnings: 0, redrafts: 0, errors: 0,
-    paused_non_urgent: false, mailboxes: {},
+    paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
   // Budget: month-to-date from agent_runs, plus this run as it goes.
@@ -315,6 +343,8 @@ async function main() {
     const failedUids = new Map<string, number>() // mailbox_id|folder -> lowest failed uid
     for (const m of messages) {
       counts.read++
+      const fk = `${m.mailbox} [${m.folder}]`
+      counts.by_folder[fk] = (counts.by_folder[fk] ?? 0) + 1
       if (m.from_address && ownAddresses.has(m.from_address)) {counts.skipped_own++; continue}
       try {
         await handleMessage(m)
@@ -364,20 +394,26 @@ async function main() {
     const bounce = isBounce(m)
     const match = await matchMessage(m, bounce)
     if (match) {counts.matched++} else {counts.unmatched++}
+    const kind = !match ? 'none' : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
+    counts.match_kinds[kind] = (counts.match_kinds[kind] ?? 0) + 1
+    if (!match) {counts.unmatched_senders.push({ mailbox: m.mailbox, from: m.from_address, subject: m.subject, date: m.date })}
+    const stop = stopLine(m)
+    if (stop) {counts.stop_hits.push({ mailbox: m.mailbox, from: m.from_address, date: m.date, line: stop })}
 
     // Category: deterministic rules first, then the model.
     let c: Classified
-    if (isStop(m)) {
-      c = { category: 'opt_out', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Asked us to stop emailing.' }
+    const none = { signature_name: null, signature_title: null }
+    if (stop) {
+      c = { category: 'opt_out', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: `Asked us to stop emailing ("${stop.slice(0, 120)}").`, ...none }
     } else if (bounce) {
-      c = { category: 'bounce', confidence: 'high', sender_kind: 'service', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Delivery failed.' }
+      c = { category: 'bounce', confidence: 'high', sender_kind: 'service', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Delivery failed.', ...none }
     } else if (isOoo(m)) {
-      c = { category: 'out_of_office', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Automatic out-of-office reply.' }
+      c = { category: 'out_of_office', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Automatic out-of-office reply.', ...none }
     } else if (claude) {
       c = await claude.run('classify', classifySchema, classifyPrompt(m, match))
       // The model never downgrades a STOP, but it may spot one the regex missed.
     } else {
-      c = { category: 'other', confidence: 'low', sender_kind: 'unknown', interested: false, needs_reply: true, manages_other_creators: false, flags: [], summary: '(--no-llm: not classified)' }
+      c = { category: 'other', confidence: 'low', sender_kind: 'unknown', interested: false, needs_reply: true, manages_other_creators: false, flags: [], summary: '(--no-llm: not classified)', ...none }
     }
     counts.by_category[c.category] = (counts.by_category[c.category] ?? 0) + 1
 
@@ -412,6 +448,22 @@ async function main() {
     console.log(`\n${m.date?.slice(0, 16) ?? '?'}  ${m.mailbox} [${m.folder}]  from ${m.from_address}  "${(m.subject ?? '').slice(0, 70)}"`)
     console.log(`  match: ${match ? `${match.lead_type} ${who} via ${match.via}, status ${match.contact?.status ?? match.lead?.status ?? '?'}` : 'none'}  ->  ${c.category} (${c.confidence}) ${c.summary}`)
 
+    // A brand matched by its domain, from someone who is not a contact yet:
+    // approving adds them as a contact, then applies the status for them.
+    const newContact = match?.lead_type === 'brand' && !match.contact && m.from_address ? (() => {
+      const g = signatureGuess(m)
+      const signed = c.signature_name?.trim().split(/\s+/) ?? []
+      return {
+        first_name: signed[0] ?? g.first_name,
+        last_name: signed.length > 1 ? signed.slice(1).join(' ') : g.last_name,
+        title: c.signature_title?.trim() || g.title,
+        email: m.from_address,
+        source: `Agent 5, reply to ${m.mailbox}`.slice(0, 255),
+        notes: `Added from a reply on ${(m.date ?? '').slice(0, 10)}. Role tag: unknown.`,
+      }
+    })() : null
+    const contactPart = (contactId: string | null) => (newContact ? { contact_id: null, new_contact: newContact } : { contact_id: contactId })
+
     const partner = match?.lead_type === 'partner'
     const leadMatch = match && !partner ? match : null
     const status = leadMatch ? (leadMatch.contact?.status ?? leadMatch.lead?.status ?? null) : null
@@ -431,7 +483,7 @@ async function main() {
           priority: 'opt_out',
           note: 'Asked us to stop. Approve to set opted_out and add them to the do-not-contact list. No reply is sent.',
           context: ctx(),
-          payload: leadMatch ? { contact_id: leadMatch.contact_id } : { dnc: { key_type: 'email', value: email } },
+          payload: leadMatch ? contactPart(leadMatch.contact_id) : { dnc: { key_type: 'email', value: email } },
           dedupe_key: dk('opt_out'),
         },
       })
@@ -467,8 +519,8 @@ async function main() {
         const action = c.category === 'not_interested' ? 'not_interested' : 'replied'
         if (status !== action && !(action === 'replied' && ['replied', 'call_booked', 'won'].includes(status ?? ''))) {
           await propose({
-            summary: `brand ${who} -> ${action}`,
-            item: { ...base, type: 'status_change', priority: 'urgent', note: `Brand replied: ${c.summary}`, context: ctx(), payload: { action, contact_id: leadMatch.contact_id }, dedupe_key: dk('status_change') },
+            summary: `brand ${who} -> ${action}${newContact ? ` (adds ${newContact.email} as a contact)` : ''}`,
+            item: { ...base, type: 'status_change', priority: 'urgent', note: `Brand replied: ${c.summary}${newContact ? ' Sender matched by company domain; approving adds them as a contact.' : ''}`, context: ctx(), payload: { action, ...contactPart(leadMatch.contact_id) }, dedupe_key: dk('status_change') },
           })
         }
       }
@@ -777,6 +829,14 @@ function printPlan(planned: Planned[], counts: Record<string, unknown>, cost: nu
   for (const [box, info] of Object.entries(c.mailboxes)) {
     console.log(`  ${box}: ${info.read} read from ${info.folders.join(', ') || '-'}${info.more ? ' (cap reached, more next run)' : ''}${info.error ? `  ERROR: ${info.error}` : ''}`)
   }
+  console.log('\nRead per mailbox and folder:')
+  for (const [k, n] of Object.entries(c.by_folder).sort()) {console.log(`  ${k}: ${n}`)}
+  const mk = c.match_kinds
+  console.log(`\nMatches: creator ${mk.creator ?? 0}, brand contact ${mk.brand_contact ?? 0}, brand by domain ${mk.brand_domain ?? 0}, partner ${mk.partner ?? 0}, no match ${mk.none ?? 0}`)
+  console.log(`\nSTOP matches (${c.stop_hits.length}):`)
+  for (const h of c.stop_hits) {console.log(`  ${h.date?.slice(0, 16) ?? '?'}  ${h.from ?? '?'} -> ${h.mailbox}: "${h.line.slice(0, 160)}"`)}
+  console.log(`\nUnmatched senders (${c.unmatched_senders.length}):`)
+  for (const u of c.unmatched_senders) {console.log(`  ${u.date?.slice(0, 16) ?? '?'}  ${u.from ?? '?'} -> ${u.mailbox}  "${(u.subject ?? '').slice(0, 80)}"`)}
   const order = { opt_out: 0, urgent: 1, normal: 2 } as const
   const sorted = [...planned].sort((a, b) => order[a.item.priority ?? 'normal'] - order[b.item.priority ?? 'normal'])
   console.log(`\n${dry ? 'Would add' : 'Proposed'} ${planned.length} approval item(s):`)

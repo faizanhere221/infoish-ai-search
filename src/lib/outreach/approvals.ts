@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
-import { validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { validateContactFields, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
 
 // The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
 // Agents add items (POST /api/admin/outreach/approvals, scope approvals:write);
@@ -146,6 +146,31 @@ function isObj(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 
+// A brand matched by its domain, from a sender who is not one of its
+// contacts yet: the item carries the new contact, added when it is approved
+// (approvals-apply.ts) and then used for the status action. Email required.
+export const NEW_CONTACT_FIELDS = ['first_name', 'last_name', 'title', 'email', 'linkedin', 'notes', 'source'] as const
+
+function checkNewContact(raw: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (!isObj(raw)) {return { ok: false, error: 'new_contact: send an object' }}
+  const picked = Object.fromEntries(Object.entries(raw).filter(([k]) => (NEW_CONTACT_FIELDS as readonly string[]).includes(k)))
+  const { values, errors } = validateContactFields(picked, false)
+  const bad = Object.keys(errors)[0]
+  if (bad) {return { ok: false, error: `new_contact.${bad}: ${errors[bad]}` }}
+  if (typeof values.email !== 'string' || !values.email) {return { ok: false, error: 'new_contact.email: the new contact needs the sender email' }}
+  return { ok: true, value: values }
+}
+
+// contact_id, or new_contact (brands only, never both).
+function brandContactPart(leadType: string, payload: Record<string, unknown>): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
+  if (leadType !== 'brand') {return { ok: true, value: { contact_id: null } }}
+  if (payload.new_contact === undefined || payload.new_contact === null || contactId) {return { ok: true, value: { contact_id: contactId } }}
+  const nc = checkNewContact(payload.new_contact)
+  if (!nc.ok) {return nc}
+  return { ok: true, value: { contact_id: null, new_contact: nc.value } }
+}
+
 export function checkApprovalPayload(
   item: { type: ApprovalType; lead_type?: string | null; lead_id?: string | null },
   payload: Record<string, unknown>,
@@ -161,16 +186,18 @@ export function checkApprovalPayload(
       if (typeof payload.action !== 'string' || !allowed.includes(payload.action)) {
         return { ok: false, error: `Pick a status: ${allowed.join(', ')}` }
       }
-      const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
-      return { ok: true, payload: { action: payload.action, contact_id: leadType === 'brand' ? contactId : null } }
+      const part = brandContactPart(leadType, payload)
+      if (!part.ok) {return { ok: false, error: part.error }}
+      return { ok: true, payload: { action: payload.action, ...part.value } }
     }
     case 'opt_out': {
       // Matched lead: opted_out through the action. Unmatched sender: the
       // email goes straight on the do-not-contact list.
       if (leadId) {
         if (leadType !== 'creator' && leadType !== 'brand') {return { ok: false, error: 'An opt-out needs a creator or brand lead' }}
-        const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
-        return { ok: true, payload: { action: 'opted_out', contact_id: leadType === 'brand' ? contactId : null } }
+        const part = brandContactPart(leadType, payload)
+        if (!part.ok) {return { ok: false, error: part.error }}
+        return { ok: true, payload: { action: 'opted_out', ...part.value } }
       }
       const dnc = isObj(payload.dnc) ? payload.dnc : null
       const email = dnc && typeof dnc.value === 'string' ? dnc.value.trim().toLowerCase() : ''
@@ -219,12 +246,19 @@ export function checkApprovalPayload(
   }
 }
 
+function newContactLabel(p: Record<string, unknown>): string {
+  const nc = isObj(p.new_contact) ? p.new_contact : null
+  if (!nc) {return ''}
+  const name = [nc.first_name, nc.last_name].filter((v) => typeof v === 'string' && v).join(' ')
+  return `, adding ${name ? `${name} (${String(nc.email)})` : String(nc.email)} as a contact`
+}
+
 // One line for the list view: what approving it does.
 export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_id'>): string {
   const p = a.payload ?? {}
   switch (a.type) {
-    case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}`
-    case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`
+    case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}${newContactLabel(p)}`
+    case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)${newContactLabel(p)}` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`
     case 'database_update': {
       const fields = Object.keys((p.fields as Record<string, unknown> | undefined) ?? {})
       const rates = Array.isArray(p.rates) ? p.rates.length : 0

@@ -2,6 +2,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { validateDbItem } from '@/lib/outreach/database'
 import { outreachFeatures } from '@/lib/outreach/schema'
+import { saveContact } from '@/lib/outreach/contacts'
 import { partnerKeyCheck } from '@/lib/outreach/partners-server'
 import { applyInterestedRule, loadTeam, mapDbError } from '@/lib/outreach/server'
 import type { ApprovalRow } from '@/lib/outreach/approvals'
@@ -41,13 +42,38 @@ async function leadStatus(supabase: Supabase, leadType: 'creator' | 'brand', lea
   return data ? { status: data.status as string, deleted: !!data.deleted_at } : null
 }
 
+// The sender of a brand matched only by its domain becomes a contact of that
+// brand first (same rules as adding one by hand: duplicates, DNC). A contact
+// with that email added since the item was made is reused.
+async function ensureNewContact(supabase: Supabase, leadId: string, fields: Record<string, unknown>, adminId: string): Promise<{ id: string; created: boolean }> {
+  const email = String(fields.email ?? '')
+  const { data: existing, error } = await supabase.from('outreach_brand_contacts')
+    .select('id').eq('lead_id', leadId).eq('email', email).is('deleted_at', null).limit(1).maybeSingle()
+  if (error) {throw error}
+  if (existing) {return { id: existing.id as string, created: false }}
+  const caller = { userId: adminId, role: 'admin', isAdmin: true, isSuperAdmin: false, isAgent: false, agentName: null, agentKeyId: null }
+  const outcome = await saveContact(supabase, caller, leadId, null, fields, 'approval apply new contact')
+  const body = outcome.body as { error?: string; contact?: { id?: string } }
+  if (outcome.status >= 300 || !body.contact?.id) {
+    throw new ApplyError(outcome.status >= 300 ? outcome.status : 500, `Could not add the contact: ${body.error ?? 'unknown error'}`)
+  }
+  return { id: body.contact.id, created: true }
+}
+
 async function logAction(supabase: Supabase, item: ApprovalRow, action: string, adminId: string): Promise<Record<string, unknown>> {
   const leadType = item.lead_type as 'creator' | 'brand'
   const leadId = item.lead_id as string
-  const contactId = typeof item.payload.contact_id === 'string' ? item.payload.contact_id : null
+  let contactId = typeof item.payload.contact_id === 'string' ? item.payload.contact_id : null
   const current = await leadStatus(supabase, leadType, leadId)
   if (!current) {throw new ApplyError(404, `${leadId} no longer exists.`)}
   if (current.deleted) {throw new ApplyError(409, `${leadId} was deleted. Restore it first.`)}
+  let contactAdded: string | null = null
+  const newContact = item.payload.new_contact
+  if (leadType === 'brand' && !contactId && newContact && typeof newContact === 'object' && !Array.isArray(newContact)) {
+    const c = await ensureNewContact(supabase, leadId, newContact as Record<string, unknown>, adminId)
+    contactId = c.id
+    if (c.created) {contactAdded = c.id}
+  }
   // Already there (a person did it first): nothing to do.
   if (current.status === action && !contactId) {return { already: true, status: action }}
 
@@ -60,14 +86,18 @@ async function logAction(supabase: Supabase, item: ApprovalRow, action: string, 
     p_channel: null,
     ...(contactId ? { p_contact_id: contactId } : {}),
   })
-  if (error) {dbFail(error, 'Could not change the status.')}
+  if (error) {
+    // The contact stays (a real person who wrote to us); the item goes back
+    // to pending with the reason and its next approval reuses the contact.
+    dbFail(error, 'Could not change the status.')
+  }
   // Interested leads move to the Interested owner, as from the action route.
   try {
     if ((await outreachFeatures(supabase)).assignment) {await applyInterestedRule(supabase, leadType, [leadId], action, adminId)}
   } catch (ruleError) {
     captureError(ruleError, { step: 'approval apply interested rule', leadId })
   }
-  return { activity: data }
+  return { activity: data, ...(contactAdded ? { contact_added: contactAdded } : {}), ...(contactId ? { contact_id: contactId } : {}) }
 }
 
 async function addDnc(supabase: Supabase, email: string, adminId: string, approvalId: string): Promise<Record<string, unknown>> {

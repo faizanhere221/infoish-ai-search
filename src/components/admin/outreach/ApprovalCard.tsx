@@ -47,13 +47,32 @@ const DB_FIELD_LABELS: Record<string, string> = {
 function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payload: Payload; onChange: (p: Payload) => void }) {
   if (item.type === 'status_change') {
     const actions: readonly string[] = item.lead_type === 'brand' ? AGENT_STATUS_ACTIONS.brand : AGENT_STATUS_ACTIONS.creator
+    const nc = (payload.new_contact as Payload | null | undefined) ?? null
+    const setNc = (k: string, v: string) => onChange({ ...payload, new_contact: { ...nc, [k]: v.trim() === '' ? null : v } })
     return (
-      <label className="flex items-center gap-2 text-sm text-slate-300">
-        Set status to
-        <select value={String(payload.action ?? '')} onChange={(e) => onChange({ ...payload, action: e.target.value })} className={selectClass}>
-          {actions.map((a) => <option key={a} value={a}>{a.replace(/_/g, ' ')}</option>)}
-        </select>
-      </label>
+      <div className="space-y-3">
+        <label className="flex items-center gap-2 text-sm text-slate-300">
+          Set status to
+          <select value={String(payload.action ?? '')} onChange={(e) => onChange({ ...payload, action: e.target.value })} className={selectClass}>
+            {actions.map((a) => <option key={a} value={a}>{a.replace(/_/g, ' ')}</option>)}
+          </select>
+        </label>
+        {nc && (
+          <div className="rounded-lg border border-white/10 p-3">
+            <p className="mb-2 text-xs text-slate-400">
+              Matched by company domain. Approving adds {String(nc.email)} as a contact of {item.lead_id}, then sets the status for them.
+            </p>
+            <div className="grid gap-2 md:grid-cols-3">
+              {(['first_name', 'last_name', 'title'] as const).map((k) => (
+                <label key={k} className="flex flex-col gap-1 text-xs text-slate-400">
+                  {k === 'first_name' ? 'First name' : k === 'last_name' ? 'Last name' : 'Title'}
+                  <input value={String(nc[k] ?? '')} onChange={(e) => setNc(k, e.target.value)} className={inputClass} />
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     )
   }
   if (item.type === 'database_update') {
