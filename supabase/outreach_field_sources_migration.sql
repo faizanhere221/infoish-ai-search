@@ -31,12 +31,21 @@
 -- 4. outreach_yt_metrics() and the view outreach_creators_v: median views,
 --    views-to-subscribers and engagement calculated from the stored raw
 --    videos, so the tables sort and filter on them. Nothing is stored.
--- 5. outreach_yt_apply() and outreach_retention() replaced (from
---    outreach_youtube_refresh_migration.sql). A manual run now also takes
---    clears and soft deletes in steps (25 / 100 per call) instead of pausing.
+-- 5. outreach_yt_apply(), outreach_retention(), outreach_typed_fields() and
+--    outreach_retention_due_soon() replaced (from
+--    outreach_youtube_refresh_migration.sql). Clears (YouTube API fields
+--    only) take up to p_max_clear (1,000) per run, oldest first, and never
+--    pause; soft and hard deletes keep the strict caps and the pause. A
+--    manual run takes soft deletes in steps of 100 instead of pausing.
+-- 6. Partners: 12 months without contact = soft delete (restorable 30 days,
+--    then deleted), except status active or paused. Briefing warning 30
+--    days before (outreach_retention_due_soon().partners).
+--
+-- Safe to run again: every statement is IF NOT EXISTS / CREATE OR REPLACE /
+-- DROP ... IF EXISTS, and the backfill only touches rows with no tags yet.
 
 CREATE OR REPLACE FUNCTION outreach_schema_version() RETURNS INTEGER
-LANGUAGE sql IMMUTABLE AS $$ SELECT 17 $$;
+LANGUAGE sql IMMUTABLE AS $fn$ SELECT 17 $fn$;
 
 
 -- ── 1. Columns ────────────────────────────────────────────────────────────────
@@ -65,7 +74,7 @@ ON CONFLICT (key) DO NOTHING;
 -- of extra is logged as one 'extra' change with the whole old / new object).
 -- Mirrored by leadFieldSources() in src/lib/outreach/youtube-server.ts.
 CREATE OR REPLACE FUNCTION outreach_typed_fields(p_lead_type VARCHAR, p_lead_id VARCHAR) RETURNS TEXT[]
-LANGUAGE sql STABLE AS $
+LANGUAGE sql STABLE AS $fn$
   SELECT coalesce(array_agg(DISTINCT f), '{}') FROM (
     SELECT k AS f
     FROM outreach_activity a, jsonb_object_keys(a.changes) k
@@ -79,12 +88,12 @@ LANGUAGE sql STABLE AS $
       AND a.undone_at IS NULL AND jsonb_typeof(a.changes) = 'object'
       AND (a.changes->'extra'->'old'->e.k) IS DISTINCT FROM e.v
   ) s
-$;
+$fn$;
 
 -- Fields the YouTube finder fills from the API, per lead type. Mirrored by
 -- YOUTUBE_SOURCE_FIELDS in src/lib/outreach/youtube.ts: change both.
 CREATE OR REPLACE FUNCTION outreach_youtube_source_fields(p_lead_type TEXT) RETURNS TEXT[]
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE AS $fn$
   SELECT CASE p_lead_type
     WHEN 'creator' THEN ARRAY['name', 'profile_url', 'country', 'subscribers', 'avg_views', 'engagement_pct',
                               'does_sponsorships', 'sponsor_brands', 'extra.views_to_subs_pct', 'extra.recent_video_titles',
@@ -92,40 +101,44 @@ LANGUAGE sql IMMUTABLE AS $$
     WHEN 'brand' THEN ARRAY['why_them', 'extra.creators', 'extra.creators_count', 'extra.example_video_url',
                             'extra.example_video_title', 'extra.evidence', 'extra.sponsor_link']
     ELSE '{}'::text[] END
-$$;
+$fn$;
 
 -- {field: {src: youtube_api, at}} for each YouTube field the row has a value for.
 CREATE OR REPLACE FUNCTION outreach_tag_youtube_fields(p_lead_type TEXT, p_row JSONB, p_at TIMESTAMPTZ) RETURNS JSONB
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE AS $fn$
   SELECT coalesce(jsonb_object_agg(f, jsonb_build_object('src', 'youtube_api', 'at', p_at)), '{}'::jsonb)
   FROM unnest(outreach_youtube_source_fields(p_lead_type)) f
   WHERE CASE WHEN f LIKE 'extra.%'
              THEN NULLIF(coalesce(p_row->'extra', '{}'::jsonb)->>substr(f, 7), '') IS NOT NULL
              ELSE NULLIF(p_row->>f, '') IS NOT NULL END
-$$;
+    -- The finder writes the channel's own country (snippet.country) as an
+    -- ISO code ("US"); anything else ("Unknown (searched USA)", "Unknown
+    -- (via <creator>)") is the search region or a guess: web, not API data.
+    AND NOT (p_lead_type = 'creator' AND f = 'country' AND NOT (p_row->>'country' ~ '^[A-Z]{2}$'))
+$fn$;
 
 -- The oldest "at" among youtube_api fields (yt_fetched_at), NULL when none.
 CREATE OR REPLACE FUNCTION outreach_oldest_source_at(p_sources JSONB) RETURNS TIMESTAMPTZ
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE AS $fn$
   SELECT min((e.v->>'at')::timestamptz)
   FROM jsonb_each(coalesce(p_sources, '{}'::jsonb)) e(k, v)
   WHERE e.v->>'src' = 'youtube_api' AND e.v->>'at' IS NOT NULL
-$$;
+$fn$;
 
 -- The refresh may write a field only when no person typed it and it is
 -- either API data already or empty (a web / finder value is never replaced).
 CREATE OR REPLACE FUNCTION outreach_yt_can_write(p_sources JSONB, p_typed TEXT[], p_field TEXT, p_current TEXT) RETURNS BOOLEAN
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE AS $fn$
   SELECT NOT (p_field = ANY(p_typed))
      AND (coalesce(p_sources, '{}'::jsonb)->p_field->>'src' = 'youtube_api' OR NULLIF(p_current, '') IS NULL)
-$$;
+$fn$;
 
 -- youtube_api fields no person typed. p_cutoff NULL: all of them (the
 -- not-found clear); else only those fetched before the cutoff, never the
 -- channel URL / example video URL (the 30-day clear).
 CREATE OR REPLACE FUNCTION outreach_yt_clear_fields(p_lead_type VARCHAR, p_lead_id VARCHAR, p_sources JSONB,
                                                     p_cutoff TIMESTAMPTZ, p_start TIMESTAMPTZ) RETURNS TEXT[]
-LANGUAGE plpgsql STABLE AS $$
+LANGUAGE plpgsql STABLE AS $fn$
 DECLARE
   v_keys  TEXT[];
   v_typed TEXT[];
@@ -140,12 +153,12 @@ BEGIN
   v_typed := outreach_typed_fields(p_lead_type, p_lead_id);
   RETURN coalesce((SELECT array_agg(k ORDER BY k) FROM unnest(v_keys) k WHERE NOT (k = ANY(v_typed))), '{}');
 END;
-$$;
+$fn$;
 
 -- Tag the rows the finder already imported. "at" = the finder's fetch time
 -- (yt_fetched_at), or the last good refresh for re-fetched fields. User
 -- triggers off so updated_at and the key / guard triggers don't fire.
-DO $$
+DO $fn$
 BEGIN
   ALTER TABLE outreach_creators DISABLE TRIGGER USER;
   UPDATE outreach_creators c
@@ -162,13 +175,13 @@ BEGIN
                                  b.yt_fetched_at, b.created_at)
   WHERE b.field_sources = '{}'::jsonb AND outreach_is_youtube_list('brand', b.list);
   ALTER TABLE outreach_brands ENABLE TRIGGER USER;
-END $$;
+END $fn$;
 
 -- New rows from the finder's lists get their tags on insert. Fires after
 -- outreach_*_stamp_youtube (triggers run in name order), so yt_fetched_at
 -- is already set.
 CREATE OR REPLACE FUNCTION outreach_stamp_youtube_sources() RETURNS TRIGGER
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql AS $fn$
 BEGIN
   IF (NEW.field_sources IS NULL OR NEW.field_sources = '{}'::jsonb) AND outreach_is_youtube_list(TG_ARGV[0], NEW.list) THEN
     NEW.field_sources := outreach_tag_youtube_fields(TG_ARGV[0], to_jsonb(NEW), coalesce(NEW.yt_fetched_at, now()));
@@ -177,7 +190,7 @@ BEGIN
   NEW.field_sources := coalesce(NEW.field_sources, '{}'::jsonb);
   RETURN NEW;
 END;
-$$;
+$fn$;
 DROP TRIGGER IF EXISTS outreach_creators_stamp_youtube_sources ON outreach_creators;
 CREATE TRIGGER outreach_creators_stamp_youtube_sources BEFORE INSERT ON outreach_creators
   FOR EACH ROW EXECUTE FUNCTION outreach_stamp_youtube_sources('creator');
@@ -186,13 +199,66 @@ CREATE TRIGGER outreach_brands_stamp_youtube_sources BEFORE INSERT ON outreach_b
   FOR EACH ROW EXECUTE FUNCTION outreach_stamp_youtube_sources('brand');
 
 
+-- ── 2b. Partners: 12 months without contact ───────────────────────────────────
+-- Same rule as leads: a partner with no contact for 12 months is
+-- soft-deleted (restorable for 30 days, then deleted for good), except
+-- status active or paused (PARTNER_RETENTION_EXEMPT in rules.ts).
+-- Last contact = last_contacted_at or a not-undone partner_contacted
+-- activity row; never contacted = since it was added.
+CREATE OR REPLACE FUNCTION outreach_partner_last_contact(p_partner_id VARCHAR) RETURNS TIMESTAMPTZ
+LANGUAGE sql STABLE AS $fn$
+  SELECT GREATEST(
+    (SELECT p.last_contacted_at FROM outreach_partners p WHERE p.partner_id = p_partner_id),
+    (SELECT max(a.created_at) FROM outreach_activity a
+      WHERE a.lead_type = 'partner' AND a.lead_id = p_partner_id AND a.undone_at IS NULL AND a.action = 'partner_contacted'))
+$fn$;
+
+-- Replaced (from outreach_youtube_refresh_migration.sql): partners too.
+-- Leads and partners that reach 12 months without contact within p_days
+-- (and are not there yet): counts and up to 1,000 ids per type, for the
+-- briefing line and the retention_due=1 filters.
+CREATE OR REPLACE FUNCTION outreach_retention_due_soon(p_days INTEGER DEFAULT 30) RETURNS JSONB
+LANGUAGE sql STABLE AS $fn$
+  WITH c AS (
+    SELECT lead_id, coalesce(outreach_last_contact('creator', lead_id), created_at) AS last_at
+    FROM outreach_creators WHERE deleted_at IS NULL AND status <> 'signed_up'
+  ), b AS (
+    SELECT lead_id, coalesce(outreach_last_contact('brand', lead_id), created_at) AS last_at
+    FROM outreach_brands WHERE deleted_at IS NULL AND status <> 'won'
+  ), p AS (
+    SELECT partner_id AS lead_id, coalesce(outreach_partner_last_contact(partner_id), created_at) AS last_at
+    FROM outreach_partners WHERE deleted_at IS NULL AND status NOT IN ('active', 'paused')
+  ), cd AS (
+    SELECT lead_id FROM c
+    WHERE last_at >= now() - interval '12 months'
+      AND last_at <  now() - interval '12 months' + make_interval(days => p_days)
+  ), bd AS (
+    SELECT lead_id FROM b
+    WHERE last_at >= now() - interval '12 months'
+      AND last_at <  now() - interval '12 months' + make_interval(days => p_days)
+  ), pd AS (
+    SELECT lead_id FROM p
+    WHERE last_at >= now() - interval '12 months'
+      AND last_at <  now() - interval '12 months' + make_interval(days => p_days)
+  )
+  SELECT jsonb_build_object(
+    'days', p_days,
+    'creators', jsonb_build_object('count', (SELECT count(*) FROM cd),
+                                   'ids', coalesce((SELECT jsonb_agg(lead_id) FROM (SELECT lead_id FROM cd ORDER BY lead_id LIMIT 1000) x), '[]'::jsonb)),
+    'brands', jsonb_build_object('count', (SELECT count(*) FROM bd),
+                                 'ids', coalesce((SELECT jsonb_agg(lead_id) FROM (SELECT lead_id FROM bd ORDER BY lead_id LIMIT 1000) x), '[]'::jsonb)),
+    'partners', jsonb_build_object('count', (SELECT count(*) FROM pd),
+                                   'ids', coalesce((SELECT jsonb_agg(lead_id) FROM (SELECT lead_id FROM pd ORDER BY lead_id LIMIT 1000) x), '[]'::jsonb)))
+$fn$;
+
+
 -- ── 3. Metrics from the raw videos (never stored) ─────────────────────────────
 -- Mirrors ytMetrics() in src/lib/outreach/youtube.ts: the last 10 long
 -- videos (Shorts left out; a video with no duration counts as long), newest
 -- first. Change both.
 CREATE OR REPLACE FUNCTION outreach_yt_metrics(p_raw JSONB)
 RETURNS TABLE (median_views BIGINT, views_to_subs_pct NUMERIC, engagement_pct NUMERIC)
-LANGUAGE sql IMMUTABLE AS $$
+LANGUAGE sql IMMUTABLE AS $fn$
   WITH v AS (
     SELECT CASE WHEN jsonb_typeof(e->'views') = 'number' THEN (e->>'views')::numeric END AS views,
            CASE WHEN jsonb_typeof(e->'likes') = 'number' THEN (e->>'likes')::numeric END AS likes,
@@ -213,7 +279,7 @@ LANGUAGE sql IMMUTABLE AS $$
               THEN round(med / (p_raw->>'subscribers')::numeric * 100, 1) END,
          CASE WHEN ev > 0 THEN round(ea / ev * 100, 1) END
   FROM m
-$$;
+$fn$;
 
 -- The creators table as the lead tables read it: every column plus the
 -- calculated metrics. yt_avg_views / yt_engagement_pct = a typed (or not yet
@@ -244,7 +310,7 @@ GRANT SELECT ON public.outreach_creators_v TO service_role;
 -- calculated now), sets yt_refreshed_at = now and clears the "cleared"
 -- marks so the 30-day clear's fields fill again. Deleted leads are skipped.
 CREATE OR REPLACE FUNCTION outreach_yt_apply(p_run_id VARCHAR, p_items JSONB) RETURNS JSONB
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql AS $fn$
 DECLARE
   c_creator_scores CONSTANT TEXT[] := ARRAY['views_to_subs_pct', 'avg_views_last10', 'uploads_last_30_days',
                                             'days_since_last_upload', 'recent_video_titles'];
@@ -403,7 +469,7 @@ BEGIN
 
   RETURN jsonb_build_object('refreshed', v_ok, 'not_found', v_nf, 'errors', v_err, 'skipped', v_skip);
 END;
-$$;
+$fn$;
 
 
 -- ── 5. Retention (replaced) ───────────────────────────────────────────────────
@@ -427,7 +493,7 @@ CREATE OR REPLACE FUNCTION outreach_retention(
   p_max_clear  INTEGER DEFAULT 25,
   p_max_delete INTEGER DEFAULT 100
 ) RETURNS JSONB
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql AS $fn$
 DECLARE
   v_now            TIMESTAMPTZ;
   v_stale_cutoff   TIMESTAMPTZ;
@@ -497,15 +563,16 @@ BEGIN
   -- a. YouTube clears. Not found on 3+ separate days (once), else fields
   --    fetched 30+ days ago.
   CREATE TEMP TABLE _ret_clear_all ON COMMIT DROP AS
-  SELECT x.lead_type, x.lead_id, x.last_contact, x.reason, x.fields, x.raw_stale FROM (
-    SELECT 'creator'::text AS lead_type, lead_id, last_contact, raw_stale,
+  SELECT x.lead_type, x.lead_id, x.last_contact, x.reason, x.fields, x.raw_stale,
+         outreach_oldest_source_at(x.field_sources) AS since FROM (
+    SELECT 'creator'::text AS lead_type, lead_id, last_contact, raw_stale, field_sources,
            CASE WHEN not_found_days >= 3 AND cleared_reason IS DISTINCT FROM 'not_found' THEN 'not_found' ELSE 'stale_30_days' END AS reason,
            CASE WHEN not_found_days >= 3 AND cleared_reason IS DISTINCT FROM 'not_found'
                 THEN outreach_yt_clear_fields('creator', lead_id, field_sources, NULL, NULL)
                 ELSE outreach_yt_clear_fields('creator', lead_id, field_sources, v_yt_cutoff, v_start) END AS fields
     FROM _ret_c WHERE deleted_at IS NULL
     UNION ALL
-    SELECT 'brand', lead_id, last_contact, raw_stale,
+    SELECT 'brand', lead_id, last_contact, raw_stale, field_sources,
            CASE WHEN not_found_days >= 3 AND cleared_reason IS DISTINCT FROM 'not_found' THEN 'not_found' ELSE 'stale_30_days' END,
            CASE WHEN not_found_days >= 3 AND cleared_reason IS DISTINCT FROM 'not_found'
                 THEN outreach_yt_clear_fields('brand', lead_id, field_sources, NULL, NULL)
@@ -514,18 +581,28 @@ BEGIN
   ) x
   WHERE x.reason = 'not_found' OR cardinality(x.fields) > 0 OR x.raw_stale;
 
+  -- Clears empty YouTube API fields only (they fill again on the next good
+  -- refresh), so they never pause: up to p_max_clear per run, oldest first,
+  -- so nothing waits past 30 days because of a cap.
   CREATE TEMP TABLE _ret_clear ON COMMIT DROP AS
   SELECT * FROM _ret_clear_all
-  ORDER BY (reason = 'not_found') DESC, lead_type, lead_id
-  LIMIT CASE WHEN p_mode = 'manual' THEN p_max_clear ELSE NULL END;
+  ORDER BY (reason = 'not_found') DESC, since ASC NULLS FIRST, lead_type, lead_id
+  LIMIT p_max_clear;
 
-  -- b. 12 months without contact: soft delete.
+  -- b. 12 months without contact: soft delete (leads, and partners that are
+  --    not active or paused).
   CREATE TEMP TABLE _ret_soft_all ON COMMIT DROP AS
   SELECT 'creator'::text AS lead_type, lead_id, coalesce(last_contact, created_at) AS since FROM _ret_c
   WHERE deleted_at IS NULL AND status <> 'signed_up' AND coalesce(last_contact, created_at) < v_stale_cutoff
   UNION ALL
   SELECT 'brand', lead_id, coalesce(last_contact, created_at) FROM _ret_b
-  WHERE deleted_at IS NULL AND status <> 'won' AND coalesce(last_contact, created_at) < v_stale_cutoff;
+  WHERE deleted_at IS NULL AND status <> 'won' AND coalesce(last_contact, created_at) < v_stale_cutoff
+  UNION ALL
+  SELECT 'partner', p.partner_id, coalesce(outreach_partner_last_contact(p.partner_id), p.created_at)
+  FROM outreach_partners p
+  WHERE p.deleted_at IS NULL AND p.status NOT IN ('active', 'paused')
+    AND (p_lead_ids IS NULL OR p.partner_id = ANY(p_lead_ids))
+    AND coalesce(outreach_partner_last_contact(p.partner_id), p.created_at) < v_stale_cutoff;
 
   CREATE TEMP TABLE _ret_soft ON COMMIT DROP AS
   SELECT * FROM _ret_soft_all ORDER BY since, lead_id
@@ -549,10 +626,10 @@ BEGIN
   FROM outreach_brand_contacts x JOIN _ret_b b ON b.lead_id = x.lead_id
   WHERE x.deleted_at < v_deleted_cutoff AND (b.deleted_at IS NULL OR b.deleted_at >= v_deleted_cutoff)
   UNION ALL
-  -- Partners a super admin deleted 30+ days ago (whole-table runs only).
-  SELECT 'partner', p.partner_id, NULL, p.deleted_at, p.last_contacted_at, false
+  -- Partners soft-deleted 30+ days ago (by a super admin or the 12-month rule).
+  SELECT 'partner', p.partner_id, NULL, p.deleted_at, outreach_partner_last_contact(p.partner_id), false
   FROM outreach_partners p
-  WHERE p_lead_ids IS NULL AND p.deleted_at < v_deleted_cutoff;
+  WHERE (p_lead_ids IS NULL OR p.partner_id = ANY(p_lead_ids)) AND p.deleted_at < v_deleted_cutoff;
 
   CREATE TEMP TABLE _ret_hard ON COMMIT DROP AS
   SELECT * FROM _ret_hard_all WHERE NOT protected
@@ -564,9 +641,6 @@ BEGIN
   SELECT count(*) INTO v_n_hard FROM _ret_hard_all WHERE NOT protected;
 
   IF p_mode <> 'manual' THEN
-    IF v_n_clear > p_max_clear THEN
-      v_reasons := v_reasons || format('%s YouTube clears (limit %s)', v_n_clear, p_max_clear);
-    END IF;
     IF v_n_soft > p_max_delete THEN
       v_reasons := v_reasons || format('%s soft deletes at 12 months (limit %s)', v_n_soft, p_max_delete);
     END IF;
@@ -591,7 +665,8 @@ BEGIN
     'clear_remaining', v_n_clear - (SELECT count(*) FROM _ret_clear),
     'soft_deleted', jsonb_build_object(
       'creators', (SELECT count(*) FROM _ret_soft WHERE lead_type = 'creator'),
-      'brands',   (SELECT count(*) FROM _ret_soft WHERE lead_type = 'brand')),
+      'brands',   (SELECT count(*) FROM _ret_soft WHERE lead_type = 'brand'),
+      'partners', (SELECT count(*) FROM _ret_soft WHERE lead_type = 'partner')),
     'soft_delete_total', v_n_soft,
     'soft_delete_remaining', v_n_soft - (SELECT count(*) FROM _ret_soft),
     'hard_deleted', jsonb_build_object(
@@ -726,11 +801,15 @@ BEGIN
   FOR v_row IN SELECT * FROM _ret_soft LOOP
     IF v_row.lead_type = 'creator' THEN
       UPDATE outreach_creators SET deleted_at = now(), deleted_by = NULL WHERE lead_id = v_row.lead_id AND deleted_at IS NULL;
-    ELSE
+    ELSIF v_row.lead_type = 'brand' THEN
       UPDATE outreach_brands SET deleted_at = now(), deleted_by = NULL WHERE lead_id = v_row.lead_id AND deleted_at IS NULL;
+    ELSE
+      UPDATE outreach_partners SET deleted_at = now(), deleted_by = NULL WHERE partner_id = v_row.lead_id AND deleted_at IS NULL;
     END IF;
     INSERT INTO outreach_activity (lead_type, lead_id, user_id, action, changes)
-    VALUES (v_row.lead_type, v_row.lead_id, NULL, 'deleted', jsonb_build_object('rule', 'retention_12_months'));
+    VALUES (v_row.lead_type, v_row.lead_id, NULL,
+            CASE WHEN v_row.lead_type = 'partner' THEN 'partner_deleted' ELSE 'deleted' END,
+            jsonb_build_object('rule', 'retention_12_months'));
     INSERT INTO outreach_retention_log (run_id, lead_type, lead_id, action, fields, detail)
     VALUES (p_run_id, v_row.lead_type, v_row.lead_id, 'soft_delete', ARRAY['deleted_at'],
             jsonb_build_object('reason', 'no_contact_12_months', 'since', v_row.since));
@@ -784,11 +863,13 @@ BEGIN
                                         'key_hashes_expired', v_expired, 'contacts_deleted', v_contacts,
                                         'partners_deleted', v_partners);
 END;
-$$;
+$fn$;
 
 
 -- ── 6. Function grants (service_role only) ────────────────────────────────────
 REVOKE ALL ON FUNCTION outreach_typed_fields(VARCHAR, VARCHAR) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION outreach_partner_last_contact(VARCHAR) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION outreach_retention_due_soon(INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION outreach_youtube_source_fields(TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION outreach_tag_youtube_fields(TEXT, JSONB, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION outreach_oldest_source_at(JSONB) FROM PUBLIC, anon, authenticated;
@@ -800,6 +881,8 @@ REVOKE ALL ON FUNCTION outreach_yt_apply(VARCHAR, JSONB) FROM PUBLIC, anon, auth
 REVOKE ALL ON FUNCTION outreach_retention(BOOLEAN, VARCHAR, VARCHAR, TEXT[], TIMESTAMPTZ, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION outreach_schema_version() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION outreach_typed_fields(VARCHAR, VARCHAR) TO service_role;
+GRANT EXECUTE ON FUNCTION outreach_partner_last_contact(VARCHAR) TO service_role;
+GRANT EXECUTE ON FUNCTION outreach_retention_due_soon(INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION outreach_youtube_source_fields(TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION outreach_tag_youtube_fields(TEXT, JSONB, TIMESTAMPTZ) TO service_role;
 GRANT EXECUTE ON FUNCTION outreach_oldest_source_at(JSONB) TO service_role;

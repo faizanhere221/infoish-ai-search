@@ -185,7 +185,7 @@ export function RetentionCard() {
         <div className="rounded-lg border border-slate-800 p-3">
           <h3 className="mb-1 flex items-center gap-1.5 font-medium text-white"><ShieldCheck className="h-4 w-4" /> Manual run</h3>
           <p className="mb-2 text-xs text-slate-400">
-            Runs the job once now: the YouTube refresh, then the rules in steps (25 clears, 100 soft deletes, 100 hard deletes each) until the backlogs above are done or 40 seconds pass; run it again to carry on.
+            Runs the job once now: the YouTube refresh, then the rules in steps (up to 1,000 YouTube field clears, 100 soft deletes, 100 hard deletes each) until the backlogs above are done or 40 seconds pass; run it again to carry on.
             Needs the switch on, OUTREACH_RETENTION_LIVE=1 and both backups from the last 24 hours. After the first one, the daily cron runs it.
           </p>
           <div className="flex flex-wrap items-center gap-2">

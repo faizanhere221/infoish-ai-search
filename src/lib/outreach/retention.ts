@@ -26,9 +26,12 @@ type Supabase = ReturnType<typeof createServerSupabase>
 //   changed.
 // - 12 months without contact: soft delete. Hard delete only for rows
 //   soft-deleted 30+ days ago.
-// - Caps: 25 clears, 100 soft deletes, 100 hard deletes per run. Over a cap
-//   the cron run writes nothing and reports "paused, needs review". The
-//   manual run works through every backlog in those steps.
+// - 12 months without contact: partners too (except active / paused).
+// - Caps: up to 1,000 YouTube field clears per run, oldest first, never a
+//   pause (clears only empty API fields, which refill). 100 soft deletes and
+//   100 hard deletes per run: over either, the cron run writes nothing and
+//   reports "paused, needs review"; the manual run works through them in
+//   steps of 100.
 // - Every change is a row in outreach_retention_log; every run a row in
 //   outreach_retention_runs.
 // - Live only when OUTREACH_RETENTION_LIVE=1 AND the switch on the Team page
@@ -38,7 +41,7 @@ type Supabase = ReturnType<typeof createServerSupabase>
 
 export const RETENTION_NO_CONTACT_MONTHS = 12 // lead soft-deleted after this long with no contact
 export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
-export const RETENTION_MANUAL_MAX_ROUNDS = 40 // manual run: up to 40 steps (25 clears, 100 soft, 100 hard deletes each)
+export const RETENTION_MANUAL_MAX_ROUNDS = 40 // manual run: up to 40 steps (1,000 clears, 100 soft, 100 hard deletes each)
 export const RETENTION_BACKUP_MAX_AGE_HOURS = 24
 
 export const RETENTION_SETTING_KEYS = {
@@ -111,7 +114,7 @@ export interface RetentionCounts {
   cleared: { creators: number; brands: number; not_found: number; stale_30_days: number }
   clear_total: number
   clear_remaining: number
-  soft_deleted: { creators: number; brands: number }
+  soft_deleted: { creators: number; brands: number; partners: number }
   soft_delete_total: number
   soft_delete_remaining: number
   hard_deleted: { creators: number; brands: number; contacts: number; partners: number }
@@ -177,7 +180,10 @@ function addCounts(a: RetentionCounts, b: RetentionCounts): RetentionCounts {
     },
     clear_total: a.clear_total,
     soft_delete_total: a.soft_delete_total,
-    soft_deleted: { creators: a.soft_deleted.creators + b.soft_deleted.creators, brands: a.soft_deleted.brands + b.soft_deleted.brands },
+    soft_deleted: {
+      creators: a.soft_deleted.creators + b.soft_deleted.creators, brands: a.soft_deleted.brands + b.soft_deleted.brands,
+      partners: (a.soft_deleted.partners ?? 0) + (b.soft_deleted.partners ?? 0),
+    },
     hard_deleted: {
       creators: a.hard_deleted.creators + b.hard_deleted.creators, brands: a.hard_deleted.brands + b.hard_deleted.brands,
       contacts: a.hard_deleted.contacts + b.hard_deleted.contacts, partners: a.hard_deleted.partners + b.hard_deleted.partners,
@@ -211,6 +217,7 @@ export interface RetentionOptions {
   startedBy?: string | null
   youtube?: boolean // dry runs: call the YouTube API (quota) to show what the refresh would do
   testLeads?: { lead_type: 'creator' | 'brand'; lead_id: string }[]
+  testPartnerIds?: string[]
   testNotFoundDays?: number
   testNowOffsetDays?: number
   timeMs?: number
@@ -219,7 +226,7 @@ export interface RetentionOptions {
 // One run. `cron`: live only when cron_live, else counting only (no API
 // calls, no writes). `manual`: the caller (route) checked the switch, the
 // backup and the confirmation; clears, soft deletes and hard deletes go in
-// steps (25 / 100 / 100) until done.
+// steps (1,000 / 100 / 100) until done.
 // `dry`: counts, writes nothing (API calls only with youtube: true). `test`:
 // the given outreach-check leads only.
 export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions): Promise<RetentionOutcome> {
@@ -267,7 +274,7 @@ export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions
     let rounds = 1
     if (opts.trigger === 'test') {
       retention = await retentionRpc(supabase, {
-        p_dry_run: false, p_run_id: runId, p_mode: 'test', p_lead_ids: (opts.testLeads ?? []).map((l) => l.lead_id),
+        p_dry_run: false, p_run_id: runId, p_mode: 'test', p_lead_ids: [...(opts.testLeads ?? []).map((l) => l.lead_id), ...(opts.testPartnerIds ?? [])],
         p_now: new Date(now.getTime() + (opts.testNowOffsetDays ?? 0) * 86_400_000).toISOString(),
       })
     } else if (!live) {
@@ -319,7 +326,7 @@ export function retentionSummary(r: RetentionRunResult): string {
     `${r.trigger}, ${r.live ? 'live' : 'counting only'}${c.paused ? `, PAUSED (${c.pause_reasons.join('; ')})` : ''}`,
     y.skipped ? `YouTube refresh ${y.skipped}` : `YouTube refreshed ${y.refreshed ?? 0}, not found ${y.not_found ?? 0}, errors ${y.errors ?? 0}, quota ${y.quota_used ?? 0}`,
     `cleared ${c.cleared.creators + c.cleared.brands} (not found ${c.cleared.not_found}, 30 days ${c.cleared.stale_30_days})`,
-    `soft-deleted at ${RETENTION_NO_CONTACT_MONTHS} months ${c.soft_deleted.creators + c.soft_deleted.brands}`,
+    `soft-deleted at ${RETENTION_NO_CONTACT_MONTHS} months ${c.soft_deleted.creators + c.soft_deleted.brands + (c.soft_deleted.partners ?? 0)}`,
     `hard-deleted ${c.hard_deleted.creators + c.hard_deleted.brands + c.hard_deleted.contacts + c.hard_deleted.partners} of ${c.hard_delete_total}`,
   ].join('; ')
 }

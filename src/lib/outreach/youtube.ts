@@ -33,7 +33,7 @@ export const YT_RECENT_VIDEOS = 15 // uploads fetched per channel
 export const YT_LONG_VIDEO_MIN_SECONDS = 181 // Shorts run up to 3 minutes
 export const YT_QUOTA_PER_RUN = 2000 // units; YouTube's default daily quota is 10,000
 export const YT_MAX_LEADS_PER_RUN = 300
-export const RETENTION_MAX_CLEAR = 25
+export const RETENTION_MAX_CLEAR = 1000 // YouTube API field clears per run: oldest first, never a pause (they refill on the next refresh)
 export const RETENTION_MAX_DELETE = 100
 export const RETENTION_DUE_SOON_DAYS = 30 // briefing + retention_due=1: leads reaching 12 months within this many days
 
@@ -69,7 +69,11 @@ export function tagYouTubeFields(leadType: 'creator' | 'brand', row: Record<stri
   const has = (v: unknown) => v !== null && v !== undefined && v !== ''
   const out: FieldSources = {}
   for (const f of YOUTUBE_SOURCE_FIELDS[leadType]) {
-    if (f.startsWith('extra.') ? has(extra[f.slice(6)]) : has(row[f])) {out[f] = { src: 'youtube_api', at }}
+    if (!(f.startsWith('extra.') ? has(extra[f.slice(6)]) : has(row[f]))) {continue}
+    // The finder writes the channel's own country as an ISO code; "Unknown
+    // (searched USA)" and the like are the search region: web.
+    if (leadType === 'creator' && f === 'country' && !/^[A-Z]{2}$/.test(String(row.country))) {continue}
+    out[f] = { src: 'youtube_api', at }
   }
   return out
 }

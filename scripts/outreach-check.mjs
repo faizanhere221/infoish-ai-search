@@ -3711,6 +3711,9 @@ async function youtubeRefreshChecks() {
     const t = yt.tagYouTubeFields('creator', { name: 'N', email: 'e@x.co', subscribers: 0, country: '', extra: { recent_video_titles: 'a', batch: 'b' } }, 'T')
     assert.deepEqual(Object.keys(t).sort(), ['extra.recent_video_titles', 'name', 'subscribers'])
     assert.deepEqual(t.name, { src: 'youtube_api', at: 'T' })
+    assert.ok(yt.tagYouTubeFields('creator', { country: 'US' }, 'T').country, 'an ISO code is the channel country from the API')
+    assert.equal(yt.tagYouTubeFields('creator', { country: 'Unknown (searched USA)' }, 'T').country, undefined, 'the search region is web')
+    assert.equal(yt.tagYouTubeFields('creator', { country: 'Unknown (via GregsGadgets)' }, 'T').country, undefined)
     const b = yt.tagYouTubeFields('brand', { company: 'Co', why_them: 'sponsors', extra: { evidence: 'e', batch: 'W24' } }, 'T')
     assert.deepEqual(Object.keys(b).sort(), ['extra.evidence', 'why_them'])
   })
@@ -3760,7 +3763,7 @@ async function youtubeRefreshChecks() {
   })
 
   await check('caps and thresholds match the safety rules', () => {
-    assert.equal(yt.RETENTION_MAX_CLEAR, 25)
+    assert.equal(yt.RETENTION_MAX_CLEAR, 1000, 'clears never pause: oldest first, up to 1,000 a run')
     assert.equal(yt.RETENTION_MAX_DELETE, 100)
     assert.equal(yt.YT_NOT_FOUND_DAYS_TO_CLEAR, 3)
     assert.equal(yt.YT_CLEAR_AFTER_DAYS, 30)
@@ -3807,6 +3810,8 @@ async function retentionSafetyHttpChecks() {
   let other = null
   let stale = null
   const cleared = (r) => ({ creators: r.json.retention.cleared.creators, brands: r.json.retention.cleared.brands })
+  const soft = (r) => ({ creators: r.json.retention.soft_deleted.creators, brands: r.json.retention.soft_deleted.brands })
+  let activePartner = null
 
   const snapshot = async () => {
     const [c, b, contacts, entry, mgr] = await Promise.all([
@@ -3905,7 +3910,7 @@ async function retentionSafetyHttpChecks() {
       assert.equal(r.status, 200, JSON.stringify(r.json))
       assert.deepEqual(cleared(r), { creators: 1, brands: 1 })
       assert.equal(r.json.retention.cleared.not_found, 2)
-      assert.deepEqual(r.json.retention.soft_deleted, { creators: 0, brands: 0 })
+      assert.deepEqual(soft(r), { creators: 0, brands: 0 })
       const after = await snapshot()
       const c = after.creator
       assert.deepEqual([c.name, c.profile_url, c.subscribers, c.avg_views, c.engagement_pct, c.sponsor_brands], [null, null, null, null, null, null])
@@ -3936,7 +3941,7 @@ async function retentionSafetyHttpChecks() {
       assert.equal(r.status, 200, JSON.stringify(r.json))
       assert.deepEqual(cleared(r), { creators: 1, brands: 0 })
       assert.equal(r.json.retention.cleared.stale_30_days, 1)
-      assert.deepEqual(r.json.retention.soft_deleted, { creators: 0, brands: 0 })
+      assert.deepEqual(soft(r), { creators: 0, brands: 0 })
       const after = await sup('GET', `${C}/${stale}`)
       const c = after.json.lead
       assert.deepEqual([c.name, c.subscribers, c.avg_views, c.engagement_pct], [null, null, null, null])
@@ -3957,7 +3962,8 @@ async function retentionSafetyHttpChecks() {
     await check('12 months without contact: soft delete only (restorable); manual data still unchanged', async () => {
       const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], now_offset_days: 400 })
       assert.equal(r.status, 200, JSON.stringify(r.json))
-      assert.deepEqual(r.json.retention.soft_deleted, { creators: 1, brands: 1 })
+      assert.deepEqual(soft(r), { creators: 1, brands: 1 })
+      assert.equal(r.json.retention.soft_deleted.partners, 0, 'partners are only in a run that names them')
       assert.equal(r.json.retention.hard_delete_total, 0, 'nothing hard-deleted in the same run')
       const after = await snapshot()
       assert.ok(after.creator.deleted_at && after.brand.deleted_at)
@@ -3980,6 +3986,22 @@ async function retentionSafetyHttpChecks() {
       assert.equal((await sup('GET', `${C}/${creator}`)).status, 200, 'still there')
       assert.deepEqual((await sup('GET', `${DB}/${creator}`)).json.rates, before.rates)
     })
+
+    await check('partners: 12 months without contact = soft delete, except active or paused', async () => {
+      const a = await sup('POST', P, { name: `${tag} Active`, type: 'connector', email: `${tag}@active-partner.example`, status: 'active', source: 'outreach-check' })
+      assert.equal(a.status, 201, JSON.stringify(a.json))
+      activePartner = a.json.partner.partner_id
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [partner, activePartner], now_offset_days: 400 })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.equal(r.json.retention.soft_deleted.partners, 1)
+      assert.equal(r.json.retention.hard_deleted.partners, 0, 'nothing hard-deleted in the same run')
+      const gone = await sup('GET', `${P}/${partner}`)
+      assert.ok(gone.status === 404 || gone.json?.partner?.deleted_at, 'the inactive partner is soft-deleted')
+      const kept = await sup('GET', `${P}/${activePartner}`)
+      assert.equal(kept.status, 200)
+      assert.equal(kept.json.partner.deleted_at, null, 'an active partner stays')
+      assert.equal((await sup('POST', `${P}/${partner}/restore`, { reason: 'outreach-check' })).status, 200, 'restorable')
+    })
   } finally {
     // Test rows: soft-deleted (retention removes the creators later; the
     // brand is purged now), the partner deleted.
@@ -3989,6 +4011,7 @@ async function retentionSafetyHttpChecks() {
       await sup('POST', `${B}/purge`, { lead_ids: [brand], commit: true })
     }
     if (partner) {await sup('DELETE', `${P}/${partner}`, { reason: 'outreach-check cleanup' })}
+    if (activePartner) {await sup('DELETE', `${P}/${activePartner}`, { reason: 'outreach-check cleanup' })}
   }
 }
 

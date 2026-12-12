@@ -56,7 +56,7 @@ export interface BriefingFacts {
       cleared: number; soft_deleted: number; hard_deleted: number
     } | null
     youtube: { failing_days: number; failing_creators: number; failing_brands: number; not_found_pending: number; refresh_failing: number; unresolvable: number }
-    due_soon: { days: number; creators: number; brands: number }
+    due_soon: { days: number; creators: number; brands: number; partners?: number }
   }
 }
 

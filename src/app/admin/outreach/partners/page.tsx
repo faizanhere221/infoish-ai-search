@@ -36,6 +36,8 @@ function PartnersContent() {
   const [status, setStatus] = useState('')
   const [owner, setOwner] = useState('')
   const [deleted, setDeleted] = useState(false)
+  // Briefing link: partners reaching 12 months without contact within 30 days.
+  const [retentionDue, setRetentionDue] = useState(sp.get('retention_due') === '1')
   const [offset, setOffset] = useState(0)
   const [rows, setRows] = useState<OutreachPartnerRow[] | null>(null)
   const [total, setTotal] = useState(0)
@@ -52,6 +54,7 @@ function PartnersContent() {
     if (status) {qs.set('status', status)}
     if (owner) {qs.set('owner', owner)}
     if (deleted) {qs.set('deleted', '1')}
+    if (retentionDue) {qs.set('retention_due', '1')}
     const res = await fetch(`/api/admin/outreach/partners?${qs}`)
     const data = await readJson<{ partners: OutreachPartnerRow[]; total: number }>(res)
     if (!res.ok) {
@@ -61,7 +64,7 @@ function PartnersContent() {
     }
     setRows(data.partners)
     setTotal(data.total)
-  }, [q, country, who, platform, niche, type, status, owner, deleted, offset, toast])
+  }, [q, country, who, platform, niche, type, status, owner, deleted, retentionDue, offset, toast])
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 250)
@@ -132,6 +135,9 @@ function PartnersContent() {
             {team.map((t) => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
           </select>
         )}
+        <label className="flex items-center gap-1.5 text-sm text-slate-400" title="No contact for almost 12 months: retention removes them in 30 days unless active or paused">
+          <input type="checkbox" checked={retentionDue} onChange={(e) => { setRetentionDue(e.target.checked); setOffset(0) }} /> 12 months soon
+        </label>
         {me?.is_super_admin && (
           <label className="flex items-center gap-1.5 text-sm text-slate-400">
             <input type="checkbox" checked={deleted} onChange={(e) => { setDeleted(e.target.checked); setOffset(0) }} /> Deleted

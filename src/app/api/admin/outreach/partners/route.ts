@@ -7,6 +7,7 @@ import { NEEDS_PARTNERS_MIGRATION, outreachFeatures } from '@/lib/outreach/schem
 import { getOutreachCaller, loadTeam, unauthorized } from '@/lib/outreach/server'
 import { PARTNER_LISTS, partnerKeyCheck, partnerWriteError, withPartnerExtras } from '@/lib/outreach/partners-server'
 import type { OutreachPartner, OutreachPartnerRow } from '@/lib/outreach/types'
+import { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -58,6 +59,14 @@ export async function GET(request: NextRequest) {
     if (type) {query = query.eq('type', type)}
     if (statuses.length > 0) {query = query.in('status', statuses)}
     query = deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
+    // retention_due=1: reaching 12 months without contact within 30 days (schema 17).
+    if (sp.get('retention_due') === '1') {
+      if (!(await outreachFeatures(supabase)).youtubeRefresh) {return NextResponse.json({ partners: [], total: 0 })}
+      const { data: due, error: dueErr } = await supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS })
+      if (dueErr) {throw dueErr}
+      const ids = ((due as { partners?: { ids: string[] } }).partners?.ids ?? [])
+      query = query.in('partner_id', ids.length ? ids : ['__none__'])
+    }
     if (q) {query = query.or(['partner_id', 'name', 'company', 'email', 'notes', 'other_creators'].map((c) => `${c}.ilike.%${q}%`).join(','))}
     if (order) {
       const ids = [...order.keys()]

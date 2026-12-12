@@ -59,7 +59,7 @@ const postSchema = z.discriminatedUnion('action', [
   // outreach-check only: up to 10 leads whose source is 'outreach-check'.
   z.object({
     action: z.literal('test'),
-    lead_ids: z.array(z.string().regex(/^[CB]-\d+$/)).min(1).max(10),
+    lead_ids: z.array(z.string().regex(/^[CBP]-\d+$/)).min(1).max(10),
     not_found_days: z.number().int().min(0).max(5).default(0),
     now_offset_days: z.number().int().min(0).max(800).default(0),
     // Tag the leads' YouTube fields as a finder import would (at = now), so
@@ -91,14 +91,18 @@ export async function POST(request: NextRequest) {
       const ids = parsed.data.lead_ids
       const creators = ids.filter((i) => i.startsWith('C-'))
       const brands = ids.filter((i) => i.startsWith('B-'))
-      const [c, b] = await Promise.all([
+      const partnerIds = ids.filter((i) => i.startsWith('P-'))
+      const [c, b, p] = await Promise.all([
         creators.length ? supabase.from('outreach_creators').select('*').in('lead_id', creators) : Promise.resolve({ data: [], error: null }),
         brands.length ? supabase.from('outreach_brands').select('*').in('lead_id', brands) : Promise.resolve({ data: [], error: null }),
+        partnerIds.length ? supabase.from('outreach_partners').select('partner_id, source').in('partner_id', partnerIds) : Promise.resolve({ data: [], error: null }),
       ])
+      if (p.error) {throw p.error}
       if (c.error) {throw c.error}
       if (b.error) {throw b.error}
       const found = [...(c.data ?? []), ...(b.data ?? [])] as ({ lead_id: string; source: string | null } & Record<string, unknown>)[]
-      if (found.length !== ids.length || found.some((r) => r.source !== 'outreach-check')) {
+      const partners = (p.data ?? []) as { partner_id: string; source: string | null }[]
+      if (found.length + partners.length !== ids.length || [...found, ...partners].some((r) => r.source !== 'outreach-check')) {
         return NextResponse.json({ error: 'Test runs work only on outreach-check test leads' }, { status: 403 })
       }
       if (parsed.data.tag_youtube) {
@@ -112,7 +116,8 @@ export async function POST(request: NextRequest) {
       }
       const outcome = await runRetentionJob(supabase, {
         trigger: 'test', startedBy: userId,
-        testLeads: ids.map((id) => ({ lead_type: id.startsWith('C-') ? 'creator' as const : 'brand' as const, lead_id: id })),
+        testLeads: ids.filter((id) => !id.startsWith('P-')).map((id) => ({ lead_type: id.startsWith('C-') ? 'creator' as const : 'brand' as const, lead_id: id })),
+        testPartnerIds: partnerIds,
         testNotFoundDays: parsed.data.not_found_days, testNowOffsetDays: parsed.data.now_offset_days,
       })
       if (!outcome.ok) {return failed(outcome, 'POST /api/admin/outreach/retention')}

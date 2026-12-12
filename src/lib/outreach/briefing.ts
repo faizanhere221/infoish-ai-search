@@ -122,7 +122,7 @@ export interface RetentionFacts {
     refresh_failing: number // last check was an API error
     unresolvable: number // URL / example video the refresh can't check
   }
-  due_soon: { days: number; creators: number; brands: number } // reach 12 months without contact
+  due_soon: { days: number; creators: number; brands: number; partners: number } // reach 12 months without contact
 }
 
 export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionFacts | undefined> {
@@ -149,7 +149,7 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
   const c = (r?.counts ?? {}) as { cleared?: Record<string, number>; soft_deleted?: Record<string, number>; hard_deleted?: Record<string, number> }
   const y = (r?.youtube ?? {}) as { refreshed?: number; quota_used?: number; stopped?: string; skipped?: string }
   const sum = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + (Number(b) || 0), 0)
-  const d = due.data as { creators: { count: number }; brands: { count: number } }
+  const d = due.data as { creators: { count: number }; brands: { count: number }; partners?: { count: number } }
   return {
     mode: mode.label,
     last_run: r ? {
@@ -160,7 +160,7 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
       cleared: sum(c.cleared), soft_deleted: sum(c.soft_deleted), hard_deleted: sum(c.hard_deleted),
     } : null,
     youtube: { failing_days: YT_FAILING_AFTER_DAYS, failing_creators: failC, failing_brands: failB, not_found_pending: notFound, refresh_failing: apiErrors, unresolvable },
-    due_soon: { days: RETENTION_DUE_SOON_DAYS, creators: d.creators.count, brands: d.brands.count },
+    due_soon: { days: RETENTION_DUE_SOON_DAYS, creators: d.creators.count, brands: d.brands.count, partners: d.partners?.count ?? 0 },
   }
 }
 
