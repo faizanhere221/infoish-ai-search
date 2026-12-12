@@ -20,7 +20,8 @@ function publicHost(u: URL): boolean {
 
 export type PdfFetch = { ok: true; url: string; data: string; bytes: number } | { ok: false; url: string; reason: string }
 
-export async function fetchPdf(link: string, maxBytes: number, timeoutMs = 15_000): Promise<PdfFetch> {
+// 60 s: a 20 MB media kit on a slow host took longer than 15 s.
+export async function fetchPdf(link: string, maxBytes: number, timeoutMs = 60_000): Promise<PdfFetch> {
   let url: URL
   try { url = new URL(link) } catch { return { ok: false, url: link, reason: 'not a valid link' } }
   const ctrl = new AbortController()
