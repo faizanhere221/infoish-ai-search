@@ -5,7 +5,6 @@ import {
   type AssignDefaults, type LeadType,
 } from '@/lib/outreach/rules'
 import type { ContactedInfo, DuplicateMatch, OutreachLead, OutreachTeamMember } from '@/lib/outreach/types'
-import { ytHideCutoff } from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -345,9 +344,11 @@ export interface LeadFilters {
   deleted: boolean // true: only deleted leads (admin "Deleted" filter); false: deleted leads hidden
   stale: boolean // open status, no activity for STALE_AFTER_DAYS (assignment migration; routes clear it before then)
   ytDue: boolean // YouTube API data not cleared and reaching 28 days within 2 days (ytDueCutoff)
-  ytHidden: boolean // YouTube data hidden: no good refresh for 30 days (schema 16; routes clear it before then)
-  retentionDue: boolean // reaching 12 months without contact within 30 days (schema 16)
+  ytFailing: boolean // YouTube refresh failing: no good refresh for 25+ days (schema 17; routes clear it before then)
+  ytFailingBefore: string | null // set by the route (applyRetentionFilters): the 25-day cutoff, null = nothing failing yet
+  retentionDue: boolean // reaching 12 months without contact within 30 days (schema 17)
   onlyIds: string[] | null // set by the route for retentionDue (outreach_retention_due_soon ids)
+  useView: boolean // set by the route (schema 17): creators read from outreach_creators_v (calculated metrics, sortable)
   list: string | null // needs the contacts/lists migration; routes clear it before then
   q: string | null
   sort: string
@@ -355,7 +356,7 @@ export interface LeadFilters {
 }
 
 const SORTABLE: Record<LeadType, string[]> = {
-  creator: ['due', 'lead_id', 'name', 'platform', 'country', 'niche', 'subscribers', 'avg_views', 'engagement_pct', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
+  creator: ['due', 'lead_id', 'name', 'platform', 'country', 'niche', 'subscribers', 'avg_views', 'engagement_pct', 'views_to_subs_pct', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
   brand: ['due', 'lead_id', 'company', 'country', 'score', 'team_size', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
 }
 
@@ -379,9 +380,11 @@ export function parseLeadFilters(leadType: LeadType, params: URLSearchParams, ca
     deleted: params.get('deleted') === '1',
     stale: params.get('stale') === '1',
     ytDue: params.get('yt_due') === '1',
-    ytHidden: params.get('yt_hidden') === '1',
+    ytFailing: params.get('yt_failing') === '1',
+    ytFailingBefore: null,
     retentionDue: params.get('retention_due') === '1',
     onlyIds: null,
+    useView: false,
     list: (listsFor(leadType) as readonly string[]).includes(params.get('list') ?? '') ? params.get('list') : null,
     // PostgREST's or() syntax treats , ( ) as separators; strip them and the
     // ilike wildcards so a search term can't change the filter itself.
@@ -398,7 +401,10 @@ export function leadListQuery(
   // true: rows + count, 'head': count only, 'ids': lead ids only
   mode: boolean | 'head' | 'ids',
 ) {
-  let query = supabase.from(leadTable(leadType)).select(
+  // The view adds the metrics calculated from the raw YouTube videos, so the
+  // table sorts on them (schema 17). Writes always go to the table.
+  const source = f.useView && leadType === 'creator' ? 'outreach_creators_v' : leadTable(leadType)
+  let query = supabase.from(source).select(
     mode === 'head' || mode === 'ids' ? 'lead_id' : '*',
     mode === true || mode === 'head' ? { count: 'exact', head: mode === 'head' } : undefined,
   )
@@ -415,7 +421,7 @@ export function leadListQuery(
   query = f.deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
   if (f.stale) {query = query.in('status', [...STALE_STATUSES]).lt('last_activity_at', staleCutoff().toISOString())}
   if (f.ytDue) {query = query.is('yt_cleared_at', null).lte('yt_fetched_at', ytDueCutoff().toISOString())}
-  if (f.ytHidden) {query = query.is('yt_cleared_at', null).lt('yt_fetched_at', ytHideCutoff().toISOString())}
+  if (f.ytFailing) {query = f.ytFailingBefore ? query.lt('yt_refreshed_at', f.ytFailingBefore) : query.in('lead_id', ['__none__'])}
   if (f.onlyIds) {query = query.in('lead_id', f.onlyIds.length ? f.onlyIds : ['__none__'])}
   if (f.q) {
     const term = f.q
@@ -429,8 +435,10 @@ export function leadListQuery(
       .order('created_at', { ascending: false })
       .order('lead_id', { ascending: true })
   }
+  const viewSort: Record<string, string> = { avg_views: 'yt_avg_views', engagement_pct: 'yt_engagement_pct', views_to_subs_pct: 'yt_views_to_subs_pct' }
+  const sortCol = source === 'outreach_creators_v' ? viewSort[f.sort] ?? f.sort : f.sort === 'views_to_subs_pct' ? 'created_at' : f.sort
   return query
-    .order(f.sort, { ascending: f.dir === 'asc', nullsFirst: false })
+    .order(sortCol, { ascending: f.dir === 'asc', nullsFirst: false })
     .order('lead_id', { ascending: true })
 }
 

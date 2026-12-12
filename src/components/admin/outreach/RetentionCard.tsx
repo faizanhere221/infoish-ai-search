@@ -18,7 +18,8 @@ interface Mode {
 interface Counts {
   paused: boolean
   pause_reasons: string[]
-  cleared: { creators: number; brands: number }
+  cleared: { creators: number; brands: number; not_found: number; stale_30_days: number }
+  clear_total: number
   soft_deleted: { creators: number; brands: number }
   hard_deleted: { creators: number; brands: number; contacts: number; partners: number }
   hard_delete_total: number
@@ -162,7 +163,10 @@ export function RetentionCard() {
                 ? `not called (${y.skipped === 'no_key' ? 'YOUTUBE_API_KEY not set' : 'dry run without the API'}); due ${y.due_creators ?? 0} creators, ${y.due_brands ?? 0} brands`
                 : `would refresh ${y.refreshed ?? 0}, not found ${y.not_found ?? 0}, errors ${y.errors ?? 0}, can't check ${y.unresolvable ?? 0}, quota ${y.quota_used ?? 0} units${y.stopped ? `, stopped: ${y.stopped}` : ''}`}
             </li>
-            <li>Cleared (3 not-found days): {sum(c.cleared)}. Soft-deleted at 12 months: {sum(c.soft_deleted)}.</li>
+            <li>
+              YouTube API fields cleared: {c.cleared.creators + c.cleared.brands} leads ({c.cleared.not_found} after 3 not-found days,
+              {' '}{c.cleared.stale_30_days} fetched 30+ days ago; typed and web values are kept). Soft-deleted at 12 months: {sum(c.soft_deleted)}.
+            </li>
             <li>
               Hard-deleted (soft-deleted 30+ days): {c.hard_delete_total} ({c.hard_deleted.creators} creators, {c.hard_deleted.brands} brands,
               {' '}{c.hard_deleted.contacts} contacts, {c.hard_deleted.partners} partners).
@@ -181,7 +185,7 @@ export function RetentionCard() {
         <div className="rounded-lg border border-slate-800 p-3">
           <h3 className="mb-1 flex items-center gap-1.5 font-medium text-white"><ShieldCheck className="h-4 w-4" /> Manual run</h3>
           <p className="mb-2 text-xs text-slate-400">
-            Runs the job once now: the YouTube refresh, then the rules, hard deletes in steps of 100 until the {c.hard_delete_total} rows above are done.
+            Runs the job once now: the YouTube refresh, then the rules in steps (25 clears, 100 soft deletes, 100 hard deletes each) until the backlogs above are done or 40 seconds pass; run it again to carry on.
             Needs the switch on, OUTREACH_RETENTION_LIVE=1 and both backups from the last 24 hours. After the first one, the daily cron runs it.
           </p>
           <div className="flex flex-wrap items-center gap-2">

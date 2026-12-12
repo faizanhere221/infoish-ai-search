@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
 import { fetchAllRows } from '@/lib/outreach/server'
 import {
-  countryFromCode, karachiDay, parseYouTubeChannel, parseYouTubeVideoId, ytRefreshCutoff,
+  countryFromCode, hasSponsorSignal, karachiDay, parseYouTubeChannel, parseYouTubeVideoId, ytRefreshCutoff,
   YT_MAX_LEADS_PER_RUN, YT_QUOTA_PER_RUN, type YtTarget,
 } from '@/lib/outreach/youtube'
 import { lookupChannels, lookupVideos, recentUploads, toChannelRaw, toVideo, YtStop, type YtCtx } from '@/lib/outreach/youtube-api'
@@ -47,34 +47,38 @@ interface StateRow {
   last_checked_on: string | null
   not_found_days: number
   last_error: string | null
+  cleared_reason: string | null
 }
 
 interface Candidate {
   lead_type: 'creator' | 'brand'
   lead_id: string
   url: string | null
-  yt_fetched_at: string
+  yt_refreshed_at: string
   state: StateRow | undefined
 }
 
-// Leads due today: never refreshed, a not-found streak or an error to
-// retry, or the last good fetch older than YT_REFRESH_AFTER_DAYS. A lead
-// already checked today waits for tomorrow ("separate days").
+// Leads due today: leads with YouTube data (yt_refreshed_at set), never
+// refreshed, a not-found streak or an error to retry, or the last good
+// refresh older than YT_REFRESH_AFTER_DAYS. A lead already checked today
+// waits for tomorrow ("separate days"). A lead cleared after 3 not-found
+// days is not checked again; one cleared at 30 days is (its fields fill
+// again on the next good refresh).
 export async function dueYouTubeLeads(supabase: Supabase, now: Date = new Date()): Promise<Candidate[]> {
   const [creators, brands, states] = await Promise.all([
-    fetchAllRows<{ lead_id: string; profile_url: string | null; yt_fetched_at: string }>(
-      (from, to) => supabase.from('outreach_creators').select('lead_id, profile_url, yt_fetched_at')
-        .is('deleted_at', null).is('yt_cleared_at', null).not('yt_fetched_at', 'is', null).order('lead_id').range(from, to),
+    fetchAllRows<{ lead_id: string; profile_url: string | null; yt_refreshed_at: string }>(
+      (from, to) => supabase.from('outreach_creators').select('lead_id, profile_url, yt_refreshed_at')
+        .is('deleted_at', null).not('yt_refreshed_at', 'is', null).order('lead_id').range(from, to),
       50_000,
     ),
-    fetchAllRows<{ lead_id: string; extra: Record<string, unknown> | null; yt_fetched_at: string }>(
-      (from, to) => supabase.from('outreach_brands').select('lead_id, extra, yt_fetched_at')
-        .is('deleted_at', null).is('yt_cleared_at', null).not('yt_fetched_at', 'is', null).order('lead_id').range(from, to),
+    fetchAllRows<{ lead_id: string; extra: Record<string, unknown> | null; yt_refreshed_at: string }>(
+      (from, to) => supabase.from('outreach_brands').select('lead_id, extra, yt_refreshed_at')
+        .is('deleted_at', null).not('yt_refreshed_at', 'is', null).order('lead_id').range(from, to),
       50_000,
     ),
     fetchAllRows<StateRow>(
       (from, to) => supabase.from('outreach_yt_state')
-        .select('lead_type, lead_id, target_id, last_ok_at, last_checked_on, not_found_days, last_error').order('lead_id').range(from, to),
+        .select('lead_type, lead_id, target_id, last_ok_at, last_checked_on, not_found_days, last_error, cleared_reason').order('lead_id').range(from, to),
       100_000,
     ),
   ])
@@ -82,19 +86,19 @@ export async function dueYouTubeLeads(supabase: Supabase, now: Date = new Date()
   const today = karachiDay(now)
   const cutoff = ytRefreshCutoff(now).getTime()
   const all: Candidate[] = [
-    ...creators.map((c) => ({ lead_type: 'creator' as const, lead_id: c.lead_id, url: c.profile_url, yt_fetched_at: c.yt_fetched_at, state: stateMap.get(`creator:${c.lead_id}`) })),
+    ...creators.map((c) => ({ lead_type: 'creator' as const, lead_id: c.lead_id, url: c.profile_url, yt_refreshed_at: c.yt_refreshed_at, state: stateMap.get(`creator:${c.lead_id}`) })),
     ...brands.map((b) => {
       const v = b.extra?.example_video_url
-      return { lead_type: 'brand' as const, lead_id: b.lead_id, url: typeof v === 'string' ? v : null, yt_fetched_at: b.yt_fetched_at, state: stateMap.get(`brand:${b.lead_id}`) }
+      return { lead_type: 'brand' as const, lead_id: b.lead_id, url: typeof v === 'string' ? v : null, yt_refreshed_at: b.yt_refreshed_at, state: stateMap.get(`brand:${b.lead_id}`) }
     }),
   ]
   const due = all.filter((c) => {
     const s = c.state
-    if (s?.last_checked_on === today) {return false}
-    return !s?.last_ok_at || s.not_found_days > 0 || !!s.last_error || Date.parse(c.yt_fetched_at) < cutoff
+    if (s?.last_checked_on === today || s?.cleared_reason === 'not_found') {return false}
+    return !s?.last_ok_at || s.not_found_days > 0 || !!s.last_error || Date.parse(c.yt_refreshed_at) < cutoff
   })
   const rank = (c: Candidate) => ((c.state?.not_found_days ?? 0) > 0 ? 0 : !c.state?.last_ok_at ? 1 : 2)
-  return due.sort((a, b) => rank(a) - rank(b) || Date.parse(a.yt_fetched_at) - Date.parse(b.yt_fetched_at) || a.lead_id.localeCompare(b.lead_id))
+  return due.sort((a, b) => rank(a) - rank(b) || Date.parse(a.yt_refreshed_at) - Date.parse(b.yt_refreshed_at) || a.lead_id.localeCompare(b.lead_id))
 }
 
 async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
@@ -150,12 +154,19 @@ async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string): Pro
       return v ? [toVideo(v)] : []
     })
     const raw = toChannelRaw(f.channel, vids)
+    // does_sponsorships, re-derived from the refreshed videos: YouTube's
+    // paid-promotion flag or a sponsor mention in a description.
+    const sponsors = f.ids.some((id) => {
+      const v = videos.get(id)
+      return v?.paidProductPlacementDetails?.hasPaidProductPlacement === true || hasSponsorSignal(v?.snippet?.description)
+    })
     items.push({
       lead_type: 'creator', lead_id: f.lead_id, result: 'ok', checked_on: today, target_id: raw.channel_id, raw,
       fields: {
         name: raw.title || undefined,
         ...(raw.subscribers !== null ? { subscribers: raw.subscribers } : {}),
         ...(countryFromCode(raw.country) ? { country: countryFromCode(raw.country) } : {}),
+        ...(vids.length ? { does_sponsorships: sponsors } : {}),
       },
     })
   }

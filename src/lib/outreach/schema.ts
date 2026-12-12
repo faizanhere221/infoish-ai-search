@@ -49,20 +49,22 @@ export interface OutreachFeatures {
   // outreach_rate_formats_migration.sql (version 15): rate formats quote and
   // repost (before it, they are saved as "other" with the label in the note)
   rateFormats: boolean
-  // outreach_youtube_refresh_migration.sql (version 16): YouTube refresh,
-  // retention caps / log / runs, the Team page kill switch, Backup CSV
+  // outreach_youtube_refresh_migration.sql (version 16) AND
+  // outreach_field_sources_migration.sql (version 17): YouTube refresh,
+  // field sources, the 30-day clear, the metrics view, retention caps / log /
+  // runs, the Team page kill switch, Backup CSV. Needs both (17).
   youtubeRefresh: boolean
 }
 
 export const NEEDS_YOUTUBE_REFRESH_MIGRATION = {
-  error: 'Run supabase/outreach_youtube_refresh_migration.sql in the Supabase SQL Editor first.',
+  error: 'Run supabase/outreach_youtube_refresh_migration.sql, then supabase/outreach_field_sources_migration.sql, in the Supabase SQL Editor first.',
   code: 'outreach_needs_migration',
 }
 
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 16,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17,
   }
 }
 

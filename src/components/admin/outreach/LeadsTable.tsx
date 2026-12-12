@@ -121,9 +121,9 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   const [stale, setStale] = useState(sp.get('stale') === '1')
   // YouTube API data reaching 28 days within 2 days (the daily briefing links here).
   const [ytDue, setYtDue] = useState(sp.get('yt_due') === '1')
-  // Briefing links (schema 16): YouTube data hidden after 30 days without a
-  // good refresh; leads reaching 12 months without contact within 30 days.
-  const [ytHidden, setYtHidden] = useState(sp.get('yt_hidden') === '1')
+  // Briefing links (schema 17): YouTube refresh failing (no good refresh for
+  // 25+ days); leads reaching 12 months without contact within 30 days.
+  const [ytFailing, setYtFailing] = useState(sp.get('yt_failing') === '1')
   const [retentionDue, setRetentionDue] = useState(sp.get('retention_due') === '1')
   const [splitOpen, setSplitOpen] = useState(false)
   const [status, setStatus] = useState(sp.get('status') ?? '')
@@ -217,7 +217,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     return () => clearTimeout(t)
   }, [q])
 
-  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, ytDue, ytHidden, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
+  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, ytDue, ytFailing, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
 
   const filterParams = useMemo(() => {
     const p = new URLSearchParams()
@@ -225,7 +225,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     if (owner) {p.set('owner', owner)}
     if (stale) {p.set('stale', '1')}
     if (ytDue) {p.set('yt_due', '1')}
-    if (ytHidden) {p.set('yt_hidden', '1')}
+    if (ytFailing) {p.set('yt_failing', '1')}
     if (retentionDue) {p.set('retention_due', '1')}
     if (status) {p.set('status', status)}
     if (country) {p.set('country', country)}
@@ -239,7 +239,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     p.set('sort', sort)
     p.set('dir', dir)
     return p
-  }, [debouncedQ, owner, stale, ytDue, ytHidden, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
+  }, [debouncedQ, owner, stale, ytDue, ytFailing, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
   const inDeletedView = showDeleted && isAdmin
 
   const load = useCallback(async () => {
@@ -516,14 +516,14 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
         {features.youtubeRefresh && (
           <>
             <button
-              onClick={() => setYtHidden(!ytHidden)}
-              aria-pressed={ytHidden}
-              title="YouTube data hidden on screen: no good refresh for 30 days (never cleared for that)"
-              className={ytHidden
+              onClick={() => setYtFailing(!ytFailing)}
+              aria-pressed={ytFailing}
+              title="YouTube refresh failing: no good refresh for 25+ days. Its YouTube API fields are cleared at 30 days."
+              className={ytFailing
                 ? 'inline-flex items-center gap-1.5 rounded-lg border border-amber-600 bg-amber-950/50 px-3 py-1.5 text-sm text-amber-200'
                 : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
             >
-              YouTube data hidden
+              YouTube refresh failing
             </button>
             <button
               onClick={() => setRetentionDue(!retentionDue)}

@@ -9,6 +9,7 @@ import {
   RETENTION_YOUTUBE_FIELDS, retentionDryCounts, runRetentionJob, setRetentionSetting, type RetentionOutcome,
 } from '@/lib/outreach/retention'
 import { NEEDS_YOUTUBE_REFRESH_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { tagYouTubeFields } from '@/lib/outreach/youtube'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -61,6 +62,9 @@ const postSchema = z.discriminatedUnion('action', [
     lead_ids: z.array(z.string().regex(/^[CB]-\d+$/)).min(1).max(10),
     not_found_days: z.number().int().min(0).max(5).default(0),
     now_offset_days: z.number().int().min(0).max(800).default(0),
+    // Tag the leads' YouTube fields as a finder import would (at = now), so
+    // the test leads (added by hand, list manual) have youtube_api fields.
+    tag_youtube: z.boolean().default(false),
   }),
 ])
 
@@ -88,14 +92,23 @@ export async function POST(request: NextRequest) {
       const creators = ids.filter((i) => i.startsWith('C-'))
       const brands = ids.filter((i) => i.startsWith('B-'))
       const [c, b] = await Promise.all([
-        creators.length ? supabase.from('outreach_creators').select('lead_id, source').in('lead_id', creators) : Promise.resolve({ data: [], error: null }),
-        brands.length ? supabase.from('outreach_brands').select('lead_id, source').in('lead_id', brands) : Promise.resolve({ data: [], error: null }),
+        creators.length ? supabase.from('outreach_creators').select('*').in('lead_id', creators) : Promise.resolve({ data: [], error: null }),
+        brands.length ? supabase.from('outreach_brands').select('*').in('lead_id', brands) : Promise.resolve({ data: [], error: null }),
       ])
       if (c.error) {throw c.error}
       if (b.error) {throw b.error}
-      const found = [...(c.data ?? []), ...(b.data ?? [])] as { lead_id: string; source: string | null }[]
+      const found = [...(c.data ?? []), ...(b.data ?? [])] as ({ lead_id: string; source: string | null } & Record<string, unknown>)[]
       if (found.length !== ids.length || found.some((r) => r.source !== 'outreach-check')) {
         return NextResponse.json({ error: 'Test runs work only on outreach-check test leads' }, { status: 403 })
+      }
+      if (parsed.data.tag_youtube) {
+        const at = new Date().toISOString()
+        for (const row of found) {
+          const type = row.lead_id.startsWith('C-') ? 'creator' as const : 'brand' as const
+          const { error } = await supabase.from(type === 'creator' ? 'outreach_creators' : 'outreach_brands')
+            .update({ field_sources: tagYouTubeFields(type, row, at), yt_refreshed_at: at }).eq('lead_id', row.lead_id)
+          if (error) {throw error}
+        }
       }
       const outcome = await runRetentionJob(supabase, {
         trigger: 'test', startedBy: userId,

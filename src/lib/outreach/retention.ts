@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { createServerSupabase } from '@/lib/db'
 import { captureMessage } from '@/lib/error-tracking'
 import { isMissingSchema, outreachSchemaVersion } from '@/lib/outreach/schema'
-import { RETENTION_MAX_CLEAR, RETENTION_MAX_DELETE } from '@/lib/outreach/youtube'
+import {
+  RETENTION_MAX_CLEAR, RETENTION_MAX_DELETE, YOUTUBE_SOURCE_FIELDS, YT_IDENTIFIER_FIELDS, YT_REFETCHED_FIELDS,
+} from '@/lib/outreach/youtube'
 export { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
 import { dueYouTubeLeads, refreshYouTube, simulateNotFound, type RefreshSummary } from '@/lib/outreach/youtube-refresh'
 
@@ -10,17 +12,23 @@ type Supabase = ReturnType<typeof createServerSupabase>
 
 // Outreach data retention, run daily from /api/cron/daily-summary (never a
 // second Vercel cron). Since supabase/outreach_youtube_refresh_migration.sql
-// (schema 16) the rules are:
-// - YouTube data is REFRESHED from the API (youtube-refresh.ts). Fields are
-//   cleared only after 3 separate "not found / private" days; errors never
-//   clear. No good refresh for 30 days: hidden on screen, not cleared.
+// and supabase/outreach_field_sources_migration.sql (schema 17) the rules are:
+// - Only fields tagged youtube_api (field_sources) are refreshed or cleared;
+//   web / browser and manual (typed) fields are kept.
+// - YouTube data is REFRESHED from the API (youtube-refresh.ts) from 14 days.
+//   No good refresh for 25 days: urgent briefing line. A youtube_api field
+//   fetched 30+ days ago is cleared (never the lead; the channel / video URL
+//   stays, so the next good refresh fills it again). Everything youtube_api
+//   is cleared after 3 separate "not found / private" days; errors never
+//   count.
 // - Manual data (email, notes, status, tags, owner, contact history,
 //   Database, rates, partners, brand contacts, anything typed) is never
 //   changed.
 // - 12 months without contact: soft delete. Hard delete only for rows
 //   soft-deleted 30+ days ago.
 // - Caps: 25 clears, 100 soft deletes, 100 hard deletes per run. Over a cap
-//   the cron run writes nothing and reports "paused, needs review".
+//   the cron run writes nothing and reports "paused, needs review". The
+//   manual run works through every backlog in those steps.
 // - Every change is a row in outreach_retention_log; every run a row in
 //   outreach_retention_runs.
 // - Live only when OUTREACH_RETENTION_LIVE=1 AND the switch on the Team page
@@ -30,7 +38,7 @@ type Supabase = ReturnType<typeof createServerSupabase>
 
 export const RETENTION_NO_CONTACT_MONTHS = 12 // lead soft-deleted after this long with no contact
 export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
-export const RETENTION_MANUAL_MAX_ROUNDS = 30 // manual run: up to 30 x 100 hard deletes
+export const RETENTION_MANUAL_MAX_ROUNDS = 40 // manual run: up to 40 steps (25 clears, 100 soft, 100 hard deletes each)
 export const RETENTION_BACKUP_MAX_AGE_HOURS = 24
 
 export const RETENTION_SETTING_KEYS = {
@@ -38,19 +46,18 @@ export const RETENTION_SETTING_KEYS = {
   firstManual: 'retention_first_manual_at',
   backupCreators: 'retention_backup_creators_at',
   backupBrands: 'retention_backup_brands_at',
+  rulesStart: 'youtube_rules_started_at', // set by the schema 17 migration: existing data counts its 25 / 30 days from here
 } as const
 
-// What a YouTube clear (3 not-found days) empties, mirrored from
-// outreach_retention() in outreach_youtube_refresh_migration.sql. A field a
-// person typed is kept. Email and socials are never touched.
+// The fields a clear can empty: only these, only when tagged youtube_api and
+// not typed (outreach_yt_clear_fields() in outreach_field_sources_migration.sql).
 export const RETENTION_YOUTUBE_FIELDS = {
-  creators: [
-    'name', 'profile_url', 'country', 'subscribers', 'avg_views', 'engagement_pct', 'does_sponsorships', 'sponsor_brands',
-    'extra: views_to_subs_pct, recent_video_titles, uploads_last_30_days, days_since_last_upload, avg_views_last10, fetched_at',
-  ],
-  brands: ['why_them', 'extra: creators, creators_count, example_video_url, example_video_title, evidence, sponsor_link, first_seen, fetched_at'],
-  never_touched: 'email, socials, notes, status, tags, owner, list, contact history, Creator / Client Database, rates, partners, brand contacts, any field a person typed',
-} as const
+  creators: [...YOUTUBE_SOURCE_FIELDS.creator],
+  brands: [...YOUTUBE_SOURCE_FIELDS.brand],
+  refetched: 'creators: ' + YT_REFETCHED_FIELDS.creator.join(', ') + '; brands: ' + YT_REFETCHED_FIELDS.brand.join(', ') + ' (the rest are never re-fetched and clear at 30 days)',
+  kept_at_30_days: YT_IDENTIFIER_FIELDS.join(', ') + ' (cleared only after 3 not-found days)',
+  never_touched: 'web / browser and typed values, email, socials, notes, status, tags, owner, list, contact history, Creator / Client Database, rates, partners, brand contacts',
+}
 
 export interface RetentionMode {
   env_live: boolean
@@ -59,6 +66,7 @@ export interface RetentionMode {
   first_manual_at: string | null
   cron_live: boolean // live AND the first manual run is done
   backup: { creators: string | null; brands: string | null }
+  rules_started_at: string | null
   label: 'counting only' | 'live' | 'live after the first manual run'
 }
 
@@ -78,6 +86,7 @@ export async function loadRetentionMode(supabase: Supabase): Promise<RetentionMo
   return {
     env_live, switch_on, live, first_manual_at, cron_live,
     backup: { creators: str(RETENTION_SETTING_KEYS.backupCreators), brands: str(RETENTION_SETTING_KEYS.backupBrands) },
+    rules_started_at: str(RETENTION_SETTING_KEYS.rulesStart),
     label: cron_live ? 'live' : live ? 'live after the first manual run' : 'counting only',
   }
 }
@@ -92,15 +101,19 @@ export function backupIsFresh(mode: RetentionMode, now: Date = new Date()): bool
   return ok(mode.backup.creators) && ok(mode.backup.brands)
 }
 
-// outreach_retention() result (schema 16).
+// outreach_retention() result (schema 17).
 export interface RetentionCounts {
   dry_run: boolean
   mode: 'cron' | 'manual' | 'test'
   paused: boolean
   pause_reasons: string[]
   caps: { clear: number; delete: number }
-  cleared: { creators: number; brands: number }
+  cleared: { creators: number; brands: number; not_found: number; stale_30_days: number }
+  clear_total: number
+  clear_remaining: number
   soft_deleted: { creators: number; brands: number }
+  soft_delete_total: number
+  soft_delete_remaining: number
   hard_deleted: { creators: number; brands: number; contacts: number; partners: number }
   hard_delete_total: number
   hard_delete_remaining: number
@@ -158,7 +171,12 @@ export async function retentionTableCounts(supabase: Supabase): Promise<Record<s
 function addCounts(a: RetentionCounts, b: RetentionCounts): RetentionCounts {
   return {
     ...b,
-    cleared: { creators: a.cleared.creators + b.cleared.creators, brands: a.cleared.brands + b.cleared.brands },
+    cleared: {
+      creators: a.cleared.creators + b.cleared.creators, brands: a.cleared.brands + b.cleared.brands,
+      not_found: a.cleared.not_found + b.cleared.not_found, stale_30_days: a.cleared.stale_30_days + b.cleared.stale_30_days,
+    },
+    clear_total: a.clear_total,
+    soft_delete_total: a.soft_delete_total,
     soft_deleted: { creators: a.soft_deleted.creators + b.soft_deleted.creators, brands: a.soft_deleted.brands + b.soft_deleted.brands },
     hard_deleted: {
       creators: a.hard_deleted.creators + b.hard_deleted.creators, brands: a.hard_deleted.brands + b.hard_deleted.brands,
@@ -200,11 +218,12 @@ export interface RetentionOptions {
 
 // One run. `cron`: live only when cron_live, else counting only (no API
 // calls, no writes). `manual`: the caller (route) checked the switch, the
-// backup and the confirmation; hard deletes go in rounds of 100 until done.
+// backup and the confirmation; clears, soft deletes and hard deletes go in
+// steps (25 / 100 / 100) until done.
 // `dry`: counts, writes nothing (API calls only with youtube: true). `test`:
 // the given outreach-check leads only.
 export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions): Promise<RetentionOutcome> {
-  if ((await outreachSchemaVersion(supabase)) < 16) {return { ok: false, reason: 'needs_migration' }}
+  if ((await outreachSchemaVersion(supabase)) < 17) {return { ok: false, reason: 'needs_migration' }}
   const mode = await loadRetentionMode(supabase)
   const live = opts.trigger === 'test' ? true : opts.trigger === 'manual' ? mode.live : opts.trigger === 'cron' ? mode.cron_live : false
   const runId = randomUUID()
@@ -257,7 +276,10 @@ export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions
       retention = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'cron' })
     } else {
       retention = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'manual' })
-      while (!retention.paused && retention.hard_delete_remaining > 0 && rounds < RETENTION_MANUAL_MAX_ROUNDS) {
+      const left = (r: RetentionCounts) => r.clear_remaining + r.soft_delete_remaining + r.hard_delete_remaining
+      // Stop well inside the route's 60 s; the next manual run carries on.
+      const until = Date.now() + 40_000
+      while (!retention.paused && left(retention) > 0 && rounds < RETENTION_MANUAL_MAX_ROUNDS && Date.now() < until) {
         const next = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'manual' })
         retention = addCounts(retention, next)
         rounds++
@@ -296,7 +318,7 @@ export function retentionSummary(r: RetentionRunResult): string {
   return [
     `${r.trigger}, ${r.live ? 'live' : 'counting only'}${c.paused ? `, PAUSED (${c.pause_reasons.join('; ')})` : ''}`,
     y.skipped ? `YouTube refresh ${y.skipped}` : `YouTube refreshed ${y.refreshed ?? 0}, not found ${y.not_found ?? 0}, errors ${y.errors ?? 0}, quota ${y.quota_used ?? 0}`,
-    `cleared ${c.cleared.creators + c.cleared.brands}`,
+    `cleared ${c.cleared.creators + c.cleared.brands} (not found ${c.cleared.not_found}, 30 days ${c.cleared.stale_30_days})`,
     `soft-deleted at ${RETENTION_NO_CONTACT_MONTHS} months ${c.soft_deleted.creators + c.soft_deleted.brands}`,
     `hard-deleted ${c.hard_deleted.creators + c.hard_deleted.brands + c.hard_deleted.contacts + c.hard_deleted.partners} of ${c.hard_delete_total}`,
   ].join('; ')

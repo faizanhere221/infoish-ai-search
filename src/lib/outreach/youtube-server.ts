@@ -1,17 +1,36 @@
 import { createServerSupabase } from '@/lib/db'
 import type { OutreachFeatures } from '@/lib/outreach/schema'
 import type { LeadFilters } from '@/lib/outreach/server'
-import { RETENTION_DUE_SOON_DAYS, hideStaleYouTube, ytMetrics, type YtChannelRaw, type YtMetrics } from '@/lib/outreach/youtube'
+import {
+  RETENTION_DUE_SOON_DAYS, resolveFieldSources, ytFailingCutoff, ytMetrics,
+  type FieldSource, type FieldSources, type YtChannelRaw, type YtMetrics,
+} from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
-// Filters that need schema 16: yt_hidden=1 (plain column filter) and
-// retention_due=1 (ids from outreach_retention_due_soon()).
+// When the schema 17 rules started (outreach_settings.youtube_rules_started_at):
+// data already in the CRM counts its 25 / 30 days from then.
+export async function youtubeRulesStart(supabase: Supabase): Promise<Date | null> {
+  const { data } = await supabase.from('outreach_settings').select('value').eq('key', 'youtube_rules_started_at').maybeSingle()
+  const v = data?.value
+  return typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(v) : null
+}
+
+// Filters and the source table that need schema 17: yt_failing=1 (no good
+// refresh for 25+ days), retention_due=1 (ids from
+// outreach_retention_due_soon()) and the creators view with the calculated
+// metrics (sorting on Avg views / Eng % / views-to-subs).
 export async function applyRetentionFilters(supabase: Supabase, leadType: 'creator' | 'brand', f: LeadFilters, features: OutreachFeatures): Promise<void> {
   if (!features.youtubeRefresh) {
-    f.ytHidden = false
+    f.ytFailing = false
     f.retentionDue = false
+    f.useView = false
     return
+  }
+  f.useView = true
+  if (f.ytFailing) {
+    const cutoff = ytFailingCutoff(new Date(), await youtubeRulesStart(supabase))
+    f.ytFailingBefore = cutoff ? cutoff.toISOString() : null
   }
   if (f.retentionDue) {
     const { data, error } = await supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS })
@@ -22,29 +41,32 @@ export async function applyRetentionFilters(supabase: Supabase, leadType: 'creat
 }
 
 export interface YtRowInfo {
-  yt_hidden?: boolean
   yt_metrics?: YtMetrics | null
-  yt_status?: { last_ok_at: string | null; not_found_days: number; last_error: string | null } | null
+  yt_status?: { last_ok_at: string | null; not_found_days: number; last_error: string | null; cleared_reason: string | null } | null
 }
 
 // Lead rows as shown: metrics calculated from the stored raw videos (never
-// stored), the table's Avg views / Eng % filled from them when the row has
-// none, and YouTube fields hidden once stale. Display only.
-export async function withYouTube<T extends { lead_id: string; yt_fetched_at?: string | null; yt_cleared_at?: string | null; extra?: Record<string, unknown> | null }>(
+// stored) and the table's Avg views / Eng % filled from them when the row
+// has none (a typed value wins). Display only; nothing is hidden: stale API
+// data is cleared by the retention job at 30 days instead.
+export async function withYouTube<T extends { lead_id: string; extra?: Record<string, unknown> | null }>(
   supabase: Supabase, leadType: 'creator' | 'brand', rows: T[], features: OutreachFeatures,
 ): Promise<(T & YtRowInfo)[]> {
   if (!features.youtubeRefresh || rows.length === 0) {return rows}
   const { data, error } = await supabase.from('outreach_yt_state')
-    .select('lead_id, raw, last_ok_at, not_found_days, last_error')
+    .select('lead_id, raw, last_ok_at, not_found_days, last_error, cleared_reason')
     .eq('lead_type', leadType).in('lead_id', rows.map((r) => r.lead_id))
   if (error) {throw error}
   const states = new Map((data ?? []).map((s) => [s.lead_id as string, s]))
   const now = new Date()
   return rows.map((row) => {
     const s = states.get(row.lead_id)
-    let out: T & YtRowInfo = { ...row }
+    const out: T & YtRowInfo = { ...row }
     if (s) {
-      out.yt_status = { last_ok_at: (s.last_ok_at as string | null) ?? null, not_found_days: Number(s.not_found_days) || 0, last_error: (s.last_error as string | null) ?? null }
+      out.yt_status = {
+        last_ok_at: (s.last_ok_at as string | null) ?? null, not_found_days: Number(s.not_found_days) || 0,
+        last_error: (s.last_error as string | null) ?? null, cleared_reason: (s.cleared_reason as string | null) ?? null,
+      }
       if (leadType === 'creator' && s.raw) {
         const m = ytMetrics(s.raw as YtChannelRaw, now)
         out.yt_metrics = m
@@ -53,7 +75,32 @@ export async function withYouTube<T extends { lead_id: string; yt_fetched_at?: s
         if (m && (r.engagement_pct === null || r.engagement_pct === undefined) && m.engagement_pct !== null) {r.engagement_pct = m.engagement_pct}
       }
     }
-    out = hideStaleYouTube(out, leadType, now)
     return out
   })
+}
+
+// Where each field of one lead came from: youtube_api / web / manual
+// (typed: named by a not-undone `edited` activity row).
+export async function leadFieldSources(
+  supabase: Supabase, leadType: 'creator' | 'brand', row: Record<string, unknown>, features: OutreachFeatures,
+): Promise<Record<string, FieldSource> | null> {
+  if (!features.youtubeRefresh) {return null}
+  const { data, error } = await supabase.from('outreach_activity').select('changes')
+    .eq('lead_type', leadType).eq('lead_id', String(row.lead_id)).eq('action', 'edited').is('undone_at', null).limit(1000)
+  if (error) {throw error}
+  const typed = new Set<string>()
+  for (const a of data ?? []) {
+    if (!a.changes || typeof a.changes !== 'object') {continue}
+    const changes = a.changes as Record<string, unknown>
+    Object.keys(changes).forEach((k) => typed.add(k))
+    // An edit of extra is one 'extra' change with the whole old / new object:
+    // each key it changed counts as typed (mirrors outreach_typed_fields()).
+    const ex = changes.extra as { old?: Record<string, unknown> | null; new?: Record<string, unknown> | null } | undefined
+    if (ex?.new && typeof ex.new === 'object') {
+      for (const [k, v] of Object.entries(ex.new)) {
+        if (JSON.stringify(ex.old?.[k]) !== JSON.stringify(v)) {typed.add(`extra.${k}`)}
+      }
+    }
+  }
+  return resolveFieldSources(row, row.field_sources as FieldSources | null, [...typed])
 }

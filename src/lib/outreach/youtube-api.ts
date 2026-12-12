@@ -7,7 +7,9 @@ import {
 // (YOUTUBE_API_KEY), no OAuth. Every call costs 1 quota unit (channels.list,
 // playlistItems.list, videos.list); the run stops at its unit budget.
 // Never reads contact details: only channel title, country, counts and
-// video titles / counts / dates / durations.
+// video titles / counts / dates / durations / paid-promotion flag. Video
+// descriptions are read for a sponsor mention (does_sponsorships) and never
+// stored.
 
 const API = 'https://www.googleapis.com/youtube/v3'
 const TIMEOUT_MS = 10_000
@@ -94,9 +96,10 @@ export async function lookupChannels(ctx: YtCtx, targets: Map<string, YtTarget>)
 
 interface ApiVideo {
   id: string
-  snippet?: { title?: string; publishedAt?: string; channelTitle?: string; channelId?: string }
+  snippet?: { title?: string; description?: string; publishedAt?: string; channelTitle?: string; channelId?: string }
   statistics?: { viewCount?: string; likeCount?: string; commentCount?: string }
   contentDetails?: { duration?: string }
+  paidProductPlacementDetails?: { hasPaidProductPlacement?: boolean }
 }
 
 // The latest uploads of a channel: playlist ids first, then one videos.list
@@ -116,7 +119,7 @@ export async function lookupVideos(ctx: YtCtx, ids: string[]): Promise<{ videos:
   const unique = [...new Set(ids)]
   for (let i = 0; i < unique.length; i += 50) {
     const chunk = unique.slice(i, i + 50)
-    const r = await call(ctx, 'videos', { part: 'snippet,statistics,contentDetails', id: chunk.join(','), maxResults: '50' })
+    const r = await call(ctx, 'videos', { part: 'snippet,statistics,contentDetails,paidProductPlacementDetails', id: chunk.join(','), maxResults: '50' })
     if (!r.ok) {chunk.forEach((id) => failed.add(id)); continue}
     for (const v of (r.json.items ?? []) as ApiVideo[]) {videos.set(v.id, v)}
   }
@@ -132,6 +135,7 @@ export function toVideo(v: ApiVideo): YtVideo {
     views: num(v.statistics?.viewCount),
     likes: num(v.statistics?.likeCount),
     comments: num(v.statistics?.commentCount),
+    paid_promotion: typeof v.paidProductPlacementDetails?.hasPaidProductPlacement === 'boolean' ? v.paidProductPlacementDetails.hasPaidProductPlacement : null,
   }
 }
 

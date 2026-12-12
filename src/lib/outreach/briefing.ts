@@ -3,7 +3,7 @@ import { monthToDateCost, type MonthCost } from '@/lib/outreach/agent-runs'
 import { loadRetentionMode } from '@/lib/outreach/retention'
 import { addDays, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
 import { outreachFeatures } from '@/lib/outreach/schema'
-import { RETENTION_DUE_SOON_DAYS, ytHideCutoff } from '@/lib/outreach/youtube'
+import { RETENTION_DUE_SOON_DAYS, YT_FAILING_AFTER_DAYS, ytFailingCutoff } from '@/lib/outreach/youtube'
 import { fetchAllRows, loadTeam } from '@/lib/outreach/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -115,8 +115,9 @@ export interface RetentionFacts {
     hard_deleted: number
   } | null
   youtube: {
-    hidden_creators: number // no good refresh for 30 days: hidden on screen
-    hidden_brands: number
+    failing_days: number // YT_FAILING_AFTER_DAYS
+    failing_creators: number // YouTube data with no good refresh for 25+ days (cleared at 30)
+    failing_brands: number
     not_found_pending: number // 1-2 not-found days so far (cleared at 3)
     refresh_failing: number // last check was an API error
     unresolvable: number // URL / example video the refresh can't check
@@ -126,14 +127,18 @@ export interface RetentionFacts {
 
 export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionFacts | undefined> {
   if (!(await outreachFeatures(supabase)).youtubeRefresh) {return undefined}
-  const hide = ytHideCutoff().toISOString()
-  const [mode, run, hiddenC, hiddenB, notFound, failing, unresolvable, due] = await Promise.all([
-    loadRetentionMode(supabase),
+  const mode0 = await loadRetentionMode(supabase)
+  const failCut = ytFailingCutoff(new Date(), mode0.rules_started_at ? new Date(mode0.rules_started_at) : null)
+  const failingCount = (table: 'outreach_creators' | 'outreach_brands') => failCut
+    ? headCount(supabase.from(table).select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).lt('yt_refreshed_at', failCut.toISOString()))
+    : Promise.resolve(0)
+  const [mode, run, failC, failB, notFound, apiErrors, unresolvable, due] = await Promise.all([
+    Promise.resolve(mode0),
     supabase.from('outreach_retention_runs').select('id, trigger, mode, paused, pause_reasons, counts, youtube, error, started_at')
       .in('trigger', ['cron', 'manual']).order('started_at', { ascending: false }).limit(1).maybeSingle(),
-    headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lt('yt_fetched_at', hide)),
-    headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lt('yt_fetched_at', hide)),
-    headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).gt('not_found_days', 0)),
+    failingCount('outreach_creators'),
+    failingCount('outreach_brands'),
+    headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).gt('not_found_days', 0).is('cleared_reason', null)),
     headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).not('last_error', 'is', null).not('last_error', 'in', '(unresolvable_url,no_example_video)')),
     headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).in('last_error', ['unresolvable_url', 'no_example_video'])),
     supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS }),
@@ -154,7 +159,7 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
       youtube_stopped: y.stopped ?? null, youtube_skipped: y.skipped ?? null,
       cleared: sum(c.cleared), soft_deleted: sum(c.soft_deleted), hard_deleted: sum(c.hard_deleted),
     } : null,
-    youtube: { hidden_creators: hiddenC, hidden_brands: hiddenB, not_found_pending: notFound, refresh_failing: failing, unresolvable },
+    youtube: { failing_days: YT_FAILING_AFTER_DAYS, failing_creators: failC, failing_brands: failB, not_found_pending: notFound, refresh_failing: apiErrors, unresolvable },
     due_soon: { days: RETENTION_DUE_SOON_DAYS, creators: d.creators.count, brands: d.brands.count },
   }
 }

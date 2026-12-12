@@ -47,7 +47,7 @@ export interface BriefingFacts {
   followups_due_tomorrow: { creators: number; brands: number }
   cost: { month: string; spent_usd: number; budget_usd: number; pct: number; paused_non_urgent: boolean; runs: number }
   briefing_emails_today: number
-  // Schema 16 (outreach_youtube_refresh_migration.sql); absent before it.
+  // Schema 17 (outreach_youtube_refresh_migration.sql + outreach_field_sources_migration.sql); absent before it.
   retention?: {
     mode: 'counting only' | 'live' | 'live after the first manual run'
     last_run: {
@@ -55,7 +55,7 @@ export interface BriefingFacts {
       refreshed: number | null; quota_used: number | null; youtube_stopped: string | null; youtube_skipped: string | null
       cleared: number; soft_deleted: number; hard_deleted: number
     } | null
-    youtube: { hidden_creators: number; hidden_brands: number; not_found_pending: number; refresh_failing: number; unresolvable: number }
+    youtube: { failing_days: number; failing_creators: number; failing_brands: number; not_found_pending: number; refresh_failing: number; unresolvable: number }
     due_soon: { days: number; creators: number; brands: number }
   }
 }

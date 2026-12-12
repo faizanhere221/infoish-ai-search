@@ -8,7 +8,7 @@ import {
   adminOnly, getOutreachCaller, leadAccess, leadNotFound, leadTable, leadTypeFromSegment, unauthorized, withDncFlags,
 } from '@/lib/outreach/server'
 import type { OutreachLead } from '@/lib/outreach/types'
-import { withYouTube } from '@/lib/outreach/youtube-server'
+import { leadFieldSources, withYouTube } from '@/lib/outreach/youtube-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -59,7 +59,9 @@ export async function GET(request: NextRequest, { params }: Params) {
       }
     }
 
-    return NextResponse.json({ lead, activity: activity ?? [], on_infoishai: onInfoishai })
+    // Where each field came from (youtube_api / web / manual), schema 17.
+    const fieldSource = await leadFieldSources(supabase, leadType, data as Record<string, unknown>, features)
+    return NextResponse.json({ lead, activity: activity ?? [], on_infoishai: onInfoishai, field_source: fieldSource })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/leads/[leadId]' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

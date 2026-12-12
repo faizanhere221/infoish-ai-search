@@ -1,22 +1,33 @@
 // YouTube refresh and retention rules: pure functions, no imports, so
 // scripts/outreach-check.mjs tests them directly. The network calls live in
 // youtube-api.ts, the writes in outreach_yt_apply() / outreach_retention()
-// (supabase/outreach_youtube_refresh_migration.sql). Change both together.
+// (supabase/outreach_field_sources_migration.sql, schema 17). Change both
+// together.
 //
-// Rules (the "Safety rules for retention"):
-// - A lead's YouTube data is refreshed when its last good fetch is older
-//   than YT_REFRESH_AFTER_DAYS, or never refreshed, or a not-found streak is
-//   running (checked once a Karachi day until it clears or recovers).
-// - Fields are cleared ONLY after YT_NOT_FOUND_DAYS_TO_CLEAR separate days
-//   of "channel / video not found". Quota, key, network and timeout errors
+// Rules (the "Safety rules for retention" + the schema 17 decisions):
+// - Every field has a source: youtube_api (tagged in field_sources with the
+//   time it was fetched), web (the browser finder, no tag) or manual (named
+//   by an `edited` activity row, whatever its tag). Only youtube_api fields
+//   are ever refreshed, cleared or replaced.
+// - A lead is refreshed when its last good refresh (yt_refreshed_at) is
+//   older than YT_REFRESH_AFTER_DAYS, or never refreshed, or a not-found
+//   streak is running (checked once a Karachi day until it clears or
+//   recovers).
+// - No good refresh for YT_FAILING_AFTER_DAYS: urgent briefing line
+//   "YouTube refresh failing: check key / quota".
+// - A youtube_api field fetched YT_CLEAR_AFTER_DAYS ago or more is cleared
+//   (never the lead, never a typed field). The channel URL / example video
+//   URL stay so the next good refresh fills the fields again.
+// - Everything is cleared after YT_NOT_FOUND_DAYS_TO_CLEAR separate days of
+//   "channel / video not found". Quota, key, network and timeout errors
 //   never count.
-// - No good refresh for YT_HIDE_AFTER_DAYS: the fields are hidden on screen,
-//   not cleared.
 // - Only raw values are stored. Median views, views-to-subscribers and
-//   engagement are calculated here when read (ytMetrics()).
+//   engagement are calculated when read (ytMetrics(), and the SQL view
+//   outreach_creators_v for sorting).
 
 export const YT_REFRESH_AFTER_DAYS = 14
-export const YT_HIDE_AFTER_DAYS = 30
+export const YT_FAILING_AFTER_DAYS = 25
+export const YT_CLEAR_AFTER_DAYS = 30
 export const YT_NOT_FOUND_DAYS_TO_CLEAR = 3
 export const YT_RECENT_VIDEOS = 15 // uploads fetched per channel
 export const YT_LONG_VIDEO_MIN_SECONDS = 181 // Shorts run up to 3 minutes
@@ -35,16 +46,104 @@ export const YT_SCORE_EXTRA_KEYS = [
   'views_to_subs_pct', 'avg_views_last10', 'uploads_last_30_days', 'days_since_last_upload', 'recent_video_titles',
 ] as const
 
-// Fields hidden on screen once the data is stale (YT_HIDE_AFTER_DAYS without
-// a good refresh). Name and profile link stay so the lead can still be worked.
-export const YT_HIDDEN_FIELDS = {
-  creator: ['country', 'subscribers', 'avg_views', 'engagement_pct', 'does_sponsorships', 'sponsor_brands'],
-  brand: ['why_them'],
+// Fields the YouTube finder fills from the API (lists creators_new /
+// creators_review and sponsor), tagged youtube_api on import. Mirrors
+// outreach_youtube_source_fields() in SQL: change both.
+export const YOUTUBE_SOURCE_FIELDS = {
+  creator: [
+    'name', 'profile_url', 'country', 'subscribers', 'avg_views', 'engagement_pct', 'does_sponsorships', 'sponsor_brands',
+    'extra.views_to_subs_pct', 'extra.recent_video_titles', 'extra.uploads_last_30_days', 'extra.days_since_last_upload',
+    'extra.avg_views_last10',
+  ],
+  brand: [
+    'why_them', 'extra.creators', 'extra.creators_count', 'extra.example_video_url', 'extra.example_video_title',
+    'extra.evidence', 'extra.sponsor_link',
+  ],
 } as const
-export const YT_HIDDEN_EXTRA_KEYS = {
-  creator: ['views_to_subs_pct', 'recent_video_titles', 'uploads_last_30_days', 'days_since_last_upload', 'avg_views_last10'],
-  brand: ['creators', 'creators_count', 'example_video_title', 'evidence', 'sponsor_link'],
+
+// {field: {src: youtube_api, at}} for each YouTube field the row has a value
+// for: what an import from the finder's lists gets. Mirrors
+// outreach_tag_youtube_fields() in SQL.
+export function tagYouTubeFields(leadType: 'creator' | 'brand', row: Record<string, unknown>, at: string): FieldSources {
+  const extra = row.extra && typeof row.extra === 'object' ? (row.extra as Record<string, unknown>) : {}
+  const has = (v: unknown) => v !== null && v !== undefined && v !== ''
+  const out: FieldSources = {}
+  for (const f of YOUTUBE_SOURCE_FIELDS[leadType]) {
+    if (f.startsWith('extra.') ? has(extra[f.slice(6)]) : has(row[f])) {out[f] = { src: 'youtube_api', at }}
+  }
+  return out
+}
+
+// What a good refresh fetches again (their "at" moves forward). The rest of
+// the youtube_api fields are never re-fetched and clear at 30 days.
+export const YT_REFETCHED_FIELDS = {
+  creator: ['name', 'profile_url', 'subscribers', 'country', 'does_sponsorships'],
+  brand: ['extra.example_video_url', 'extra.example_video_title'],
 } as const
+
+// Kept by the 30-day clear: the next good refresh needs them. Cleared only
+// by the not-found rule.
+export const YT_IDENTIFIER_FIELDS = ['profile_url', 'extra.example_video_url'] as const
+
+export type FieldSource = 'youtube_api' | 'web' | 'manual'
+export type FieldSources = Record<string, { src?: string; at?: string | null } | undefined>
+
+// The source of each field with a value: typed → manual, tagged → youtube_api,
+// else web.
+export function resolveFieldSources(
+  row: Record<string, unknown>, sources: FieldSources | null | undefined, typed: readonly string[],
+): Record<string, FieldSource> {
+  const out: Record<string, FieldSource> = {}
+  const has = (v: unknown) => v !== null && v !== undefined && v !== ''
+  const fields = Object.keys(row).filter((k) => !SOURCE_SKIP.has(k) && k !== 'extra' && has(row[k]))
+  const extra = row.extra && typeof row.extra === 'object' ? (row.extra as Record<string, unknown>) : {}
+  fields.push(...Object.keys(extra).filter((k) => has(extra[k])).map((k) => `extra.${k}`))
+  for (const f of fields) {
+    out[f] = typed.includes(f) ? 'manual' : sources?.[f]?.src === 'youtube_api' ? 'youtube_api' : 'web'
+  }
+  return out
+}
+const SOURCE_SKIP = new Set([
+  'lead_id', 'status', 'owner_user_id', 'assigned_at', 'assigned_by', 'created_at', 'updated_at', 'created_by', 'deleted_at',
+  'deleted_by', 'last_activity_at', 'field_sources', 'extra_text', 'email_norm', 'profile_url_norm', 'domain_norm',
+  'yt_fetched_at', 'yt_cleared_at', 'yt_refreshed_at', 'list', 'source',
+])
+
+// The 30-day clear for one lead, mirrored from outreach_yt_clear_fields():
+// youtube_api fields fetched before the cutoff (the later of "at" and the
+// day the rules started), never typed, never the identifiers.
+export function ytFieldsToClear(
+  sources: FieldSources | null | undefined, typed: readonly string[], now: Date = new Date(), rulesStart: Date | null = null,
+): string[] {
+  const cutoff = now.getTime() - YT_CLEAR_AFTER_DAYS * DAY_MS
+  const start = rulesStart?.getTime() ?? -Infinity
+  return Object.entries(sources ?? {})
+    .filter(([k, v]) => {
+      if (v?.src !== 'youtube_api' || (YT_IDENTIFIER_FIELDS as readonly string[]).includes(k) || typed.includes(k)) {return false}
+      const at = v.at ? Date.parse(v.at) : -Infinity
+      return Math.max(Number.isFinite(at) ? at : -Infinity, start) < cutoff
+    })
+    .map(([k]) => k)
+    .sort()
+}
+
+// "YouTube refresh failing": no good refresh for YT_FAILING_AFTER_DAYS. Data
+// already in the CRM when the rules started counts from that day. null when
+// nothing can be failing yet.
+export function ytFailingCutoff(now: Date = new Date(), rulesStart: Date | null = null): Date | null {
+  const cutoff = new Date(now.getTime() - YT_FAILING_AFTER_DAYS * DAY_MS)
+  return rulesStart && rulesStart > cutoff ? null : cutoff
+}
+
+// A sponsor mention in a video description: does_sponsorships is re-derived
+// from the refreshed videos (this, or YouTube's own paid-promotion flag).
+const SPONSOR_PATTERNS = [
+  /\bsponsored by\b/i, /\bthis video is sponsored\b/i, /\bfor sponsoring (this|today'?s) video\b/i,
+  /\bpaid promotion\b/i, /\bpaid partnership\b/i, /#sponsored\b/i,
+]
+export function hasSponsorSignal(description: string | null | undefined): boolean {
+  return !!description && SPONSOR_PATTERNS.some((p) => p.test(description))
+}
 
 export type YtTarget =
   | { kind: 'id'; value: string }
@@ -110,6 +209,7 @@ export interface YtVideo {
   views: number | null
   likes: number | null
   comments: number | null
+  paid_promotion?: boolean | null // YouTube's paidProductPlacementDetails flag
 }
 
 export interface YtChannelRaw {
@@ -196,36 +296,8 @@ export function daysSince(iso: string | null | undefined, now: Date = new Date()
   return Number.isFinite(t) ? (now.getTime() - t) / DAY_MS : null
 }
 
-// Stale = YouTube data still there (not cleared) and no good fetch for
-// YT_HIDE_AFTER_DAYS.
-export function isYouTubeStale(row: { yt_fetched_at?: string | null; yt_cleared_at?: string | null }, now: Date = new Date()): boolean {
-  if (row.yt_cleared_at || !row.yt_fetched_at) {return false}
-  const d = daysSince(row.yt_fetched_at, now)
-  return d !== null && d > YT_HIDE_AFTER_DAYS
-}
-
-export function ytHideCutoff(now: Date = new Date()): Date {
-  return new Date(now.getTime() - YT_HIDE_AFTER_DAYS * DAY_MS)
-}
-
 export function ytRefreshCutoff(now: Date = new Date()): Date {
   return new Date(now.getTime() - YT_REFRESH_AFTER_DAYS * DAY_MS)
-}
-
-// A copy of the row with stale YouTube fields blanked and yt_hidden = true.
-// Display only: the database keeps the values.
-export function hideStaleYouTube<T extends { yt_fetched_at?: string | null; yt_cleared_at?: string | null; extra?: Record<string, unknown> | null }>(
-  row: T, leadType: 'creator' | 'brand', now: Date = new Date(),
-): T & { yt_hidden?: boolean } {
-  if (!isYouTubeStale(row, now)) {return row}
-  const out: Record<string, unknown> = { ...row, yt_hidden: true }
-  for (const f of YT_HIDDEN_FIELDS[leadType]) {if (f in out) {out[f] = null}}
-  if (row.extra && typeof row.extra === 'object') {
-    const extra = { ...row.extra }
-    for (const k of YT_HIDDEN_EXTRA_KEYS[leadType]) {delete extra[k]}
-    out.extra = extra
-  }
-  return out as T & { yt_hidden?: boolean }
 }
 
 // Rows the stored-score rule strips from a YouTube finder import before it is

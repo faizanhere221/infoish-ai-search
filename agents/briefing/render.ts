@@ -95,9 +95,9 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   if (ret?.last_run?.paused) {
     need.push(`- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. Nothing was changed. ${base}/admin/outreach/team`)
   }
-  if (ret && ret.youtube.hidden_creators + ret.youtube.hidden_brands > 0) {
+  if (ret && ret.youtube.failing_creators + ret.youtube.failing_brands > 0) {
     const yh = ret.youtube
-    need.push(`- YouTube data hidden (no good refresh in 30 days): ${plural(yh.hidden_creators, 'creator')}, ${plural(yh.hidden_brands, 'brand')}. ${base}/admin/outreach/creators?owner=&yt_hidden=1${yh.hidden_brands ? ` and ${base}/admin/outreach/brands?owner=&yt_hidden=1` : ''}`)
+    need.push(`- YouTube refresh failing: check key / quota. ${plural(yh.failing_creators + yh.failing_brands, 'lead')} with no good refresh in ${yh.failing_days}+ days (${plural(yh.failing_creators, 'creator')}, ${plural(yh.failing_brands, 'brand')}); their YouTube API fields are cleared at 30 days. ${base}/admin/outreach/creators?owner=&yt_failing=1${yh.failing_brands ? ` and ${base}/admin/outreach/brands?owner=&yt_failing=1` : ''}`)
   }
   if (ret && ret.due_soon.creators + ret.due_soon.brands > 0) {
     const ds = ret.due_soon
@@ -156,7 +156,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   }
   if (ret && ret.youtube.refresh_failing > 0) {problems.push(`- YouTube refresh: ${plural(ret.youtube.refresh_failing, 'lead')} failed the last check (API error; tried again tomorrow, never cleared for it).`)}
   if (ret && ret.youtube.not_found_pending > 0) {problems.push(`- YouTube: ${plural(ret.youtube.not_found_pending, 'channel or video', 'channels or videos')} not found on 1 or 2 days (cleared after 3 separate days).`)}
-  if (ret && ret.youtube.unresolvable > 0) {problems.push(`- The YouTube refresh can't check ${plural(ret.youtube.unresolvable, 'lead')} (custom /c/ URL or no example video): hidden after 30 days, never cleared.`)}
+  if (ret && ret.youtube.unresolvable > 0) {problems.push(`- The YouTube refresh can't check ${plural(ret.youtube.unresolvable, 'lead')} (custom /c/ URL or no example video): their YouTube API fields are cleared at 30 days.`)}
   section('Problems', [...new Set(problems)])
 
   // 6. Tomorrow
@@ -224,15 +224,17 @@ export function renderAlertDigest(groups: BriefingAlert[][], base: string): { su
 
 
 // The retention job's dry run (briefing:dry --retention only, never emailed).
-// Schema 16 shape (outreach_youtube_refresh_migration.sql).
+// Schema 17 shape (outreach_field_sources_migration.sql).
 export interface RetentionPreview {
   counts?: {
     dry_run: boolean
     paused: boolean
     pause_reasons: string[]
     caps: { clear: number; delete: number }
-    cleared: { creators: number; brands: number }
+    cleared: { creators: number; brands: number; not_found?: number; stale_30_days?: number }
+    clear_total?: number
     soft_deleted: { creators: number; brands: number }
+    soft_delete_total?: number
     hard_deleted: { creators: number; brands: number; contacts: number; partners: number }
     hard_delete_total: number
     kept_needs_review: { creators_in_database: number; creators_partner_linked: number; brands_in_database: number }
@@ -247,6 +249,7 @@ export interface RetentionPreview {
       creators_by_status: Record<string, number>
       brands_by_list: Record<string, number>
       deleted_by: Record<string, number>
+      clears?: { by_reason: Record<string, number>; fields: Record<string, number>; raw_videos: number }
     }
   }
   youtube?: {
@@ -265,7 +268,7 @@ export interface RetentionPreview {
   mode?: string
   live?: boolean
   legacy?: boolean
-  youtube_fields?: { creators: readonly string[]; brands: readonly string[]; never_touched: string }
+  youtube_fields?: { creators: readonly string[]; brands: readonly string[]; refetched?: string; kept_at_30_days?: string; never_touched: string }
   error?: string
 }
 
@@ -292,12 +295,12 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
     )
   }
   if (ret) {
-    out.push(`Hidden on screen now (no good refresh in 30 days, not cleared): ${ret.youtube.hidden_creators} creators, ${ret.youtube.hidden_brands} brands.`)
+    out.push(`Refresh failing (no good refresh in ${ret.youtube.failing_days}+ days, fields cleared at 30): ${ret.youtube.failing_creators} creators, ${ret.youtube.failing_brands} brands.`)
     out.push(`Reaching 12 months without contact within ${ret.due_soon.days} days: ${ret.due_soon.creators} creators, ${ret.due_soon.brands} brands.`)
   }
   out.push(
     `If the job ran now (caps: ${c.caps.clear} clears, ${c.caps.delete} soft deletes, ${c.caps.delete} hard deletes per run):`,
-    `  YouTube fields cleared (3 not-found days): ${c.cleared.creators} creators, ${c.cleared.brands} brands`,
+    `  YouTube API fields cleared: ${c.cleared.creators} creators, ${c.cleared.brands} brands (3 not-found days ${c.cleared.not_found ?? 0}, fetched 30+ days ago ${c.cleared.stale_30_days ?? 0})`,
     `  Soft-deleted at 12 months without contact: ${c.soft_deleted.creators} creators, ${c.soft_deleted.brands} brands`,
     `  Hard-deleted (soft-deleted 30+ days ago): ${c.hard_deleted.creators} creators, ${c.hard_deleted.brands} brands, ${c.hard_deleted.contacts} removed contacts, ${c.hard_deleted.partners} partners (total ${c.hard_delete_total})`,
     `  Kept for review (soft-deleted 30+ days, but has manual data): ${c.kept_needs_review.creators_in_database} creators in the Creator Database, ${c.kept_needs_review.creators_partner_linked} creators linked to a partner, ${c.kept_needs_review.brands_in_database} brands in the Client Database`,
@@ -305,6 +308,14 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
     `  Key hashes expired: ${c.key_hashes_expired}. Do-not-contact entries kept: ${c.dnc_entries_kept}.`,
   )
   const b = c.backlog
+  if (b?.clears && (c.clear_total ?? 0) > 0) {
+    out.push(
+      'YouTube clear backlog (leads per field; typed and web values are never in it):',
+      `  by reason: ${listText(b.clears.by_reason)}`,
+      `  fields: ${listText(b.clears.fields)}`,
+      `  stored raw videos older than 30 days: ${b.clears.raw_videos}`,
+    )
+  }
   if (b && c.hard_delete_total > 0) {
     out.push(
       'Hard-delete backlog (for your one-time review):',
@@ -318,9 +329,11 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
   }
   if (r.youtube_fields) {
     out.push(
-      'A YouTube clear empties (a field a person typed is kept):',
+      'A clear empties only these, only when tagged youtube_api and not typed:',
       `  Creators: ${r.youtube_fields.creators.join(', ')}`,
       `  Brands: ${r.youtube_fields.brands.join(', ')}`,
+      ...(r.youtube_fields.refetched ? [`  Re-fetched by a good refresh: ${r.youtube_fields.refetched}`] : []),
+      ...(r.youtube_fields.kept_at_30_days ? [`  Kept at 30 days: ${r.youtube_fields.kept_at_30_days}`] : []),
       `  Never touched: ${r.youtube_fields.never_touched}`,
     )
   }

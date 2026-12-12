@@ -4,6 +4,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import { roundRobin } from '@/lib/outreach/rules'
+import { applyRetentionFilters } from '@/lib/outreach/youtube-server'
 import { NEEDS_ASSIGNMENT_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import {
   adminOnly, assignLeads, fetchAllRows, getOutreachCaller, leadListQuery, leadTypeFromSegment, loadTeam, mapDbError,
@@ -83,6 +84,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       ...parseLeadFilters(leadType, new URLSearchParams(body.filter), caller.userId),
       owner: 'none', deleted: false, sort: 'lead_id', dir: 'asc' as const,
     }
+    await applyRetentionFilters(supabase, leadType, filters, await outreachFeatures(supabase))
     const rows = await fetchAllRows<{ lead_id: string }>(
       (from, to) => leadListQuery(supabase, leadType, filters, 'ids').range(from, to),
       SPLIT_MAX,
