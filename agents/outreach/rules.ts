@@ -122,8 +122,23 @@ export function dbPayload(ex: Extracted, current: DbEntry, persona: boolean, tod
 
 // ─── Writing check ───────────────────────────────────────────────────────────
 
-export const FEE_LINE = 'Free to join. A 10% fee applies only on paid deals we bring you.'
-const FEE_RE = /10\s*%|free to join|joining is free/i
+// The creator marketplace and fee line (docs/outreach-templates.md, "Shared
+// lines"): one version for a creator not on infoishai.com/creators yet, one
+// for a creator with a profile there.
+export const FEE_LINES = {
+  new: 'Joining the Infoishai marketplace is free: create your profile at infoishai.com/creators and brands find and contact you directly. On paid deals we bring you, a 10% fee comes out of your rate.',
+  profile: 'You already have a free profile on Infoishai, so brands find and contact you there directly. On paid deals we bring you, a 10% fee comes out of your rate.',
+} as const
+// The line used before 2026-12-12, still in older threads.
+export const OLD_FEE_LINE = 'Free to join. A 10% fee applies only on paid deals we bring you.'
+export type FeeLine = (typeof FEE_LINES)[keyof typeof FEE_LINES]
+
+export function feeLineFor(onInfoishai: string | null | undefined): FeeLine {
+  return onInfoishai ? FEE_LINES.profile : FEE_LINES.new
+}
+
+// Any version of the fee line, old or new (or the fee in other words).
+const FEE_RE = /10\s*%|free to join|joining is free|marketplace is free|free profile on infoishai/i
 
 // "Banned words: a, b, c." from docs/playbook.md.
 export function bannedWords(playbook: string): string[] {
@@ -187,9 +202,10 @@ export function checkDraft(body: string, o: CheckOptions): string[] {
   if (found.size) {problems.push(`banned words: ${[...found].join(', ')}`)}
   if (o.creator && !o.openBrief && /\bcampaigns?\b/i.test(body)) {problems.push('mentions a campaign (no open brief is linked)')}
   if (o.creator) {
-    const withoutLine = body.split(FEE_LINE).join('')
+    // The runner adds the line itself; the model writes no fee text at all.
+    const withoutLine = [...Object.values(FEE_LINES), OLD_FEE_LINE].reduce((t, l) => t.split(l).join(''), body)
     if (o.feeSaid && FEE_RE.test(body)) {problems.push('repeats the fee line (our earlier email has it)')}
-    if (!o.feeSaid && FEE_RE.test(withoutLine)) {problems.push(`fee in other words (use exactly: "${FEE_LINE}")`)}
+    if (!o.feeSaid && FEE_RE.test(withoutLine)) {problems.push('writes about the fee (the runner adds the marketplace fee line itself)')}
   }
   if (!o.askedPayment && /\b(wise|payoneer|paypal|bank transfer|business days|paid within|payout)\b/i.test(body)) {problems.push('mentions payment method or timing (they did not ask)')}
   if (!o.askedBudget && /\bbudgets?\b/i.test(body)) {problems.push('mentions a budget (they did not ask)')}
@@ -223,7 +239,7 @@ const SIGNATURE_LINE_RE = /^(faizan|farhan)(\s+islam)?[,.]?(\s*(co-?)?founder.*)
 
 // Removes any signature the model wrote, keeps or adds a sign-off line,
 // optionally puts the fee line before it, then adds the mailbox signature.
-export function finishDraft(body: string, signature: string, companyLine: string, feeLine: boolean): string {
+export function finishDraft(body: string, signature: string, companyLine: string, feeLine: FeeLine | null): string {
   const lines = body.replace(/\r/g, '').split('\n').filter((l) => !SIGNATURE_LINE_RE.test(l.trim()))
   while (lines.length && lines[lines.length - 1].trim() === '') {lines.pop()}
   let signOff = 'Best,'
@@ -231,8 +247,8 @@ export function finishDraft(body: string, signature: string, companyLine: string
     signOff = (lines.pop() as string).trim()
     while (lines.length && lines[lines.length - 1].trim() === '') {lines.pop()}
   }
-  let text = lines.join('\n')
-  if (feeLine && !text.includes(FEE_LINE)) {text = `${text}\n\n${FEE_LINE}`}
+  let text = [...Object.values(FEE_LINES), OLD_FEE_LINE].reduce((t, l) => t.split(l).join(''), lines.join('\n')).replace(/\n{3,}/g, '\n\n').trim()
+  if (feeLine) {text = `${text}\n\n${feeLine}`}
   return `${text}\n\n${signOff}\n${signature}\n${companyLine}`
 }
 

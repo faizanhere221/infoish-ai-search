@@ -147,7 +147,7 @@ export class AdminApi {
   }
 
   lead(type: 'creator' | 'brand', leadId: string) {
-    return this.call<{ lead: Lead; activity: Activity[] }>('GET', `/leads/${type === 'creator' ? 'creators' : 'brands'}/${encodeURIComponent(leadId)}`)
+    return this.call<{ lead: Lead; activity: Activity[]; on_infoishai?: string | null }>('GET', `/leads/${type === 'creator' ? 'creators' : 'brands'}/${encodeURIComponent(leadId)}`)
   }
 
   contacts(leadId: string) {

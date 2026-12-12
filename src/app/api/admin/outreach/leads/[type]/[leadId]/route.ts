@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
+import { infoishaiProfiles } from '@/lib/outreach/database-server'
 import { editLead } from '@/lib/outreach/edit'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import {
@@ -42,7 +43,21 @@ export async function GET(request: NextRequest, { params }: Params) {
       .order('created_at', { ascending: false })
       .limit(50)
 
-    return NextResponse.json({ lead, activity: activity ?? [] })
+    // Creators: the public infoishai.com/creators username when the lead's
+    // email (or an alternate email) signed up, else null. Agent 5 picks the
+    // marketplace fee line from it.
+    let onInfoishai: string | null = null
+    if (leadType === 'creator') {
+      const extra = (data.extra ?? {}) as { alt_emails?: unknown }
+      const alts = Array.isArray(extra.alt_emails) ? extra.alt_emails.filter((e): e is string => typeof e === 'string') : []
+      const emails = [data.email_norm as string | null, ...alts.map((e) => e.trim().toLowerCase())].filter((e): e is string => !!e)
+      if (emails.length) {
+        const profiles = await infoishaiProfiles(supabase, emails)
+        onInfoishai = emails.map((e) => profiles.get(e)).find((u): u is string => !!u) ?? null
+      }
+    }
+
+    return NextResponse.json({ lead, activity: activity ?? [], on_infoishai: onInfoishai })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/leads/[leadId]' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

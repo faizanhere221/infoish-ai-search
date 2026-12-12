@@ -22,7 +22,7 @@ import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../l
 import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
-import { bannedWords, checkDraft, dbPayload, feeAlreadySaid, finishDraft, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
+import { bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, finishDraft, type FeeLine, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
 import { classifySchema, draftSchema, extractSchema, lessonSchema, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
@@ -160,6 +160,7 @@ interface Match {
   lead: Lead | null
   contact: Contact | null
   recent_subjects: string[]
+  on_infoishai: string | null // creators: public infoishai.com/creators username, picks the fee line
 }
 
 interface Planned {
@@ -800,7 +801,7 @@ async function main() {
       askedBudget: asked.has('budget'),
       playbook,
     }
-    const feeLine = o.kind === 'creator' && !opts.feeSaid
+    const feeLine = o.kind === 'creator' && !opts.feeSaid ? feeLineFor(o.match?.on_infoishai) : null
     const prompt = draftPrompt(o, opts, feeLine)
     let d: Draft = await claude.run('draft', draftSchema, prompt)
     let problems = checkDraft(stripSignature(d.body), opts)
@@ -883,16 +884,16 @@ async function main() {
 
   async function loadMatch(hit: DuplicateMatch, via: string): Promise<Match> {
     if (hit.lead_type === 'partner') {
-      return { lead_type: 'partner', lead_id: hit.lead_id, contact_id: null, via, thread: false, lead: null, contact: null, recent_subjects: [] }
+      return { lead_type: 'partner', lead_id: hit.lead_id, contact_id: null, via, thread: false, lead: null, contact: null, recent_subjects: [], on_infoishai: null }
     }
-    const { lead, activity } = await api.lead(hit.lead_type, hit.lead_id)
+    const { lead, activity, on_infoishai } = await api.lead(hit.lead_type, hit.lead_id)
     let contact: Contact | null = null
     if (hit.lead_type === 'brand') {
       const { contacts } = await api.contacts(hit.lead_id)
       contact = contacts.find((ct) => ct.id === hit.contact_id) ?? null
     }
     const recent = activity.filter((a) => a.subject && !a.undone_at).map((a) => String(a.subject)).slice(0, 3)
-    return { lead_type: hit.lead_type, lead_id: hit.lead_id, contact_id: contact?.id ?? null, via, thread: false, lead, contact, recent_subjects: recent }
+    return { lead_type: hit.lead_type, lead_id: hit.lead_id, contact_id: contact?.id ?? null, via, thread: false, lead, contact, recent_subjects: recent, on_infoishai: on_infoishai ?? null }
   }
 
   // ─── Feedback from decisions (live runs) ───────────────────────────────────
@@ -936,7 +937,8 @@ async function main() {
             d = await claude.run('draft', draftSchema, `${prompt}\n\nYour rewrite failed these checks: ${problems.join('; ')}. Fix them.\n\nYour rewrite:\n${d.body}`)
             problems = checkDraft(stripSignature(d.body), opts)
           }
-          const text = finishDraft(stripSignature(d.body), signatureFor(config, mailbox), config.signatures.company_line, isCreator && !feeSaid)
+          const redoFee = isCreator && !feeSaid && a.lead_id ? feeLineFor((await api.lead('creator', a.lead_id)).on_infoishai) : null
+          const text = finishDraft(stripSignature(d.body), signatureFor(config, mailbox), config.signatures.company_line, redoFee)
           await propose({
             summary: `redraft of ${a.id}`,
             item: {
@@ -1006,7 +1008,7 @@ async function main() {
     ].filter(Boolean).join('\n\n')
   }
 
-  function draftPrompt(o: DraftInput, opts: CheckOptions, feeLine: boolean): string {
+  function draftPrompt(o: DraftInput, opts: CheckOptions, feeLine: FeeLine | null): string {
     const goal = o.kind === 'brand'
       ? 'Suggest a reply Faizan can send to this brand. He reviews it first. Offer the next step they asked for; never name other client brands, never quote budgets, never promise a booking.'
       : o.kind === 'closing'

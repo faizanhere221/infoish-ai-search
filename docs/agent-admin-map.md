@@ -18,7 +18,7 @@ Phase 1 is reading only. The agent never sends email and never changes CRM data 
 | `mailboxes:read` | GET `/mailboxes` | Which mailboxes to read (`is_active` and `agent_enabled`), our own addresses |
 | `match:read` | GET `/check-duplicate?type=creator&email=` | Match a sender email to a creator, brand contact or partner |
 | `match:read` | GET `/check-duplicate?type=brand&domain=` | Match a sender's company domain to a brand |
-| `leads:read` | GET `/leads/creators/C-0123`, GET `/leads/brands/B-0123` | The lead, its DNC flag and last 50 activity rows (subjects of our sends) |
+| `leads:read` | GET `/leads/creators/C-0123`, GET `/leads/brands/B-0123` | The lead, its DNC flag and last 50 activity rows (subjects of our sends); creators also `on_infoishai` (their infoishai.com/creators username when the lead's email or an alternate email has a public profile, else null), which picks the marketplace fee line |
 | `leads:read` | GET `/leads/brands/B-0123/contacts` | The brand's contacts and their statuses |
 | `leads:read` | GET `/leads/creators/C-0123/managers` | Who manages a creator ("Managed by") |
 | `leads:read` | GET `/leads/creators`, GET `/leads/brands` | Lead lists (filters as in the tables) |
