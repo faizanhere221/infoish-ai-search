@@ -156,17 +156,20 @@ async function lookupThreads(client: ImapFlow, own: string, messages: MailMessag
       return null
     }
     for (const m of messages) {
-      // In-Reply-To first, then References newest first.
+      // In-Reply-To first, then References newest first. Every one of our
+      // messages in the chain counts: a later reply of ours may have gone to
+      // the new address only, while the first one went to the CRM's address.
       const ids = [m.in_reply_to, ...[...m.references].reverse()].filter((v): v is string => !!v)
       let found: ThreadInfo | null = null
       for (const id of [...new Set(ids)].slice(0, 6)) {
         const uids = await client.search({ header: { 'message-id': id } }, { uid: true })
-        if (uids && uids.length) {
-          const env = await envelopeOf(uids[uids.length - 1])
-          if (env && env.recipients.length) {
-            found = { via: 'in_reply_to', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
-            break
-          }
+        if (!uids || !uids.length) {continue}
+        const env = await envelopeOf(uids[uids.length - 1])
+        if (!env || !env.recipients.length) {continue}
+        if (found) {
+          found.recipients = [...new Set([...found.recipients, ...env.recipients])].slice(0, 10)
+        } else {
+          found = { via: 'in_reply_to', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
         }
       }
       if (!found) {

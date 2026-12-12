@@ -244,7 +244,7 @@ interface Counts {
   paused_non_urgent: boolean
   mailboxes: Record<string, { folders: string[]; read: number; error?: string; more?: boolean }>
   by_folder: Record<string, number> // "mailbox [folder]" -> messages read
-  match_kinds: Record<string, number> // creator, brand_contact, brand_domain, partner, none
+  match_kinds: Record<string, number> // creator, brand_contact, brand_domain, creator_thread, brand_thread, partner, none
   stop_hits: { mailbox: string; from: string | null; date: string | null; line: string }[]
   unmatched_senders: { mailbox: string; from: string | null; subject: string | null; date: string | null }[]
 }
@@ -757,7 +757,7 @@ async function main() {
     // mailbox: match whoever we wrote to (In-Reply-To / References, else the
     // same subject in Sent). A brand reached this way gets the sender as a new contact.
     if (!bounce && m.thread) {
-      for (const email of m.thread.recipients.filter((e) => !ownAddresses.has(e)).slice(0, 5)) {
+      for (const email of m.thread.recipients.filter((e) => !ownAddresses.has(e) && e !== m.from_address).slice(0, 10)) {
         const res = await api.checkDuplicate('creator', { email })
         const hit = res.duplicates.find(usable)
         if (hit) {
@@ -941,7 +941,7 @@ function printPlan(planned: Planned[], counts: Record<string, unknown>, cost: nu
   console.log('\nRead per mailbox and folder:')
   for (const [k, n] of Object.entries(c.by_folder).sort()) {console.log(`  ${k}: ${n}`)}
   const mk = c.match_kinds
-  console.log(`\nMatches: creator ${mk.creator ?? 0}, brand contact ${mk.brand_contact ?? 0}, brand by domain ${mk.brand_domain ?? 0}, partner ${mk.partner ?? 0}, no match ${mk.none ?? 0}`)
+  console.log(`\nMatches: creator ${mk.creator ?? 0}, brand contact ${mk.brand_contact ?? 0}, brand by domain ${mk.brand_domain ?? 0}, creator by thread ${mk.creator_thread ?? 0}, brand by thread ${mk.brand_thread ?? 0}, partner ${mk.partner ?? 0}, no match ${mk.none ?? 0}`)
   console.log(`\nSTOP matches (${c.stop_hits.length}):`)
   for (const h of c.stop_hits) {console.log(`  ${pkt(h.date)}  ${h.from ?? '?'} -> ${h.mailbox}: "${h.line.slice(0, 160)}"`)}
   console.log(`\nUnmatched senders (${c.unmatched_senders.length}):`)
