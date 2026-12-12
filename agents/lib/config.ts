@@ -26,6 +26,8 @@ export const outreachConfigSchema = z.object({
     first_run_days: z.number().int().min(1).max(60),
     max_message_chars: z.number().int().min(1000).max(100_000),
     max_images_per_reply: z.number().int().min(0).max(10),
+    max_pdfs_per_reply: z.number().int().min(0).max(5).default(2),
+    max_pdf_bytes: z.number().int().min(100_000).max(20_000_000).default(5_000_000),
   }),
   folders: z.array(z.string().min(1)).min(1),
   models: z.object({ classify: modelSchema, extract: modelSchema, draft: modelSchema }),

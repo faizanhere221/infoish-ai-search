@@ -14,6 +14,18 @@ Every agent reads this file at the start of every run. Rules here override the s
 
 - Infoishai does not do newsletter placements.
 
+## Writing replies
+
+- Short, warm, plain English. Short sentences. Active voice. Use "you". No em dashes.
+- Banned words: can, may, just, that, very, really, literally, actually, certainly, probably, basically, could, maybe, delve, embark, enlightening, esteemed, shed light, craft, crafting, imagine, realm, game-changer, unlock, discover, skyrocket, abyss, not alone, in a world where, revolutionize, disruptive, utilize, dive deep, tapestry, illuminate, unveil, pivotal, intricate, elucidate, hence, furthermore, however, harness, exciting, groundbreaking, cutting-edge, remarkable, remains to be seen, glimpse into, navigating, landscape, stark, testament, in summary, moreover, boost, skyrocketing, opened up, powerful, inquiries, ever-evolving.
+- Negative contractions (can't, won't, don't) are fine. The runner checks every draft against this list in code and redrafts once.
+- No promises. A draft never commits Infoishai to anything: product changes, bookings, campaigns, dates. When an answer would need one, the item goes to Faizan as a question.
+- No "campaign" (or "December campaign") unless the lead is linked to a real open brief. In Phase 1 no lead is, so drafts never say it.
+- Fee line, word for word, only when our earlier emails in the thread don't already have it: "Free to join. A 10% fee applies only on paid deals we bring you."
+- Never mention Wise, payment timing or budgets unless the creator asked.
+- One reply per creator per run, covering every message they sent.
+- The runner adds the signature from the mailbox. Drafts end with a sign-off line ("Best,") and no name.
+
 ## Senders and signatures
 
 | **Mailbox**                                                            | **Signs as**                        | **In use**                    |
@@ -97,3 +109,4 @@ docs/agent-admin-map.md lists every route, table, field and status the agents us
 ## Changelog
 
 - 2026-12-12: Playbook created from spec v3.
+- 2026-12-12: Writing replies section (banned words, no promises, fee line, signatures by code). Rate formats are a fixed list per platform (see docs/agent-admin-map.md).

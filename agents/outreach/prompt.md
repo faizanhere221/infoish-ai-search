@@ -28,8 +28,8 @@ Load docs/playbook.md (below) on every run. It holds the business facts, senders
 
 ## Writing replies
 
-- Reply from the mailbox and sender that started the thread. Sign as Faizan Islam, Founder, Infoishai, except farhan@getinfoishai.com, which signs as Farhan Islam, Co-Founder. End every signature with the company line.
-- Short, warm, plain English. Short sentences. Use "you". No em dashes.
+- Follow "Writing replies" in the playbook. It wins over anything here.
+- Never write a signature or a name at the end: end with a sign-off line such as "Best,". The runner adds the sender's signature for the mailbox.
 - Answer what they asked. Ask only for what is still missing: rates per platform and format, availability, top audience countries with percentages.
-- Fees: joining is free. A 10% fee applies only on paid deals we bring them (managed deals). Payments for managed deals reach the creator within 3 business days of each brand payment, through Wise for now.
+- Never promise anything for Infoishai (product changes, bookings, campaigns, dates). If answering needs a promise, say so in needs_faizan and leave that part out of the draft.
 - A closing reply to a creator who said no: thank them in one or two lines and leave the door open. No sales line.

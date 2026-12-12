@@ -482,6 +482,25 @@ async function databaseChecks() {
     assert.equal(db.cheapestAndTypical(rates, { formats: ['thread'] }).cheapest, null)
   })
 
+  await check('audience countries: percentages never replaced by vaguer data; specific data replaces vague', () => {
+    assert.equal(db.mergeAudienceCountries(['United States 38.8%', 'United Kingdom 21.1%'], ['United States', 'United Kingdom', 'Europe']), null)
+    assert.deepEqual(db.mergeAudienceCountries(['US', 'UK'], ['United States 40%']), ['United States 40%'])
+    assert.deepEqual(db.mergeAudienceCountries(['United States 40%'], ['Canada 5%', 'United States 30%']), ['United States 40%', 'Canada 5%'])
+    assert.deepEqual(db.mergeAudienceCountries(['US'], ['US', 'UK']), ['US', 'UK'])
+    assert.equal(db.mergeAudienceCountries(['US'], ['us']), null)
+  })
+
+  await check('agent rate formats: fixed list per platform, Reel = instagram short; quote/repost saved as other before v15', () => {
+    assert.deepEqual(db.AGENT_RATE_FORMATS.ig_reel, { platform: 'instagram', format: 'short' })
+    assert.deepEqual(db.AGENT_RATE_FORMATS.x_quote, { platform: 'twitter', format: 'quote' })
+    assert.equal(Object.keys(db.AGENT_RATE_FORMATS).length, 12)
+    for (const v of Object.values(db.AGENT_RATE_FORMATS)) {assert.ok(db.RATE_FORMATS.includes(v.format) && db.DB_PLATFORMS.includes(v.platform))}
+    assert.deepEqual(db.rateForSchema({ platform: 'twitter', format: 'repost', price: 25, usage_note: 'per creator' }, false),
+      { platform: 'twitter', format: 'other', price: 25, usage_note: 'Repost. per creator' })
+    assert.equal(db.rateForSchema({ platform: 'twitter', format: 'quote', price: 60 }, true).format, 'quote')
+    assert.equal(db.rateForSchema({ platform: 'twitter', format: 'post', price: 60 }, false).format, 'post')
+  })
+
   await check('rate age: "quoted N days ago", stale (amber) after 90 days', () => {
     assert.equal(db.rateAgeDays('2026-06-01', today), 157)
     assert.equal(db.rateAgeLabel('2026-06-01', today), 'Quoted 157 days ago')

@@ -15,6 +15,8 @@ caps:
   first_run_days: 7            # no cursor yet: read the last N days
   max_message_chars: 12000     # body text sent to the model per message
   max_images_per_reply: 3      # screenshots (rate cards, analytics) per message
+  max_pdfs_per_reply: 2        # attached PDFs (rate cards, media kits) per message
+  max_pdf_bytes: 5000000       # attached or linked PDF, 5 MB
 
 # Read-only (EXAMINE + BODY.PEEK). \Junk = the server's Junk/Spam folder.
 folders:
@@ -56,10 +58,11 @@ budget:
   monthly_usd: 50
   pause_at_pct: 90
 
+# Added by the runner under every draft (the model never writes one).
 signatures:
-  default: "Faizan Islam\nFounder, Infoishai"
+  default: "Faizan Islam, Founder, Infoishai"
   by_mailbox:
-    farhan@getinfoishai.com: "Farhan Islam\nCo-Founder, Infoishai"
+    farhan@getinfoishai.com: "Farhan Islam, Co-Founder, Infoishai"
   company_line: "Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverhampton, WV6 0SR, UK"
 
 # A sender at one of these is never matched to a brand by domain.

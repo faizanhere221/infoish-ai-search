@@ -38,6 +38,7 @@ export interface MailMessage {
   auto_submitted: boolean
   attachments: { filename: string; content_type: string; size: number }[]
   images: MailImage[]
+  pdfs: MailImage[] // attached PDFs (rate cards, media kits); base64 null when over the size cap
   // Our message this one answers, found in the mailbox's Sent folder:
   // by In-Reply-To / References, else by the same subject. Its recipients
   // let a reply from an address the CRM lacks match the lead we wrote to.
@@ -50,6 +51,7 @@ export interface ThreadInfo {
   sent_subject: string | null
   sent_at: string | null
   recipients: string[] // to + cc of our message, our own addresses removed
+  our_text: string // the text of our sent messages in the thread (what we already told them)
 }
 
 export interface FetchWindow {
@@ -66,6 +68,8 @@ export interface FetchWindow {
   firstRunDays: number // no cursor yet: read the last N days
   maxChars: number
   maxImages: number
+  maxPdfs: number
+  maxPdfBytes: number
 }
 
 export interface FetchResult {
@@ -144,14 +148,19 @@ async function lookupThreads(client: ImapFlow, own: string, messages: MailMessag
   if (!path) {return}
   const lock = await client.getMailboxLock(path, { readOnly: true, description: 'agent-outreach thread lookup' })
   try {
+    // Envelope plus our own text (quoted history cut), read-only (BODY.PEEK).
     const envelopeOf = async (uid: number) => {
-      for await (const msg of client.fetch(String(uid), { uid: true, envelope: true }, { uid: true })) {
+      for await (const msg of client.fetch(String(uid), { uid: true, envelope: true, source: true }, { uid: true })) {
         const env = msg.envelope
         if (!env) {return null}
         const rcpt = [...(env.to ?? []), ...(env.cc ?? [])]
           .map((a) => (a.address ?? '').toLowerCase())
           .filter((a) => a && a !== own)
-        return { message_id: env.messageId ?? null, subject: env.subject ?? null, sent_at: env.date ? new Date(env.date).toISOString() : null, recipients: [...new Set(rcpt)] }
+        let text = ''
+        if (msg.source) {
+          try { text = cleanBody(await simpleParser(msg.source), 6000).text } catch { text = '' }
+        }
+        return { message_id: env.messageId ?? null, subject: env.subject ?? null, sent_at: env.date ? new Date(env.date).toISOString() : null, recipients: [...new Set(rcpt)], text }
       }
       return null
     }
@@ -168,8 +177,9 @@ async function lookupThreads(client: ImapFlow, own: string, messages: MailMessag
         if (!env || !env.recipients.length) {continue}
         if (found) {
           found.recipients = [...new Set([...found.recipients, ...env.recipients])].slice(0, 10)
+          found.our_text = `${found.our_text}\n\n---\n\n${env.text}`.slice(0, 20_000)
         } else {
-          found = { via: 'in_reply_to', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
+          found = { via: 'in_reply_to', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients, our_text: env.text }
         }
       }
       if (!found) {
@@ -181,7 +191,7 @@ async function lookupThreads(client: ImapFlow, own: string, messages: MailMessag
             const env = await envelopeOf(uid)
             if (!env || !env.recipients.length || baseSubject(env.subject) !== base) {continue}
             if (m.received_at && env.sent_at && env.sent_at > m.received_at) {continue}
-            found = { via: 'subject', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
+            found = { via: 'subject', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients, our_text: env.text }
             break
           }
         }
@@ -302,6 +312,18 @@ export async function fetchMailbox(
                 base64: a.size <= IMAGE_MAX_BYTES ? a.content.toString('base64') : null,
               })
             }
+            const pdfs: MailImage[] = []
+            for (const a of parsed.attachments) {
+              if (pdfs.length >= win.maxPdfs) {break}
+              const isPdf = a.contentType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? '')
+              if (!isPdf) {continue}
+              pdfs.push({
+                filename: a.filename ?? 'file.pdf',
+                content_type: 'application/pdf',
+                size: a.size,
+                base64: a.size <= win.maxPdfBytes ? a.content.toString('base64') : null,
+              })
+            }
             const internal = msg.internalDate instanceof Date ? msg.internalDate : receivedAt.get(msg.uid) ?? null
             const date = parsed.date ?? internal
             messages.push({
@@ -325,6 +347,7 @@ export async function fetchMailbox(
               auto_submitted: !!auto && auto.toLowerCase() !== 'no',
               attachments: parsed.attachments.map((a) => ({ filename: a.filename ?? 'file', content_type: a.contentType, size: a.size })),
               images,
+              pdfs,
               thread: null,
             })
           }

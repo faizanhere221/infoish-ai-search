@@ -43,12 +43,15 @@ export interface OutreachFeatures {
   // outreach_contact_role_tag_migration.sql (version 14): role_tag on brand
   // contacts (decision maker / marketing / partnerships / unknown)
   contactRoleTag: boolean
+  // outreach_rate_formats_migration.sql (version 15): rate formats quote and
+  // repost (before it, they are saved as "other" with the label in the note)
+  rateFormats: boolean
 }
 
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15,
   }
 }
 

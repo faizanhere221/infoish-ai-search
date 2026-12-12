@@ -99,8 +99,18 @@ function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payloa
       onChange({ ...payload, fields: next })
     }
     const setRate = (i: number, patch: Partial<Rate>) => onChange({ ...payload, rates: rates.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
+    const persona = Array.isArray(payload.quality_flags) && payload.quality_flags.includes('persona')
     return (
       <div className="space-y-3">
+        {persona && (
+          <p className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Possible persona account: one person offering several accounts, or a celebrity or fictional name. Check before pitching.
+          </p>
+        )}
+        <label className="flex items-center gap-2 text-xs text-slate-400">
+          <input type="checkbox" checked={persona} onChange={(e) => onChange({ ...payload, quality_flags: e.target.checked ? ['persona'] : [] })} />
+          Tag as persona account
+        </label>
         <div className="grid gap-2 md:grid-cols-2">
           {Object.keys(DB_FIELD_LABELS).filter((k) => k in fields || k === 'notes').map((k) => (
             <label key={k} className="flex flex-col gap-1 text-xs text-slate-400">

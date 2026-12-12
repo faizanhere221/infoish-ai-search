@@ -20,6 +20,7 @@ export interface TokenTotals {
 export class RefusalError extends Error {}
 
 type ImageBlock = { type: 'image'; source: { type: 'base64'; media_type: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string } }
+type DocumentBlock = { type: 'document'; source: { type: 'base64'; media_type: 'application/pdf'; data: string } }
 type TextBlock = { type: 'text'; text: string }
 
 export class Claude {
@@ -30,13 +31,13 @@ export class Claude {
     this.client = new Anthropic({ apiKey })
   }
 
-  async run<S extends z.ZodType>(task: Task, schema: S, user: string, images: { media_type: string; data: string }[] = []): Promise<z.infer<S>> {
+  // media: images (png / jpeg / gif / webp) and PDFs (application/pdf).
+  async run<S extends z.ZodType>(task: Task, schema: S, user: string, media: { media_type: string; data: string }[] = []): Promise<z.infer<S>> {
     const m = this.config.models[task]
-    const content: (TextBlock | ImageBlock)[] = [
-      ...images.map((i): ImageBlock => ({
-        type: 'image',
-        source: { type: 'base64', media_type: i.media_type as ImageBlock['source']['media_type'], data: i.data },
-      })),
+    const content: (TextBlock | ImageBlock | DocumentBlock)[] = [
+      ...media.map((i): ImageBlock | DocumentBlock => (i.media_type === 'application/pdf'
+        ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: i.data } }
+        : { type: 'image', source: { type: 'base64', media_type: i.media_type as ImageBlock['source']['media_type'], data: i.data } })),
       { type: 'text', text: user },
     ]
     const res = await this.client.messages.parse({

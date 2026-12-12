@@ -154,6 +154,17 @@ export class AdminApi {
     return this.call<{ contacts: Contact[] }>('GET', `/leads/brands/${encodeURIComponent(leadId)}/contacts`)
   }
 
+  // The creator's Creator Database entry and rates; null when not in the Database.
+  async creatorDb(leadId: string): Promise<{ entry: Record<string, unknown> | null; rates: { platform: string; format: string; price: number | string; currency: string }[] }> {
+    try {
+      const r = await this.call<{ entry: Record<string, unknown>; rates: { platform: string; format: string; price: number | string; currency: string }[] }>('GET', `/database/creators/${encodeURIComponent(leadId)}`)
+      return { entry: r.entry ?? null, rates: r.rates ?? [] }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {return { entry: null, rates: [] }}
+      throw err
+    }
+  }
+
   partners(q: string) {
     return this.call<{ partners: { partner_id: string; name: string; email: string | null; company: string | null }[] }>('GET', `/partners?q=${encodeURIComponent(q)}`)
   }

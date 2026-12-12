@@ -1,0 +1,82 @@
+import { z } from 'zod'
+import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
+
+// What each model call returns (structured output, checked with zod).
+
+export const CATEGORIES = [
+  'rates_shared', 'question', 'negotiation', 'not_interested', 'opt_out',
+  'out_of_office', 'bounce', 'inbound_new', 'partner_manager', 'other',
+] as const
+
+// What the sender asked us about. Drafts mention payment methods / timing
+// or budgets only when it is listed here.
+export const ASKED_ABOUT = ['fees', 'payment_method', 'payment_timing', 'budget', 'dates', 'booking', 'brand', 'product'] as const
+
+export const classifySchema = z.object({
+  category: z.enum(CATEGORIES),
+  confidence: z.enum(['high', 'medium', 'low']),
+  sender_kind: z.enum(['creator', 'brand', 'agency_or_manager', 'service', 'unknown']),
+  interested: z.boolean(),
+  needs_reply: z.boolean(),
+  manages_other_creators: z.boolean(),
+  flags: z.array(z.enum(['legal_terms', 'payment_details', 'exclusivity', 'suspicious', 'asks_newsletter', 'mentions_budget'])),
+  asked_about: z.array(z.enum(ASKED_ABOUT)).describe('What the sender asked us about, if anything'),
+  summary: z.string(),
+  signature_name: z.string().nullable().describe("The sender's name as signed, or null"),
+  signature_title: z.string().nullable().describe("The sender's job title as signed, or null"),
+})
+export type Classified = z.infer<typeof classifySchema>
+
+export const RATE_FORMAT_CODES = Object.keys(AGENT_RATE_FORMATS) as (keyof typeof AGENT_RATE_FORMATS)[]
+export type RateFormatCode = keyof typeof AGENT_RATE_FORMATS
+const CURRENCIES = ['USD', 'EUR', 'GBP', 'CAD', 'AUD', 'SGD', 'INR', 'PKR'] as const
+const RATE_PLATFORMS = ['youtube', 'linkedin', 'twitter', 'tiktok', 'instagram'] as const
+const COUNTRY_NAMES = ['United States', 'Canada', 'United Kingdom', 'Australia', 'Germany', 'Netherlands', 'India', 'Pakistan', 'Singapore'] as const
+
+export const extractSchema = z.object({
+  rates: z.array(z.object({
+    format: z.enum(RATE_FORMAT_CODES as [RateFormatCode, ...RateFormatCode[]]),
+    label: z.string().describe('Their own words for the format, e.g. "IG Reel", "Quote post"'),
+    price: z.number(),
+    currency: z.enum(CURRENCIES),
+    usage_rights: z.boolean().nullable(),
+    usage_note: z.string().nullable(),
+  })).describe('Only formats in the fixed list. Anything else goes in other_rates.'),
+  other_rates: z.array(z.string()).describe('Prices for formats outside the fixed list, as written, e.g. "Comment $15"'),
+  availability: z.enum(['available', 'limited', 'booked']).nullable(),
+  next_available_date: z.string().nullable().describe('YYYY-MM-DD or null'),
+  min_lead_days: z.number().int().nullable(),
+  payment_methods: z.array(z.enum(['wise', 'payoneer', 'bank', 'paypal', 'crypto'])),
+  upfront_pct: z.number().nullable(),
+  audience_countries: z.array(z.string()).describe('Top audience countries, largest share first, with % when shown, e.g. "United States 42%"'),
+  audience_languages: z.array(z.string()),
+  past_collabs: z.array(z.string()),
+  conditions: z.string().nullable().describe('Terms and conditions they set, in one or two plain sentences'),
+  accounts_offered: z.array(z.string()).describe('Every account or handle the sender offers for paid posts (their own or ones they run or have access to), main account included'),
+  persona_name: z.boolean().describe('True when the name looks like a celebrity or a fictional character (e.g. a famous author on a numbered handle)'),
+  persona_reason: z.string().nullable(),
+  unread_links: z.array(z.string()).describe('Links to media kits or rate cards in the email that were not attached here'),
+  manager: z.object({
+    is_manager: z.boolean(),
+    name: z.string().nullable(),
+    company: z.string().nullable(),
+    type: z.enum(['agency', 'talent_manager', 'connector']).nullable(),
+    countries: z.array(z.enum(COUNTRY_NAMES)),
+    platforms: z.array(z.enum(RATE_PLATFORMS)),
+    other_creators: z.string().nullable().describe('The creators they say they represent'),
+    terms: z.string().nullable(),
+  }),
+})
+export type Extracted = z.infer<typeof extractSchema>
+
+export const draftSchema = z.object({
+  body: z.string().describe('The reply text, ending with a sign-off line such as "Best,". No name, title or company line.'),
+  needs_faizan: z.string().nullable().describe('A question for Faizan when a full answer would need a promise (dates, bookings, product changes, campaign details), else null'),
+  note_for_reviewer: z.string().nullable(),
+})
+export type Draft = z.infer<typeof draftSchema>
+
+export const lessonSchema = z.object({
+  lesson: z.string(),
+  proposed_rule: z.string().nullable().describe('A one-line playbook rule, or null when the change was a one-off'),
+})

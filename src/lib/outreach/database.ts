@@ -18,14 +18,36 @@ export const DB_PLATFORM_LABELS: Record<DbPlatform, string> = {
   youtube: 'YouTube', linkedin: 'LinkedIn', twitter: 'X (Twitter)', tiktok: 'TikTok', instagram: 'Instagram',
 }
 
+// quote / repost: outreach_rate_formats_migration.sql (schema version 15).
+// Before it runs, rateForSchema() saves them as "other" with the label in
+// the usage note.
 export const RATE_FORMATS = [
-  'dedicated_video', 'integration', 'short', 'post', 'thread', 'story', 'live', 'newsletter', 'other',
+  'dedicated_video', 'integration', 'short', 'post', 'thread', 'quote', 'repost', 'story', 'live', 'newsletter', 'other',
 ] as const
 export type RateFormat = (typeof RATE_FORMATS)[number]
+export const RATE_FORMATS_V15: readonly string[] = ['quote', 'repost']
 export const RATE_FORMAT_LABELS: Record<RateFormat, string> = {
   dedicated_video: 'Dedicated video', integration: 'Integration', short: 'Short', post: 'Post',
-  thread: 'Thread', story: 'Story', live: 'Live stream', newsletter: 'Newsletter', other: 'Other',
+  thread: 'Thread', quote: 'Quote post', repost: 'Repost', story: 'Story', live: 'Live stream', newsletter: 'Newsletter', other: 'Other',
 }
+
+// Agent 5's fixed rate formats per platform, and where each one is saved
+// (the runner imports this).
+// A Reel is always ig_reel (instagram / short).
+export const AGENT_RATE_FORMATS = {
+  x_post: { platform: 'twitter', format: 'post' },
+  x_quote: { platform: 'twitter', format: 'quote' },
+  x_thread: { platform: 'twitter', format: 'thread' },
+  x_repost: { platform: 'twitter', format: 'repost' },
+  ig_reel: { platform: 'instagram', format: 'short' },
+  ig_post: { platform: 'instagram', format: 'post' },
+  ig_story: { platform: 'instagram', format: 'story' },
+  tiktok_video: { platform: 'tiktok', format: 'short' },
+  yt_dedicated: { platform: 'youtube', format: 'dedicated_video' },
+  yt_integration: { platform: 'youtube', format: 'integration' },
+  yt_short: { platform: 'youtube', format: 'short' },
+  li_post: { platform: 'linkedin', format: 'post' },
+} as const satisfies Record<string, { platform: DbPlatform; format: RateFormat }>
 
 export const AVAILABILITY = ['available', 'limited', 'booked'] as const
 export const AVAILABILITY_LABELS: Record<string, string> = { available: 'Available', limited: 'Limited', booked: 'Booked' }
@@ -421,6 +443,42 @@ export function validateDbFields(leadType: DbLeadType, body: Record<string, unkn
 }
 
 // A rate / contact / campaign row. partial = an edit (only keys sent).
+// Audience countries: specific entries carry a percentage ("United States
+// 42%"). Vaguer data never replaces specific data: with specific entries on
+// file, only new specific countries are added; specific data replaces a
+// list that had none. Returns the merged list, or null when nothing changes.
+// The Agent 5 runner imports this file too (agents/outreach/rules.ts), so
+// keep it import-free.
+export function mergeAudienceCountries(existing: readonly string[], incoming: readonly string[]): string[] | null {
+  const pct = (s: string) => /\d+(?:\.\d+)?\s*%/.test(s)
+  const name = (s: string) => s.replace(/\s*[-:]?\s*\d+(?:\.\d+)?\s*%.*$/, '').trim().toLowerCase()
+  const oldSpec = existing.filter(pct)
+  const newSpec = incoming.filter(pct)
+  let out: string[]
+  if (oldSpec.length > 0) {
+    const have = new Set(existing.map(name))
+    out = [...existing, ...newSpec.filter((s) => !have.has(name(s)))]
+  } else if (newSpec.length > 0) {
+    out = [...newSpec]
+  } else {
+    const have = new Set(existing.map((s) => s.trim().toLowerCase()))
+    out = [...existing, ...incoming.filter((s) => !have.has(s.trim().toLowerCase()))]
+  }
+  out = out.slice(0, LIST_MAX_AUDIENCE)
+  const same = out.length === existing.length && out.every((s, i) => s === existing[i])
+  return same ? null : out
+}
+const LIST_MAX_AUDIENCE = 50
+
+// A validated rate row as the database takes it: before schema version 15
+// a quote / repost is saved as "other", its label kept in the usage note.
+export function rateForSchema(row: Record<string, unknown>, hasV15Formats: boolean): Record<string, unknown> {
+  if (hasV15Formats || typeof row.format !== 'string' || !RATE_FORMATS_V15.includes(row.format)) {return row}
+  const label = RATE_FORMAT_LABELS[row.format as RateFormat]
+  const note = typeof row.usage_note === 'string' && row.usage_note ? `${label}. ${row.usage_note}` : label
+  return { ...row, format: 'other', usage_note: note.slice(0, 255) }
+}
+
 export function validateDbItem(kind: DbItemKind, body: Record<string, unknown>, partial: boolean): DbValidation {
   const fields = ITEM_FIELDS[kind]
   const values: Record<string, unknown> = {}

@@ -1,6 +1,6 @@
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
-import { validateDbItem } from '@/lib/outreach/database'
+import { mergeAudienceCountries, rateForSchema, validateDbItem } from '@/lib/outreach/database'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { saveContact } from '@/lib/outreach/contacts'
 import { partnerKeyCheck } from '@/lib/outreach/partners-server'
@@ -168,7 +168,16 @@ async function updateDatabase(supabase: Supabase, item: ApprovalRow, adminId: st
   // Never wipe what people typed: lists are merged, notes appended.
   const { data: entry, error: eError } = await supabase.from('outreach_creator_db').select('*').eq('lead_id', leadId).maybeSingle()
   if (eError) {throw eError}
+  // Agent flags (persona) become tags.
+  const flags = Array.isArray(item.payload.quality_flags) ? item.payload.quality_flags.map(String) : []
+  if (flags.length) {fields.tags = [...((fields.tags as string[] | undefined) ?? []), ...flags]}
+  // Countries: vaguer data never replaces percentages.
+  if (Array.isArray(fields.audience_countries)) {
+    const merged = mergeAudienceCountries((entry?.audience_countries as string[] | null) ?? [], fields.audience_countries as string[])
+    if (merged) {fields.audience_countries = merged} else {delete fields.audience_countries}
+  }
   for (const k of LIST_FIELDS) {
+    if (k === 'audience_countries') {continue}
     const existing = (entry?.[k] as string[] | null) ?? []
     if (Array.isArray(fields[k]) && existing.length > 0) {
       const seen = new Set(existing.map((v) => v.toLowerCase()))
@@ -191,10 +200,12 @@ async function updateDatabase(supabase: Supabase, item: ApprovalRow, adminId: st
   const { data: existingRates, error: rError } = await supabase.from('outreach_creator_rates').select('platform, format, price, currency').eq('lead_id', leadId)
   if (rError) {throw rError}
   const have = new Set((existingRates ?? []).map((r) => `${r.platform}|${r.format}|${Number(r.price)}|${r.currency}`))
+  const v15 = rates.length > 0 && (await outreachFeatures(supabase)).rateFormats
   let ratesAdded = 0
   for (const raw of rates) {
-    const { values, errors } = validateDbItem('rates', raw, false)
-    if (Object.keys(errors).length > 0) {throw new ApplyError(400, `Rate: ${Object.values(errors)[0]}`)}
+    const checked = validateDbItem('rates', raw, false)
+    if (Object.keys(checked.errors).length > 0) {throw new ApplyError(400, `Rate: ${Object.values(checked.errors)[0]}`)}
+    const values = rateForSchema(checked.values, v15)
     const key = `${values.platform}|${values.format}|${Number(values.price)}|${values.currency ?? 'USD'}`
     if (have.has(key)) {continue}
     const { error } = await supabase.rpc('outreach_db_item', {

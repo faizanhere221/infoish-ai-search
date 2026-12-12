@@ -24,6 +24,11 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
 // other type is only marked approved in Phase 1 (nothing is sent).
 export const APPLY_TYPES: readonly ApprovalType[] = ['status_change', 'database_update', 'partner_link', 'opt_out']
 
+// database_update quality_flags: persona = one person offering several
+// accounts, or a celebrity / fictional name (playbook: flag before pitching).
+// Approving adds each flag to the creator's Database tags.
+export const QUALITY_FLAGS = ['persona'] as const
+
 export const APPROVAL_PRIORITIES = ['opt_out', 'urgent', 'normal'] as const
 export type ApprovalPriority = (typeof APPROVAL_PRIORITIES)[number]
 
@@ -242,8 +247,14 @@ export function checkApprovalPayload(
         if (bad) {return { ok: false, error: `Rate ${i + 1} ${bad}: ${v.errors[bad]}` }}
         rates.push(v.values)
       }
-      if (Object.keys(values).length === 0 && rates.length === 0) {return { ok: false, error: 'Nothing to save' }}
-      return { ok: true, payload: { fields: values, rates } }
+      // quality_flags: warnings the agent raises (persona). Saved as tags.
+      const flagsIn = payload.quality_flags === undefined || payload.quality_flags === null ? [] : payload.quality_flags
+      if (!Array.isArray(flagsIn) || flagsIn.some((f) => !(QUALITY_FLAGS as readonly unknown[]).includes(f))) {
+        return { ok: false, error: `quality_flags: only ${QUALITY_FLAGS.join(', ')}` }
+      }
+      const flags = [...new Set(flagsIn as string[])]
+      if (Object.keys(values).length === 0 && rates.length === 0 && flags.length === 0) {return { ok: false, error: 'Nothing to save' }}
+      return { ok: true, payload: { fields: values, rates, ...(flags.length ? { quality_flags: flags } : {}) } }
     }
     case 'partner_link': {
       const leadIds = Array.isArray(payload.lead_ids) ? payload.lead_ids : []
@@ -285,7 +296,8 @@ export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_
     case 'database_update': {
       const fields = Object.keys((p.fields as Record<string, unknown> | undefined) ?? {})
       const rates = Array.isArray(p.rates) ? p.rates.length : 0
-      return `Creator Database for ${a.lead_id}: ${[fields.length ? fields.join(', ') : '', rates ? `${rates} rate${rates === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ')}`
+      const flags = Array.isArray(p.quality_flags) ? p.quality_flags.map(String) : []
+      return `Creator Database for ${a.lead_id}: ${[fields.length ? fields.join(', ') : '', rates ? `${rates} rate${rates === 1 ? '' : 's'}` : '', flags.length ? `flag ${flags.join(', ')}` : ''].filter(Boolean).join(' + ')}`
     }
     case 'partner_link': {
       const name = p.partner_id ? String(p.partner_id) : String((p.partner as Record<string, unknown> | undefined)?.name ?? 'new partner')

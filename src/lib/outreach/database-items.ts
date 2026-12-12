@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
-import { DB_ITEM_SQL_KIND, isDbItemKind, validateDbItem, type DbItemKind } from '@/lib/outreach/database'
+import { DB_ITEM_SQL_KIND, isDbItemKind, rateForSchema, validateDbItem, type DbItemKind } from '@/lib/outreach/database'
+import { outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, leadAccess, leadNotFound, leadTypeFromSegment, mapDbError, unauthorized } from '@/lib/outreach/server'
 
 // Shared handler for rate / campaign rows:
@@ -46,7 +47,9 @@ export async function handleDbItem(request: NextRequest, params: ItemParams, op:
           { status: 400 },
         )
       }
-      row = values
+      row = kind === 'rates' && typeof values.format === 'string'
+        ? rateForSchema(values, (await outreachFeatures(supabase)).rateFormats)
+        : values
     }
 
     const { data, error } = await supabase.rpc('outreach_db_item', {
