@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { groupAlerts, noDashes, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
+import { displayCompany, groupAlerts, noDashes, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
 let passed = 0
@@ -42,8 +42,11 @@ const facts: BriefingFacts = {
   date: '2026-12-12', day_start: '', day_end: '', generated_at: '2026-12-12T16:00:00Z',
   approvals: { pending: 3, by_type: { reply: 2, status_change: 1 }, by_priority: { urgent: 1, normal: 2 }, oldest_pending_at: '2026-12-11T10:00:00Z', open_questions: 0,
     items: [{ id: 'a1', type: 'status_change', priority: 'urgent', agent: 'outreach', lead_type: 'brand', lead_id: 'B-0012', name: 'Acme', note: 'Brand replied — wants a call', created_at: '2026-12-12T09:00:00Z' }] },
-  learnings_new: 2, youtube_due: { creators: 4, brands: 0, cutoff: '' },
-  deals: [{ lead_id: 'B-0012', company: 'Acme', status: 'call_booked', owner: 'Faizan', contact: 'Jo', follow_up_date: '2026-12-14', last_activity_at: null }],
+  learnings_new: 2, youtube_due: { creators: 4, brands: 0, cutoff: '', overdue_creators: 3, overdue_brands: 0 },
+  deals: [
+    { lead_id: 'B-0012', company: 'Acme', status: 'call_booked', owner: 'Faizan', contact: 'Jo', follow_up_date: '2026-12-14', last_activity_at: null },
+    { lead_id: 'B-0025', company: 'https://www.getastra.com/autonomous-pentesting?utm_source=Youtube', status: 'replied', owner: 'Faizan', contact: null, follow_up_date: null, last_activity_at: null },
+  ],
   today: { creators_added: 10, brands_added: 2, sent: 20, replies: 3, opt_outs: 1, bounces: 1, not_interested: 0, database_creators_added: 1, database_creators_with_rates: 1 },
   reply_rate_7d: { sent: 100, replies: 9, pct: 9 },
   notable: [], runs: [{ agent: 'outreach', started_at: '2026-12-12T07:00:00Z', finished_at: null, status: 'partial', error: null, read: 5, approvals_added: 3, errors: 1, mailbox_errors: ['a@b.com: auth failed'], cost_usd: 0 }],
@@ -60,6 +63,20 @@ check('briefing: sections in the spec order, with cost, YouTube link and no dash
   assert.ok(text.includes('auth failed') && text.includes('Agent 5 has not run'))
   assert.ok(!/[—–]/.test(text), 'no dashes')
   assert.ok(subject.startsWith('[Infoishai] Briefing'))
+  assert.ok(text.includes('past 28 days 3 creators, 0 brands; reaching 28 days within 2 days 1 creator, 0 brands'))
+})
+
+check('deal names: a URL company shows as its bare domain; deals with no next date are listed under Needs you now', () => {
+  assert.equal(displayCompany('https://www.getastra.com/autonomous-pentesting?utm_source=Youtube&utm_medium=referral', 'B-1'), 'getastra.com')
+  assert.equal(displayCompany('https://youmind.com/?ref=2L1247', 'B-1'), 'youmind.com')
+  assert.equal(displayCompany('www.Acme.io/pricing', 'B-1'), 'acme.io')
+  assert.equal(displayCompany('Astra Security', 'B-1'), 'Astra Security')
+  assert.equal(displayCompany(null, 'B-0031'), 'B-0031')
+  const { text } = renderBriefing(facts, cfg, { headline: null, notable: [] }, new Date('2026-12-12T16:00:00Z'))
+  const need = text.slice(text.indexOf('NEEDS YOU NOW'), text.indexOf('DEALS'))
+  assert.ok(need.includes('getastra.com (B-0025): no next step set'))
+  assert.ok(!need.includes('Acme (B-0012): no next step'))
+  assert.ok(!text.includes('utm_source'))
 })
 
 const alert = (o: Partial<BriefingAlert>): BriefingAlert => ({ id: 'x', kind: 'brand_reply', lead_type: 'brand', lead_id: 'B-0012', name: 'Acme', from: 'jo@acme.com', mailbox: 'faizan@getinfoishai.com', category: 'question', note: 'Wants a shortlist', created_at: '2026-12-12T10:00:00Z', ...o })

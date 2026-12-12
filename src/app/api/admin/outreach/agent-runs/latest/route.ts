@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
       .select('id, started_at, finished_at, status, cursor, counts')
       .eq('agent', caller.agentName)
       .in('status', ['ok', 'partial'])
+      .is('counts->>dry_run', null) // dry runs record cost only, never a cursor
       .order('started_at', { ascending: false })
       .limit(1)
       .maybeSingle()

@@ -170,8 +170,9 @@ export class AdminApi {
   }
 
   // Agent 7 (scope briefing:read). Typed by the caller: agents/briefing/types.ts.
-  briefing<T>(date: string) {
-    return this.call<{ briefing: T }>('GET', `/briefing?date=${encodeURIComponent(date)}`)
+  // retention: also a DRY RUN of the retention job (the route only ever dry-runs it).
+  briefing<T, R = unknown>(date: string, retention = false) {
+    return this.call<{ briefing: T; retention?: R }>('GET', `/briefing?date=${encodeURIComponent(date)}${retention ? '&retention=1' : ''}`)
   }
 
   briefingAlerts<T>(since: string) {
@@ -186,8 +187,16 @@ export class AdminApi {
     return this.call<{ run: { id: string; cursor: Record<string, unknown> | null } | null }>('GET', '/agent-runs/latest')
   }
 
-  startRun(draftOnly: boolean, counts: Record<string, unknown>) {
-    return this.call<{ run: { id: string } }>('POST', '/agent-runs', { draft_only: draftOnly, counts })
+  startRun(draftOnly: boolean, counts: Record<string, unknown>, dryRun = false) {
+    return this.call<{ run: { id: string } }>('POST', '/agent-runs', { draft_only: draftOnly, counts, dry_run: dryRun })
+  }
+
+  // A dry run that called the model: one finished row with its tokens and
+  // cost (counts.dry_run), so month-to-date cost includes it. No cursor.
+  async recordDryRun(counts: Record<string, unknown>, costUsd: number, error: string | null = null) {
+    const { run } = await this.startRun(true, counts, true)
+    await this.finishRun(run.id, { status: error ? 'error' : 'ok', counts, cost_usd: costUsd, error })
+    return run.id
   }
 
   finishRun(id: string, body: { status: 'ok' | 'partial' | 'error'; counts?: Record<string, unknown>; cursor?: Record<string, unknown>; cost_usd?: number; error?: string | null }) {

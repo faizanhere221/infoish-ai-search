@@ -11,6 +11,9 @@ export const fetchCache = 'force-no-store'
 const startSchema = z.object({
   draft_only: z.boolean().default(true),
   counts: z.record(z.unknown()).default({}),
+  // A dry run is recorded for its token cost only (counts.dry_run = true): it
+  // never saves a cursor and the briefing does not count it as the agent running.
+  dry_run: z.boolean().default(false),
 })
 
 // GET (admins): the latest runs, newest first (?agent=, ?limit= up to 100).
@@ -55,7 +58,7 @@ export async function POST(request: NextRequest) {
       agent: caller.agentName,
       key_id: caller.agentKeyId,
       draft_only: parsed.data.draft_only,
-      counts: parsed.data.counts,
+      counts: parsed.data.dry_run ? { ...parsed.data.counts, dry_run: true } : parsed.data.counts,
     }).select('id, agent, started_at, status, draft_only').single()
     if (error) {throw error}
     return NextResponse.json({ message: 'Run started', run: data }, { status: 201 })

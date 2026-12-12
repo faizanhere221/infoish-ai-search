@@ -16,18 +16,19 @@ import { Claude } from '../lib/claude.ts'
 import { loadBriefingConfig, type BriefingConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
 import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mailer.ts'
-import { fallbackNotable, groupAlerts, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
+import { fallbackNotable, groupAlerts, renderRetention, type RetentionPreview, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
-interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null }
+interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null; retention: boolean }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null }
+  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null, retention: false }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     if (k === '--dry-run') {a.dryRun = true}
     else if (k === '--alerts') {a.alerts = true}
     else if (k === '--no-llm') {a.noLlm = true}
+    else if (k === '--retention') {a.retention = true}
     else if (k === '--date') {
       const v = argv[++i] ?? ''
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {throw new Error('--date needs a date like 2026-12-12')}
@@ -35,6 +36,7 @@ function parseArgs(argv: string[]): Args {
     } else {throw new Error(`Unknown option ${k}`)}
   }
   if (a.date && a.alerts) {throw new Error('--date is for the briefing, not --alerts')}
+  if (a.retention && !a.dryRun) {throw new Error('--retention is for dry runs (it prints the retention job dry run)')}
   return a
 }
 
@@ -104,7 +106,8 @@ async function main() {
     if (args.alerts) {
       cursor = await alerts(api, cfg, mailer, prevCursor, counts, args.dryRun)
     } else {
-      const facts = (await api.briefing<BriefingFacts>(args.date ?? karachiToday())).briefing
+      const got = await api.briefing<BriefingFacts, RetentionPreview>(args.date ?? karachiToday(), args.retention)
+      const facts = got.briefing
       let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
       if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {
         claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model }, prices_per_mtok: cfg.prices_per_mtok }, system, requireEnv('ANTHROPIC_API_KEY'))
@@ -122,6 +125,7 @@ async function main() {
       const { subject, text } = renderBriefing(facts, cfg, lines)
       if (args.dryRun || !mailer) {
         console.log(`To: ${process.env.BRIEFING_RECIPIENT || '(BRIEFING_RECIPIENT not set)'}\nFrom: ${cfg.smtp.from}\nSubject: ${subject}\n\n${text}`)
+        if (args.retention) {console.log(renderRetention(facts, got.retention))}
       } else {
         if (facts.briefing_emails_today >= cfg.smtp.max_emails_per_day) {throw new Error(`${cfg.smtp.from} reached its limit of ${cfg.smtp.max_emails_per_day} emails today`)}
         await mailer.sendToOwner(subject, text)
@@ -138,6 +142,13 @@ async function main() {
 
   const cost = claude?.cost() ?? 0
   if (claude) {console.log(`Tokens: ${JSON.stringify(claude.tokens)}  Cost: $${cost.toFixed(4)}`)}
+  if (!run && claude && cost > 0) {
+    try {
+      await api.recordDryRun({ ...counts, tokens: claude.tokens, dry_run: true }, cost, fatal)
+    } catch (err) {
+      console.warn(`Could not record the dry run's cost: ${err instanceof Error ? err.message : err}`)
+    }
+  }
   if (run) {
     await api.finishRun(run.id, {
       status: fatal ? 'error' : 'ok',

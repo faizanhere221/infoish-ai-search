@@ -27,7 +27,7 @@ export interface BriefingFacts {
     items: BriefingApproval[]
   }
   learnings_new: number
-  youtube_due: { creators: number; brands: number; cutoff: string }
+  youtube_due: { creators: number; brands: number; cutoff: string; overdue_creators: number; overdue_brands: number }
   deals: { lead_id: string; company: string | null; status: string; owner: string | null; contact: string | null; follow_up_date: string | null; last_activity_at: string | null }[]
   today: {
     creators_added: number

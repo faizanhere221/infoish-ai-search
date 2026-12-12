@@ -15,6 +15,19 @@ export const RETENTION_YOUTUBE_DAYS = 28 // YouTube API data cleared (YouTube's 
 export const RETENTION_NO_CONTACT_MONTHS = 12 // lead deleted after this long with no contact
 export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
 
+// What the YouTube clear (rule a) empties, mirrored from outreach_retention()
+// in outreach_partners_migration.sql (its latest version). A field a person
+// typed (an `edited` activity row names it) is kept. Change both together.
+export const RETENTION_YOUTUBE_FIELDS = {
+  creators: [
+    'name', 'profile_url', 'country', 'subscribers', 'avg_views', 'engagement_pct', 'does_sponsorships', 'sponsor_brands',
+    'extra: views_to_subs_pct, recent_video_titles, uploads_last_30_days, days_since_last_upload, avg_views_last10, fetched_at',
+  ],
+  creators_never_contacted_also: ['email', 'instagram', 'x', 'linkedin', 'tiktok', 'website'],
+  brands: ['why_them', 'extra: creators, creators_count, example_video_url, example_video_title, evidence, sponsor_link, first_seen, fetched_at'],
+  deleted_whole: 'a creator never contacted with nothing typed by a person',
+} as const
+
 export interface RetentionCounts {
   dry_run: boolean
   creators: {

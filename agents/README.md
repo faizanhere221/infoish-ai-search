@@ -45,10 +45,13 @@ Read-only: its key has `briefing:read` and `runs:write` only. It reads one summa
 npm run briefing:dry                       # print today's briefing (PKT), send nothing, record nothing
 npm run briefing:dry -- --date 2026-12-11  # another day
 npm run briefing:dry -- --no-llm           # no model call ($0)
+npm run briefing:dry -- --retention        # also print the retention job dry run (never emailed)
 npm run briefing                           # send it (Railway cron 0 16 * * * UTC = 21:00 PKT)
 npm run briefing:alerts                    # email new brand replies / opt-outs since the last alerts run
 npm run briefing:check                     # pure tests: recipient lock, section order, alert subjects
 ```
+
+Dry runs that call the model are recorded in agent_runs (`counts.dry_run`), so month-to-date cost includes them; they never save a cursor.
 
 Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
 

@@ -421,6 +421,15 @@ async function main() {
       error: fatal,
     })
   }
+  // Dry runs that used the model still cost money: record it (cost only).
+  if (dry && claude && cost > 0) {
+    try {
+      await api.recordDryRun({ ...finalCounts, dry_run: true }, cost, fatal)
+      console.log(`Recorded this dry run's cost ($${cost.toFixed(4)}) in agent_runs.`)
+    } catch (err) {
+      console.warn(`Could not record the dry run's cost: ${err instanceof Error ? err.message : err}`)
+    }
+  }
   if (fatal) {
     console.error(`Run failed: ${fatal}`)
     process.exitCode = 1

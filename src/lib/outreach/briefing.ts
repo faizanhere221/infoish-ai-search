@@ -1,6 +1,6 @@
 import { createServerSupabase } from '@/lib/db'
 import { monthToDateCost, type MonthCost } from '@/lib/outreach/agent-runs'
-import { addDays, karachiDayStart, karachiToday, ytDueCutoff } from '@/lib/outreach/rules'
+import { addDays, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
 import { fetchAllRows, loadTeam } from '@/lib/outreach/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -40,7 +40,8 @@ export interface BriefingFacts {
     items: BriefingApproval[] // pending, highest priority first, up to 25
   }
   learnings_new: number
-  youtube_due: { creators: number; brands: number; cutoff: string }
+  // not cleared yet: past 28 days already, or reaching 28 days within 2 days
+  youtube_due: { creators: number; brands: number; cutoff: string; overdue_creators: number; overdue_brands: number }
   deals: {
     lead_id: string
     company: string | null
@@ -111,9 +112,10 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const e = end.toISOString()
   const now = new Date()
   const ytCutoff = ytDueCutoff(now).toISOString()
+  const ytOverdue = new Date(now.getTime() - YT_CLEAR_DAYS * 24 * 3_600_000).toISOString()
 
   const [
-    pendingRows, learningsNew, ytCreators, ytBrands, deals, team, activity, activity7,
+    pendingRows, learningsNew, ytCreators, ytBrands, ytCreatorsOver, ytBrandsOver, deals, team, activity, activity7,
     creatorsAdded, brandsAdded, dbAdded, runs, lastRuns, dueCreators, dueBrands, cost, notableRows,
   ] = await Promise.all([
     fetchAllRows<{ id: string; type: string; priority: string; agent: string; lead_type: string | null; lead_id: string | null; note: string | null; context: Record<string, unknown> | null; created_at: string; priority_rank: number | null }>(
@@ -124,6 +126,8 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     headCount(supabase.from('learnings').select('id', { count: 'exact', head: true }).eq('status', 'new')),
     headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lte('yt_fetched_at', ytCutoff)),
     headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lte('yt_fetched_at', ytCutoff)),
+    headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lte('yt_fetched_at', ytOverdue)),
+    headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lte('yt_fetched_at', ytOverdue)),
     supabase.from('outreach_brands').select('lead_id, company, status, owner_user_id, contact_name, follow_up_date, last_activity_at')
       .is('deleted_at', null).in('status', OPEN_DEAL_STATUSES)
       .order('follow_up_date', { ascending: true, nullsFirst: false }).limit(20),
@@ -144,7 +148,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     supabase.from('outreach_creator_db').select('lead_id').is('removed_at', null).gte('added_at', s).lt('added_at', e).limit(1000),
     supabase.from('agent_runs').select('agent, started_at, finished_at, status, error, counts, cost_usd')
       .gte('started_at', new Date(now.getTime() - 24 * 3_600_000).toISOString()).order('started_at', { ascending: false }).limit(200),
-    supabase.from('agent_runs').select('agent, started_at').order('started_at', { ascending: false }).limit(500),
+    supabase.from('agent_runs').select('agent, started_at').is('counts->>dry_run', null).order('started_at', { ascending: false }).limit(500),
     headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).eq('follow_up_date', addDays(date, 1))),
     headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).eq('follow_up_date', addDays(date, 1))),
     monthToDateCost(supabase, now),
@@ -197,7 +201,9 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const lastRun: Record<string, string | null> = {}
   for (const r of lastRuns.data ?? []) {if (!lastRun[r.agent as string]) {lastRun[r.agent as string] = r.started_at as string}}
 
-  const runRows = (runs.data ?? []).map((r) => {
+  // Dry runs count toward the month's cost (monthToDateCost) but are not the
+  // agent running: left out of the runs and "has not run" checks.
+  const runRows = (runs.data ?? []).filter((r) => (r.counts as Record<string, unknown> | null)?.dry_run !== true).map((r) => {
     const c = (r.counts ?? {}) as Record<string, unknown>
     const boxes = (c.mailboxes ?? {}) as Record<string, { error?: string }>
     return {
@@ -234,7 +240,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
       })),
     },
     learnings_new: learningsNew,
-    youtube_due: { creators: ytCreators, brands: ytBrands, cutoff: ytCutoff },
+    youtube_due: { creators: ytCreators, brands: ytBrands, cutoff: ytCutoff, overdue_creators: ytCreatorsOver, overdue_brands: ytBrandsOver },
     deals: (deals.data ?? []).map((d) => ({
       lead_id: d.lead_id as string,
       company: (d.company as string | null) ?? null,

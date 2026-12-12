@@ -31,10 +31,18 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     const supabase = createServerSupabase()
     if (!(await outreachFeatures(supabase)).agents) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
     const { status, counts, cursor, cost_usd, error: runError } = parsed.data
+    // A dry run (counts.dry_run, set when it started) stays a dry run: the
+    // flag survives a counts update, and it never saves a cursor, so the
+    // next live run can't resume from it.
+    const { data: current, error: curError } = await supabase.from('agent_runs')
+      .select('counts').eq('id', params.id).eq('agent', caller.agentName).maybeSingle()
+    if (curError) {throw curError}
+    if (!current) {return NextResponse.json({ error: 'Run not found' }, { status: 404 })}
+    const dryRun = (current.counts as Record<string, unknown> | null)?.dry_run === true
     const update: Record<string, unknown> = { status }
     if (status !== 'running') {update.finished_at = new Date().toISOString()}
-    if (counts) {update.counts = counts}
-    if (cursor) {update.cursor = cursor}
+    if (counts) {update.counts = dryRun ? { ...counts, dry_run: true } : counts}
+    if (cursor && !dryRun) {update.cursor = cursor}
     if (cost_usd !== undefined) {update.cost_usd = Math.round(cost_usd * 10_000) / 10_000}
     if (runError !== undefined) {update.error = runError}
 

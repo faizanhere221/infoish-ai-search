@@ -28,6 +28,17 @@ function ageText(iso: string, now: Date): string {
   return h < 48 ? plural(h, 'hour') : plural(Math.round(h / 24), 'day')
 }
 
+// A company stored as a URL (tracking links included) shows as its bare
+// domain: https://www.getastra.com/x?utm_source=y -> getastra.com. Data is unchanged.
+export function displayCompany(company: string | null, fallback: string): string {
+  const c = (company ?? '').trim()
+  if (!c) {return fallback}
+  if (/^https?:\/\//i.test(c) || /^www\./i.test(c)) {
+    try {return new URL(/^https?:/i.test(c) ? c : `https://${c}`).hostname.replace(/^www\./i, '').toLowerCase()} catch {return c}
+  }
+  return c
+}
+
 export function leadUrl(base: string, leadType: string | null, leadId: string | null): string | null {
   if (!leadId || (leadType !== 'creator' && leadType !== 'brand')) {return null}
   return `${base}/admin/outreach/${leadType === 'creator' ? 'creators' : 'brands'}?owner=&q=${encodeURIComponent(leadId)}`
@@ -80,9 +91,14 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   }
   if (a.open_questions > 0) {need.push(`- ${plural(a.open_questions, 'open question')} from agents (in the approvals above).`)}
   if (f.learnings_new > 0) {need.push(`- ${plural(f.learnings_new, 'lesson')} from your decisions waiting for a yes or no.`)}
-  const yt = f.youtube_due.creators + f.youtube_due.brands
-  if (yt > 0) {
-    need.push(`- YouTube API data to clear within 2 days: ${plural(f.youtube_due.creators, 'creator')}, ${plural(f.youtube_due.brands, 'brand')}. ${base}/admin/outreach/creators?owner=&yt_due=1${f.youtube_due.brands ? ` and ${base}/admin/outreach/brands?owner=&yt_due=1` : ''}`)
+  const y = f.youtube_due
+  if (y.creators + y.brands > 0) {
+    const soonC = y.creators - y.overdue_creators
+    const soonB = y.brands - y.overdue_brands
+    need.push(`- YouTube API data not cleared: past 28 days ${plural(y.overdue_creators, 'creator')}, ${plural(y.overdue_brands, 'brand')}; reaching 28 days within 2 days ${plural(soonC, 'creator')}, ${plural(soonB, 'brand')}. ${base}/admin/outreach/creators?owner=&yt_due=1${y.brands ? ` and ${base}/admin/outreach/brands?owner=&yt_due=1` : ''}`)
+  }
+  for (const d of f.deals.filter((x) => !x.follow_up_date)) {
+    need.push(`- ${displayCompany(d.company, d.lead_id)} (${d.lead_id}): no next step set. ${leadUrl(base, 'brand', d.lead_id)}`)
   }
   need.push('- Deadlines in the next 48 hours: not tracked yet (no contracts or campaign dates in the CRM).')
   section('Needs you now', need)
@@ -90,7 +106,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   // 2. Deals
   section('Deals', f.deals.map((d) => {
     const next = d.follow_up_date ? `next follow-up ${pktDate(d.follow_up_date).replace(/^\w+ /, '')}` : 'no next date set'
-    return `- ${d.company ?? d.lead_id} (${d.lead_id}), ${STATUS_LABELS[d.status] ?? d.status}${d.contact ? `, contact ${d.contact}` : ''}. Owner: ${d.owner ?? 'unassigned'}, ${next}. ${leadUrl(base, 'brand', d.lead_id)}`
+    return `- ${displayCompany(d.company, d.lead_id)} (${d.lead_id}), ${STATUS_LABELS[d.status] ?? d.status}${d.contact ? `, contact ${d.contact}` : ''}. Owner: ${d.owner ?? 'unassigned'}, ${next}. ${leadUrl(base, 'brand', d.lead_id)}`
   }))
 
   // 3. Today's numbers
@@ -176,4 +192,56 @@ export function renderAlertDigest(groups: BriefingAlert[][], base: string): { su
     return `- ${a.kind === 'opt_out' ? 'Opt-out' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
   })
   return { subject, text: noDashes([...lines, '', `Approvals: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`].join('\n')) + '\n' }
+}
+
+// The retention job's dry run (briefing:dry --retention only, never emailed).
+export interface RetentionPreview {
+  counts?: {
+    dry_run: boolean
+    creators: { youtube_cleared: number; youtube_deleted: number; stale_deleted: number; soft_deleted_deleted: number }
+    brands: { youtube_cleared: number; stale_deleted: number; soft_deleted_deleted: number; contacts_stale_deleted: number; contacts_removed_deleted: number }
+    partners?: { stale_deleted: number; soft_deleted_deleted: number }
+    activity_unlinked?: number
+    key_hashes_expired?: number
+    dnc_entries_kept: number
+  }
+  live?: boolean
+  youtube_fields?: { creators: readonly string[]; creators_never_contacted_also: readonly string[]; brands: readonly string[]; deleted_whole: string }
+  error?: string
+}
+
+export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefined): string {
+  const y = f.youtube_due
+  const out = [
+    '',
+    '──── RETENTION (dry run, nothing changed; not part of the email) ────',
+    `YouTube API data not cleared yet:`,
+    `  past 28 days:            ${y.overdue_creators} creators, ${y.overdue_brands} brands`,
+    `  due within the next 2:   ${y.creators - y.overdue_creators} creators, ${y.brands - y.overdue_brands} brands`,
+  ]
+  if (!r || r.error || !r.counts) {
+    out.push(`Retention job dry run: ${r?.error ?? 'not returned'}`)
+    return out.join('\n')
+  }
+  const c = r.counts
+  out.push(
+    `Retention job today (${r.live ? 'LIVE: the daily cron applies this' : 'off: the daily cron only counts, OUTREACH_RETENTION_LIVE is not 1'}), if it ran now:`,
+    `  Creators: YouTube data cleared ${c.creators.youtube_cleared}; deleted whole (YouTube data, never contacted, nothing typed) ${c.creators.youtube_deleted};`,
+    `            deleted after 12 months without contact ${c.creators.stale_deleted}; deleted 30+ days after a soft delete ${c.creators.soft_deleted_deleted}`,
+    `  Brands:   YouTube data cleared ${c.brands.youtube_cleared}; deleted after 12 months without contact ${c.brands.stale_deleted}; deleted after soft delete ${c.brands.soft_deleted_deleted}`,
+    `            contacts deleted: no contact 12 months ${c.brands.contacts_stale_deleted}, removed 30+ days ${c.brands.contacts_removed_deleted}`,
+    ...(c.partners ? [`  Partners: deleted after 12 months without contact ${c.partners.stale_deleted}; deleted after soft delete ${c.partners.soft_deleted_deleted}`] : []),
+    `  Activity rows unlinked (kept for stats): ${c.activity_unlinked ?? 0}. Key hashes expired: ${c.key_hashes_expired ?? 0}. Do-not-contact entries kept: ${c.dnc_entries_kept}.`,
+  )
+  if (r.youtube_fields) {
+    const fl = r.youtube_fields
+    out.push(
+      'Fields the YouTube clear empties (a field a person typed is kept):',
+      `  Creators: ${fl.creators.join(', ')}`,
+      `  Creators never contacted also lose: ${fl.creators_never_contacted_also.join(', ')}`,
+      `  Brands: ${fl.brands.join(', ')}`,
+      `  Deleted whole: ${fl.deleted_whole}`,
+    )
+  }
+  return out.join('\n')
 }
