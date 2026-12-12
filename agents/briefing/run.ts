@@ -90,7 +90,9 @@ async function main() {
     mailer = makeMailer(cfg)
   }
 
-  const latest = (await api.latestRun()).run // read-only; dry runs use it too
+  // The saved alerts cursor: needed by alerts runs (dry ones too) and by live
+  // briefing runs, which carry it forward. A dry briefing needs no run history.
+  const latest = args.alerts || !args.dryRun ? (await api.latestRun()).run : null
   const prevCursor = (latest?.cursor ?? {}) as Cursor
   const run = args.dryRun ? null : (await api.startRun(true, { budget_usd: cfg.budget.monthly_usd, mode: args.alerts ? 'alerts' : 'briefing' })).run
   const counts: Record<string, unknown> = { mode: args.alerts ? 'alerts' : 'briefing', emails_sent: 0, budget_usd: cfg.budget.monthly_usd }
