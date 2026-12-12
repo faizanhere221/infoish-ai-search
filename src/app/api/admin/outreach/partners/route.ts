@@ -8,6 +8,7 @@ import { getOutreachCaller, loadTeam, unauthorized } from '@/lib/outreach/server
 import { PARTNER_LISTS, partnerKeyCheck, partnerWriteError, withPartnerExtras } from '@/lib/outreach/partners-server'
 import type { OutreachPartner, OutreachPartnerRow } from '@/lib/outreach/types'
 import { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
+import { countryCode } from '@/lib/outreach/database'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -34,7 +35,8 @@ export async function GET(request: NextRequest) {
     const ownerParam = sp.get('owner')
     // Members: their own partners only. Agents read all (no "me": an agent owns none).
     const owner = !caller.isAdmin && !caller.isAgent ? caller.userId : ownerParam === 'me' ? caller.userId : ownerParam || null
-    const country = PARTNER_LISTS.countries.includes(sp.get('country') ?? '') ? sp.get('country') : null
+    const countryParam = countryCode(sp.get('country')) ?? ''
+    const country = PARTNER_LISTS.countries.includes(countryParam) ? countryParam : null
     const platform = PARTNER_LISTS.platforms.includes(sp.get('platform') ?? '') ? sp.get('platform') : null
     const niche = PARTNER_LISTS.niches.includes(sp.get('niche') ?? '') ? sp.get('niche') : null
     const type = (PARTNER_TYPES as readonly string[]).includes(sp.get('type') ?? '') ? sp.get('type') : null

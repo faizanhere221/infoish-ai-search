@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, Plus, Search, 
 import { NICHES } from '@/utils/constants'
 import { cn } from '@/lib/utils'
 import {
-  BRAND_STAGE_LABELS, BRAND_STAGES, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatMoney, matchingCreatorsQuery,
+  BRAND_STAGE_LABELS, BRAND_STAGES, countryEntryName, countryName, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatMoney, matchingCreatorsQuery,
   type DbPlatform,
 } from '@/lib/outreach/database'
 import { LINK_LABELS, primaryLink } from '@/lib/outreach/rules'
@@ -132,7 +132,7 @@ export function BrandDatabase() {
 
       <div className="flex flex-wrap items-center gap-2">
         <MultiFilter label="Stage" options={BRAND_STAGES} labels={BRAND_STAGE_LABELS} value={list('stage')} onChange={(v) => setParams({ stage: v.join(',') })} />
-        <MultiFilter label="Country" options={countries} value={list('country')} onChange={(v) => setParams({ country: v.join(',') })} />
+        <MultiFilter label="Country" options={countries} labels={Object.fromEntries([...countries, ...list('country')].map((c) => [c, countryName(c)]))} value={list('country')} onChange={(v) => setParams({ country: v.join(',') })} />
         <MultiFilter label="Niche" options={NICHES} value={list('niche')} onChange={(v) => setParams({ niche: v.join(',') })} />
         <MultiFilter label="Platform" options={DB_PLATFORMS} labels={DB_PLATFORM_LABELS} value={list('platform')} onChange={(v) => setParams({ platform: v.join(',') })} />
         <div className="flex items-center gap-1">
@@ -184,7 +184,7 @@ export function BrandDatabase() {
             ) : rows.map((r) => {
               const link = primaryLink('brand', r as unknown as Record<string, unknown>)
               const targets = [
-                ...r.target_countries,
+                ...r.target_countries.map(countryEntryName),
                 ...r.niches,
                 ...r.platforms.map((p) => DB_PLATFORM_LABELS[p as DbPlatform] ?? p),
               ]

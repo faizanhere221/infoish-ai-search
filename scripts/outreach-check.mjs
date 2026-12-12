@@ -483,13 +483,38 @@ async function databaseChecks() {
   })
 
   await check('audience countries: percentages never replaced by vaguer data; specific data replaces vague', () => {
-    assert.equal(db.mergeAudienceCountries(['United States 38.8%', 'United Kingdom 21.1%'], ['United States', 'United Kingdom', 'Europe']), null)
-    assert.deepEqual(db.mergeAudienceCountries(['US', 'UK'], ['United States 40%']), ['United States 40%'])
-    assert.deepEqual(db.mergeAudienceCountries(['United States 40%'], ['Canada 5%', 'United States 30%']), ['United States 40%', 'Canada 5%'])
-    assert.deepEqual(db.mergeAudienceCountries(['US'], ['US', 'UK']), ['US', 'UK'])
+    assert.equal(db.mergeAudienceCountries(['US 38.8%', 'GB 21.1%'], ['United States', 'United Kingdom', 'Europe']), null)
+    assert.deepEqual(db.mergeAudienceCountries(['US', 'GB'], ['United States 40%']), ['US 40%'])
+    assert.deepEqual(db.mergeAudienceCountries(['US 40%'], ['Canada 5%', 'United States 30%']), ['US 40%', 'CA 5%'])
+    assert.deepEqual(db.mergeAudienceCountries(['US'], ['US', 'UK']), ['US', 'GB'])
     assert.equal(db.mergeAudienceCountries(['US'], ['us']), null)
-    assert.equal(db.mergeAudienceCountries(['US 44.2%', 'UK 10.3%'], ['United States 44.2%', 'United Kingdom 10.3%']), null)
-    assert.deepEqual(db.mergeAudienceCountries(['US', 'UK', 'Europe (no % yet)'], ['United States', 'United Kingdom', 'Europe']), null)
+    assert.equal(db.mergeAudienceCountries(['US 44.2%', 'GB 10.3%'], ['United States 44.2%', 'United Kingdom 10.3%']), null)
+    assert.deepEqual(db.mergeAudienceCountries(['US', 'GB', 'Europe (no % yet)'], ['United States', 'United Kingdom', 'Europe']), null)
+    // A list saved before the codes migration comes back in codes.
+    assert.deepEqual(db.mergeAudienceCountries(['United States 38.8%'], ['USA']), ['US 38.8%'])
+  })
+
+  await check('countries: stored as ISO codes, names only for display (mirrors outreach_country_code())', () => {
+    for (const [v, want] of [['United States', 'US'], ['usa', 'US'], ['U.S.A.', 'US'], ['UK', 'GB'], ['england', 'GB'], ['gb', 'GB'],
+      ['The Netherlands', 'NL'], ['India', 'IN'], ['IN', 'IN'], ['Brazil', 'BR'], ['Unknown (searched USA)', null], ['Unknown', null],
+      ['India and UK', null], ['Europe', null], ['', null], [null, null]]) {
+      assert.equal(db.countryCode(v), want, String(v))
+    }
+    assert.equal(db.countryEntry('United States 42%'), 'US 42%')
+    assert.equal(db.countryEntry('UK (no %)'), 'GB (no %)')
+    assert.equal(db.countryEntry('US ~70%'), 'US ~70%')
+    assert.equal(db.countryEntry('United States: 13.4% India: 9.1%'), 'US: 13.4% India: 9.1%')
+    assert.equal(db.countryEntry('Primarily USA'), 'Primarily USA', 'not one country at the start: kept')
+    assert.equal(db.countryEntry('Europe ~20% (media kit'), 'Europe ~20% (media kit')
+    assert.equal(db.countryOfEntry('US 37.9%'), 'US')
+    assert.equal(db.countryOfEntry('India and UK'), null)
+    assert.equal(db.countryName('US'), 'United States')
+    assert.equal(db.countryName('GB'), 'United Kingdom')
+    assert.equal(db.countryName('Unknown (searched USA)'), 'Unknown (searched USA)')
+    assert.equal(db.countryEntryName('US 42%'), 'United States 42%')
+    const f = db.creatorDbFilters(new URLSearchParams('country=United States,uk,US'), { isAdmin: true, callerId: 'x' })
+    assert.deepEqual(f.countries, ['US', 'GB', 'US'], 'Database filters send codes')
+    assert.equal(db.matchingCreatorsQuery({ target_countries: ['US', 'GB'] }), 'country=US%2CGB')
   })
 
   await check('agent rate formats: fixed list per platform, Reel = instagram short; quote/repost saved as other before v15', () => {
@@ -3754,9 +3779,10 @@ async function youtubeRefreshChecks() {
   })
 
   await check('countries: API codes map to the CRM names; Karachi day rolls at 19:00 UTC', () => {
-    assert.equal(yt.countryFromCode('us'), 'United States')
-    assert.equal(yt.countryFromCode('PK'), 'Pakistan')
+    assert.equal(yt.countryFromCode('us'), 'US', 'a refresh stores the code, never the name')
+    assert.equal(yt.countryFromCode('PK'), 'PK')
     assert.equal(yt.countryFromCode('FR'), 'FR')
+    assert.equal(yt.countryFromCode('United States'), null)
     assert.equal(yt.countryFromCode(''), null)
     assert.equal(yt.karachiDay(new Date('2026-12-13T18:59:00Z')), '2026-12-13')
     assert.equal(yt.karachiDay(new Date('2026-12-13T19:00:00Z')), '2026-12-14')

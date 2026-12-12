@@ -12,6 +12,7 @@ import type { OutreachPartnerRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { PartnerPanel } from '@/components/admin/outreach/PartnerPanel'
 import { buttonClass, Card, DncBadge, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+import { countryCode, countryName } from '@/lib/outreach/database'
 
 const PAGE = 50
 
@@ -28,7 +29,7 @@ function PartnersContent() {
   const router = useRouter()
   const sp = useSearchParams()
   const [q, setQ] = useState(sp.get('q') ?? '')
-  const [country, setCountry] = useState(sp.get('country') ?? '')
+  const [country, setCountry] = useState(countryCode(sp.get('country')) ?? sp.get('country') ?? '')
   const [who, setWho] = useState(sp.get('who') === '1')
   const [platform, setPlatform] = useState('')
   const [niche, setNiche] = useState('')
@@ -91,13 +92,13 @@ function PartnersContent() {
           <span className="text-slate-300">Who can get me creators in</span>
           <select value={who ? country : ''} onChange={(e) => { setCountry(e.target.value); setWho(!!e.target.value); setOffset(0) }} className={selectClass}>
             <option value="">Pick a country</option>
-            {COUNTRIES.map((c) => <option key={c.code} value={c.name}>{c.name}</option>)}
+            {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </select>
           {who && country && (
             <button onClick={() => { setWho(false); setOffset(0) }} className={ghostButtonClass}>Show all partners</button>
           )}
           <span className="text-xs text-slate-500">
-            {who && country ? `Partners covering ${country}, most linked creators in ${country} first.` : 'Sorted by the next follow-up.'}
+            {who && country ? `Partners covering ${countryName(country)}, most linked creators in ${countryName(country)} first.` : 'Sorted by the next follow-up.'}
             {me && !me.is_admin ? ' You see your own partners.' : ''}
           </span>
         </div>
@@ -108,7 +109,7 @@ function PartnersContent() {
         {!who && (
           <select value={country} onChange={(e) => { setCountry(e.target.value); setOffset(0) }} className={selectClass} aria-label="Country">
             <option value="">All countries</option>
-            {COUNTRIES.map((c) => <option key={c.code} value={c.name}>{c.name}</option>)}
+            {COUNTRIES.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
           </select>
         )}
         <select value={platform} onChange={(e) => { setPlatform(e.target.value); setOffset(0) }} className={selectClass} aria-label="Platform">
@@ -149,7 +150,7 @@ function PartnersContent() {
         {!rows ? (
           <p className="text-sm text-slate-500">Loading…</p>
         ) : rows.length === 0 ? (
-          <p className="text-sm text-slate-500">{who && country ? `No partners cover ${country} yet.` : 'No partners match these filters.'}</p>
+          <p className="text-sm text-slate-500">{who && country ? `No partners cover ${countryName(country)} yet.` : 'No partners match these filters.'}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -175,11 +176,11 @@ function PartnersContent() {
                       {p.company && <div className="text-xs text-slate-500">{p.company}</div>}
                     </td>
                     <td className="px-2 py-2 text-xs text-slate-400">{PARTNER_TYPE_LABELS[p.type]}</td>
-                    <td className="max-w-[180px] truncate px-2 py-2 text-xs text-slate-400" title={p.countries.join(', ')}>{p.countries.join(', ')}</td>
+                    <td className="max-w-[180px] truncate px-2 py-2 text-xs text-slate-400" title={p.countries.map(countryName).join(', ')}>{p.countries.map(countryName).join(', ')}</td>
                     <td className="px-2 py-2 text-xs text-slate-400">{p.platforms.map((id) => PLATFORMS.find((x) => x.id === id)?.name ?? id).join(', ')}</td>
                     <td className="px-2 py-2 text-xs text-slate-300">
                       {p.linked_creators}
-                      {who && country ? <span className="text-slate-500"> ({p.linked_in_country ?? 0} in {country})</span> : null}
+                      {who && country ? <span className="text-slate-500"> ({p.linked_in_country ?? 0} in {countryName(country)})</span> : null}
                     </td>
                     <td className="px-2 py-2">
                       <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_CLASS[p.status]}`}>{PARTNER_STATUS_LABELS[p.status]}</span>

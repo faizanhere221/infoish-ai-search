@@ -443,18 +443,16 @@ export function validateDbFields(leadType: DbLeadType, body: Record<string, unkn
 }
 
 // A rate / contact / campaign row. partial = an edit (only keys sent).
-// Audience countries: specific entries carry a percentage ("United States
-// 42%"). Vaguer data never replaces specific data: with specific entries on
-// file, only new specific countries are added; specific data replaces a
-// list that had none. Returns the merged list, or null when nothing changes.
+// Audience countries: specific entries carry a percentage ("US 42%", stored
+// with the code, see countryEntry()). Vaguer data never replaces specific
+// data: with specific entries on file, only new specific countries are
+// added; specific data replaces a list that had none. Returns the merged list, or null when nothing changes.
 // The Agent 5 runner imports this file too (agents/outreach/rules.ts), so
 // keep it import-free.
 export function mergeAudienceCountries(existing: readonly string[], incoming: readonly string[]): string[] | null {
   const pct = (s: string) => /\d+(?:\.\d+)?\s*%/.test(s)
-  const name = (s: string) => {
-    const n = s.replace(/\s*[-:]?\s*\d+(?:\.\d+)?\s*%.*$/, '').replace(/\s*\(.*\)\s*$/, '').trim().toLowerCase().replace(/\./g, '')
-    return COUNTRY_ALIASES[n] ?? n
-  }
+  // Same country = same code ("US 44%" = "United States 44%").
+  const name = (s: string) => countryOfEntry(s) ?? entryName(s).toLowerCase()
   const oldSpec = existing.filter(pct)
   const newSpec = incoming.filter(pct)
   let out: string[]
@@ -470,17 +468,69 @@ export function mergeAudienceCountries(existing: readonly string[], incoming: re
       if (!have.has(name(s))) {out.push(s); have.add(name(s))}
     }
   }
-  out = out.slice(0, LIST_MAX_AUDIENCE)
+  out = out.slice(0, LIST_MAX_AUDIENCE).map(countryEntry)
   const same = out.length === existing.length && out.every((s, i) => s === existing[i])
   return same ? null : out
 }
 const LIST_MAX_AUDIENCE = 50
-// Short forms people type for the same country ("US 44%" = "United States 44%").
-const COUNTRY_ALIASES: Record<string, string> = {
-  us: 'united states', usa: 'united states', 'united states of america': 'united states', america: 'united states',
-  uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', britain: 'united kingdom', england: 'united kingdom',
-  uae: 'united arab emirates', ksa: 'saudi arabia', nl: 'netherlands', 'the netherlands': 'netherlands', holland: 'netherlands',
-  de: 'germany', ca: 'canada', au: 'australia', in: 'india', pk: 'pakistan', sg: 'singapore',
+
+// ─── Countries: stored as ISO 3166 alpha-2 codes ─────────────────────────────
+// Mirrors outreach_country_code() / outreach_country_entry() in
+// supabase/outreach_country_codes_migration.sql: change both together.
+// Triggers store codes on every write; screens show countryName().
+const COUNTRY_CODES: Record<string, string> = {
+  'united states': 'US', 'united states of america': 'US', usa: 'US', america: 'US',
+  'united kingdom': 'GB', uk: 'GB', 'great britain': 'GB', britain: 'GB', england: 'GB', scotland: 'GB', wales: 'GB',
+  canada: 'CA', australia: 'AU', aus: 'AU', germany: 'DE', netherlands: 'NL', holland: 'NL',
+  india: 'IN', pakistan: 'PK', singapore: 'SG', indonesia: 'ID', thailand: 'TH', 'costa rica': 'CR', japan: 'JP',
+  brazil: 'BR', morocco: 'MA', turkey: 'TR', 'türkiye': 'TR', turkiye: 'TR', 'czech republic': 'CZ', czechia: 'CZ',
+  luxembourg: 'LU', kenya: 'KE', switzerland: 'CH', russia: 'RU', slovakia: 'SK', austria: 'AT',
+  bangladesh: 'BD', nigeria: 'NG', finland: 'FI', france: 'FR', spain: 'ES', italy: 'IT', poland: 'PL', ireland: 'IE',
+  'new zealand': 'NZ', 'south africa': 'ZA', 'united arab emirates': 'AE', uae: 'AE', 'saudi arabia': 'SA', ksa: 'SA',
+  mexico: 'MX', philippines: 'PH', malaysia: 'MY', vietnam: 'VN', egypt: 'EG', sweden: 'SE', norway: 'NO', denmark: 'DK',
+  belgium: 'BE', portugal: 'PT', romania: 'RO', ukraine: 'UA', israel: 'IL', 'south korea': 'KR', korea: 'KR',
+  china: 'CN', 'hong kong': 'HK', taiwan: 'TW', argentina: 'AR', colombia: 'CO', chile: 'CL', 'sri lanka': 'LK',
+  nepal: 'NP', greece: 'GR', hungary: 'HU',
+}
+
+// A country name, short form or code → its ISO code ("USA" → "US", "UK" →
+// "GB"); null when the text is not one country ("Unknown (searched USA)").
+export function countryCode(v: string | null | undefined): string | null {
+  const s = String(v ?? '').replace(/\./g, '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/^the /, '')
+  if (!s) {return null}
+  return COUNTRY_CODES[s] ?? (/^[a-z]{2}$/.test(s) ? s.toUpperCase() : null)
+}
+
+// The country part of a list entry ("US ~70%" → "US", "UK (no %)" → "UK").
+const entryName = (v: string) => v.replace(/\s*([-:~(]|[0-9])[\s\S]*$/, '').trim()
+
+export function countryOfEntry(v: string | null | undefined): string | null {
+  return countryCode(entryName(String(v ?? '')))
+}
+
+// "United States 42%" → "US 42%"; entries that don't start with one country stay.
+export function countryEntry(v: string): string {
+  const name = entryName(v)
+  const code = countryCode(name)
+  return code && name ? code + v.trimStart().slice(name.length) : v
+}
+
+let regionNames: Intl.DisplayNames | null | undefined
+// A stored code → its English name for display ("US" → "United States");
+// anything else is shown as written.
+export function countryName(v: string | null | undefined): string {
+  const s = String(v ?? '')
+  if (!/^[A-Z]{2}$/.test(s)) {return s}
+  if (regionNames === undefined) {
+    try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }) } catch { regionNames = null }
+  }
+  try { return regionNames?.of(s) ?? s } catch { return s }
+}
+
+// A list entry for display: "US 42%" → "United States 42%".
+export function countryEntryName(v: string): string {
+  const name = entryName(v)
+  return /^[A-Z]{2}$/.test(name) ? countryName(name) + v.trimStart().slice(name.length) : v
 }
 
 // A validated rate row as the database takes it: before schema version 15
@@ -543,7 +593,7 @@ export function creatorDbFilters(p: URLSearchParams, opts: { isAdmin: boolean; c
   return {
     q: (p.get('q') ?? '').trim().slice(0, 100) || null,
     niches: csvParam(p, 'niche'),
-    countries: csvParam(p, 'country'),
+    countries: csvParam(p, 'country').map((x) => countryCode(x) ?? x),
     platforms: csvParam(p, 'platform').filter((x) => (DB_PLATFORMS as readonly string[]).includes(x)),
     formats: csvParam(p, 'format').filter((x) => (RATE_FORMATS as readonly string[]).includes(x)),
     availability: csvParam(p, 'availability').filter((x) => (AVAILABILITY as readonly string[]).includes(x)),
@@ -564,7 +614,7 @@ export function brandDbFilters(p: URLSearchParams, opts: { callerId: string }): 
   return {
     q: (p.get('q') ?? '').trim().slice(0, 100) || null,
     stages: csvParam(p, 'stage').filter((x) => (BRAND_STAGES as readonly string[]).includes(x)),
-    countries: csvParam(p, 'country'),
+    countries: csvParam(p, 'country').map((x) => countryCode(x) ?? x),
     niches: csvParam(p, 'niche'),
     platforms: csvParam(p, 'platform').filter((x) => (DB_PLATFORMS as readonly string[]).includes(x)),
     min_budget: numParam(p, 'min_budget'),

@@ -3,6 +3,7 @@
 import { COUNTRIES, NICHES, PLATFORMS, platformName } from '@/utils/constants'
 import { CHANNEL_LABELS, CHANNELS, LINK_LABELS, LIST_LABELS, leadLinks, listsFor, primaryLink, viaLabel, type LeadType } from '@/lib/outreach/rules'
 import type { OutreachLeadRow, OutreachTeamMember } from '@/lib/outreach/types'
+import { countryName } from '@/lib/outreach/database'
 import type { CellEditor } from '@/components/admin/outreach/EditableCell'
 import { ExternalLink, formatCount, LinkIcon, LinkIcons, StatusBadge } from '@/components/admin/outreach/ui'
 
@@ -105,6 +106,9 @@ export function cellValue(lead: OutreachLeadRow, c: LeadColumn): string {
   const raw = c.kind === 'extra' ? lead.extra?.[c.extraKey ?? ''] : (lead as unknown as Record<string, unknown>)[c.id]
   if (raw === null || raw === undefined) {return ''}
   if (c.kind === 'bool') {return raw === true ? 'true' : raw === false ? 'false' : ''}
+  // Stored as the code ("US"), shown and edited as the name; the server
+  // stores a typed name as the code again.
+  if (c.kind === 'country') {return countryName(String(raw))}
   return String(raw)
 }
 
@@ -182,7 +186,7 @@ export function cellEditor(
     case 'bool':
       return { type: 'select', options: [{ value: '', label: 'Unknown' }, { value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }] }
     case 'country':
-      return { type: 'text', suggestions: [...new Set([...ctx.countries, ...COUNTRIES.map((x) => x.name)])].sort() }
+      return { type: 'text', suggestions: [...new Set([...ctx.countries.map(countryName), ...COUNTRIES.map((x) => x.name)])].sort() }
     case 'niche':
       return { type: 'text', suggestions: [...new Set([...ctx.niches, ...NICHES])].sort() }
     case 'email':

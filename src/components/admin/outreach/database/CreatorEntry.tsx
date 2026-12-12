@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Check, Loader2, PanelRight, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  AVAILABILITY, AVAILABILITY_LABELS, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatFollowers, formatMoney,
+  AVAILABILITY, AVAILABILITY_LABELS, countryName, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatFollowers, formatMoney,
   isRateStale, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, platformId, RATE_FORMAT_LABELS, RATE_FORMATS, rateAgeLabel,
   type DbPlatform,
 } from '@/lib/outreach/database'
@@ -188,7 +188,7 @@ export function CreatorEntry({ leadId }: { leadId: string }) {
             ['Platform', lead.platform],
             ['Subscribers', formatFollowers(lead.subscribers)],
             ['Niche', lead.niche],
-            ['Country', lead.country],
+            ['Country', lead.country ? countryName(lead.country) : lead.country],
             ['Email', lead.email],
             ['Avg views', formatFollowers(lead.avg_views)],
           ].map(([k, v]) => (

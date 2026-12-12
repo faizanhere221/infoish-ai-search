@@ -24,6 +24,7 @@ import { EditableCell } from '@/components/admin/outreach/EditableCell'
 import { AutoSplitDialog } from '@/components/admin/outreach/AutoSplitDialog'
 import { ClaimBar } from '@/components/admin/outreach/ClaimBar'
 import { PurgeDialog } from '@/components/admin/outreach/PurgeDialog'
+import { countryName } from '@/lib/outreach/database'
 import {
   BRAND_COLUMNS, CREATOR_COLUMNS, cellDisplay, cellEditor, cellValue, extraColumn, KNOWN_EXTRAS, type LeadColumn,
 } from '@/components/admin/outreach/columns'
@@ -580,7 +581,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
         </select>
         <select value={country} onChange={(e) => setCountry(e.target.value)} className={selectClass} aria-label="Country">
           <option value="">All countries</option>
-          {filterValues.countries.map((c) => <option key={c} value={c}>{c}</option>)}
+          {filterValues.countries.map((c) => <option key={c} value={c}>{countryName(c)}</option>)}
         </select>
         {leadType === 'creator' && (
           <>

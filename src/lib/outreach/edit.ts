@@ -1,4 +1,5 @@
 import { createServerSupabase } from '@/lib/db'
+import { countryCode } from '@/lib/outreach/database'
 import { loadContacts, saveContact } from '@/lib/outreach/contacts'
 import {
   dncKeys, leadKeys, LIST_LABELS, listsFor, previouslyLabel, splitName, STATUS_LABELS, validateLeadUpdates, type LeadKey, type LeadType,
@@ -117,6 +118,9 @@ async function editLeadFields(
     }
   }
   if (Object.keys(values).length === 0) {return { status: 400, body: { error: 'Nothing to update' } }}
+  // Stored as the code (the DB trigger does the same): typing "United
+  // States" over "US" is no change, so the field doesn't become typed.
+  if (typeof values.country === 'string') {values.country = countryCode(values.country) ?? values.country}
 
   const { data: existing, error: loadError } = await supabase
     .from(leadTable(leadType)).select('*').eq('lead_id', leadId).maybeSingle()

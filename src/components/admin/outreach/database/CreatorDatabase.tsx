@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ClipboardCopy, Download,
 import { useEscapeKey } from '@/hooks/useEscapeKey'
 import { cn } from '@/lib/utils'
 import {
-  AVAILABILITY, AVAILABILITY_LABELS, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatFollowers, formatMoney,
+  AVAILABILITY, AVAILABILITY_LABELS, countryName, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatFollowers, formatMoney,
   isRateStale, RATE_FORMAT_LABELS, RATE_FORMATS, rateAgeLabel, shortlistText, type DbPlatform,
 } from '@/lib/outreach/database'
 import { karachiToday, LINK_LABELS, primaryLink } from '@/lib/outreach/rules'
@@ -167,7 +167,7 @@ export function CreatorDatabase() {
 
       <div className="flex flex-wrap items-center gap-2">
         <MultiFilter label="Niche" options={meta.niches} value={list('niche')} onChange={(v) => setParams({ niche: v.join(',') })} />
-        <MultiFilter label="Country" options={meta.countries} value={list('country')} onChange={(v) => setParams({ country: v.join(',') })} />
+        <MultiFilter label="Country" options={meta.countries} labels={Object.fromEntries([...meta.countries, ...list('country')].map((c) => [c, countryName(c)]))} value={list('country')} onChange={(v) => setParams({ country: v.join(',') })} />
         <MultiFilter label="Platform" options={DB_PLATFORMS} labels={DB_PLATFORM_LABELS} value={list('platform')} onChange={(v) => setParams({ platform: v.join(',') })} />
         <MultiFilter label="Format" options={RATE_FORMATS} labels={RATE_FORMAT_LABELS} value={list('format')} onChange={(v) => setParams({ format: v.join(',') })} />
         <MultiFilter label="Availability" options={AVAILABILITY} labels={AVAILABILITY_LABELS} value={list('availability')} onChange={(v) => setParams({ availability: v.join(',') })} />
@@ -260,7 +260,7 @@ export function CreatorDatabase() {
                     <div className="text-xs text-slate-500">{r.all_platforms.map((p) => platformLabel(p) ?? p).join(', ')}</div>
                   </td>
                   <td className="max-w-[160px] truncate px-3 py-2">{r.niche ?? '–'}</td>
-                  <td className="px-3 py-2">{r.country ?? '–'}</td>
+                  <td className="px-3 py-2">{r.country ? countryName(r.country) : '–'}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">{r.cheapest !== null ? formatMoney(r.cheapest, r.rate_currency) : '–'}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">{r.typical !== null ? formatMoney(r.typical, r.rate_currency) : '–'}</td>
                   <td className="px-3 py-2"><AvailabilityBadge value={r.availability} /></td>

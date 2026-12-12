@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Download } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { countryName } from '@/lib/outreach/database'
 import {
   CHANNEL_LABELS, contactedLine, PARTNER_STATUS_LABELS, PARTNER_TYPE_LABELS, contactName, followUpQuickOpen, karachiSlotLabel, leadLinks, mailboxState, viaLabel, withHttps,
   type LeadLink, type Pace,
@@ -31,10 +32,10 @@ interface TodayData {
 function leadLabel(lead: OutreachLeadRow): { title: string; href: string | null; sub: string } {
   if (lead.lead_id.startsWith('C-')) {
     const c = lead as OutreachCreator & { dnc: boolean }
-    return { title: c.name || c.profile_url || '(no name)', href: c.profile_url, sub: [c.niche, c.country, c.subscribers ? `${formatCount(c.subscribers)} subs` : null].filter(Boolean).join(' · ') }
+    return { title: c.name || c.profile_url || '(no name)', href: c.profile_url, sub: [c.niche, c.country ? countryName(c.country) : null, c.subscribers ? `${formatCount(c.subscribers)} subs` : null].filter(Boolean).join(' · ') }
   }
   const b = lead as OutreachBrand & { dnc: boolean }
-  return { title: b.company || b.domain || '(no name)', href: b.website || b.domain, sub: [b.contact_name, b.country, b.score !== null ? `score ${b.score}` : null].filter(Boolean).join(' · ') }
+  return { title: b.company || b.domain || '(no name)', href: b.website || b.domain, sub: [b.contact_name, b.country ? countryName(b.country) : null, b.score !== null ? `score ${b.score}` : null].filter(Boolean).join(' · ') }
 }
 
 function LeadList({ leads, empty }: { leads: OutreachLeadRow[]; empty: string }) {

@@ -14,6 +14,7 @@ import { readJson, useOutreach } from '@/components/admin/outreach/OutreachConte
 import { DuplicateNotice } from '@/components/admin/outreach/LeadForm'
 import { SearchPicker, searchCreators } from '@/components/admin/outreach/ManagedBy'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+import { countryName } from '@/lib/outreach/database'
 
 interface ActivityRow {
   id: string
@@ -341,7 +342,7 @@ export function PartnerPanel({ partnerId, onClose, onSaved }: {
             </div>
 
             {([
-              ['countries', 'Countries covered', COUNTRIES.map((c) => ({ id: c.name, label: c.name }))],
+              ['countries', 'Countries covered', COUNTRIES.map((c) => ({ id: c.code, label: c.name }))],
               ['platforms', 'Platforms', PLATFORMS.map((p) => ({ id: p.id, label: p.name }))],
               ['niches', 'Niches', NICHES.map((n) => ({ id: n, label: n }))],
             ] as const).map(([key, label, options]) => (
@@ -378,7 +379,7 @@ export function PartnerPanel({ partnerId, onClose, onSaved }: {
                       {c.visible
                         ? <Link href={`/admin/outreach/creators?q=${encodeURIComponent(c.lead_id)}`} className="text-violet-300 hover:underline">{c.name ?? c.lead_id}</Link>
                         : <span className="text-slate-300">{c.name ?? c.lead_id}</span>}
-                      <span className="text-xs text-slate-500">{[c.country, c.niche, c.visible ? null : `owner ${ownerName(c.owner_user_id)}`].filter(Boolean).join(' · ')}</span>
+                      <span className="text-xs text-slate-500">{[c.country ? countryName(c.country) : null, c.niche, c.visible ? null : `owner ${ownerName(c.owner_user_id)}`].filter(Boolean).join(' · ')}</span>
                       {!isDeleted && c.visible && (
                         <button type="button" onClick={() => void setLink(c.lead_id, false)} className="ml-auto text-slate-500 hover:text-red-300" aria-label={`Remove ${c.lead_id}`}><X className="h-4 w-4" /></button>
                       )}

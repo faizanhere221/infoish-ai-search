@@ -1625,9 +1625,12 @@ export const PARTNER_TEXT_LIMITS: Record<string, number> = {
 }
 
 export interface PartnerLists {
-  countries: readonly string[] // COUNTRIES names
+  countries: readonly string[] // COUNTRIES codes ("US")
   platforms: readonly string[] // PLATFORMS ids
   niches: readonly string[] // NICHES
+  // Name or short form → code (countryCode() in database.ts), so "United
+  // States" from an agent or an old client is stored as "US".
+  countryCode?: (v: string) => string | null
 }
 
 // Validates a partner create / edit. `partial`: only the keys sent (edit);
@@ -1650,9 +1653,12 @@ export function validatePartnerFields(
       const list = lists[k]
       if (raw === null || raw === undefined) {values[k] = []; continue}
       if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string')) {errors[k] = 'Pick from the list'; continue}
-      const bad = (raw as string[]).filter((v) => !list.includes(v))
+      const picked = k === 'countries' && lists.countryCode
+        ? (raw as string[]).map((v) => lists.countryCode?.(v) ?? v)
+        : (raw as string[])
+      const bad = picked.filter((v) => !list.includes(v))
       if (bad.length > 0) {errors[k] = `Not in the list: ${bad.join(', ')}`; continue}
-      values[k] = list.filter((v) => (raw as string[]).includes(v))
+      values[k] = list.filter((v) => picked.includes(v))
       continue
     }
     if (k === 'type') {

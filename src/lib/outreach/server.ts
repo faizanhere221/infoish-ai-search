@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
+import { countryCode } from '@/lib/outreach/database'
 import {
   ASSIGN_SETTING_KEYS, emailDomain, isInterested, karachiToday, listsFor, staleCutoff, STALE_STATUSES, ytDueCutoff,
   type AssignDefaults, type LeadType,
@@ -411,7 +412,12 @@ export function leadListQuery(
   if (f.owner === 'none') {query = query.is('owner_user_id', null)}
   else if (f.owner) {query = query.eq('owner_user_id', f.owner)}
   if (f.status.length > 0) {query = query.in('status', f.status)}
-  if (f.country) {query = query.ilike('country', f.country)}
+  // Countries are stored as codes: "United States" or "us" filters on "US";
+  // other text ("Unknown (searched USA)") matches as written.
+  if (f.country) {
+    const code = countryCode(f.country)
+    query = code ? query.eq('country', code) : query.ilike('country', f.country)
+  }
   if (f.niche) {query = query.ilike('niche', f.niche)}
   if (f.platform) {query = query.ilike('platform', f.platform)}
   if (f.channel) {query = query.eq('channel', f.channel)}

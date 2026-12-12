@@ -282,16 +282,13 @@ export function classifyYouTubeError(status: number, reason: string | null | und
   return 'error'
 }
 
-// ISO country code from the API → the CRM's country name (COUNTRIES in
-// src/utils/constants.ts); other codes are kept as the code.
-const COUNTRY_NAMES: Record<string, string> = {
-  US: 'United States', CA: 'Canada', GB: 'United Kingdom', AU: 'Australia', DE: 'Germany',
-  NL: 'Netherlands', IN: 'India', PK: 'Pakistan', SG: 'Singapore',
-}
+// The channel's country from the API, stored as the ISO code ("US"), like
+// every country in the CRM (screens show the name, countryName() in
+// database.ts). Anything that is not a two-letter code is dropped.
 export function countryFromCode(code: string | null | undefined): string | null {
   if (!code) {return null}
   const c = code.trim().toUpperCase()
-  return COUNTRY_NAMES[c] ?? (/^[A-Z]{2}$/.test(c) ? c : null)
+  return /^[A-Z]{2}$/.test(c) ? c : null
 }
 
 export function daysSince(iso: string | null | undefined, now: Date = new Date()): number | null {

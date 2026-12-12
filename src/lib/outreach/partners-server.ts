@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { COUNTRIES, NICHES, PLATFORMS } from '@/utils/constants'
 import { partnerDncKeys, partnerKeys, type PartnerLists } from '@/lib/outreach/rules'
+import { countryCode } from '@/lib/outreach/database'
 import { findDncHits, findDuplicates, loadTeam, mapDbError, teamNameMap, type OutreachCaller } from '@/lib/outreach/server'
 import type { CreatorManager, DuplicateMatch, OutreachPartner, OutreachPartnerRow } from '@/lib/outreach/types'
 
@@ -13,9 +14,10 @@ type Supabase = ReturnType<typeof createServerSupabase>
 // one). Delete / restore: super admins only (checked in the routes).
 
 export const PARTNER_LISTS: PartnerLists = {
-  countries: COUNTRIES.map((c) => c.name),
+  countries: COUNTRIES.map((c) => c.code),
   platforms: PLATFORMS.map((p) => p.id),
   niches: NICHES,
+  countryCode,
 }
 
 export const partnerNotFound = () => NextResponse.json({ error: 'Partner not found' }, { status: 404 })

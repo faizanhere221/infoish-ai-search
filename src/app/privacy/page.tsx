@@ -185,7 +185,7 @@ export default function PrivacyPolicy() {
               <li><strong>Sharing:</strong> we never sell your details or share them with other companies for their own marketing.</li>
               <li><strong>Opt out:</strong> reply to our email and ask us to stop. We stop contacting you.</li>
               <li><strong>Deletion:</strong> email hello@infoishai.com and we delete your details.</li>
-              <li><strong>How long we keep it:</strong> up to 12 months after our last contact with you, then we delete it. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you. If you are an agency, talent manager or connector we work with, we also keep your phone or WhatsApp number, the countries and creators you cover, and our agreed terms, for as long as our partnership is active or paused, then up to 12 months after our last contact.</li>
+              <li><strong>How long we keep it:</strong> we remove your details 12 months after our last contact with you, and delete them permanently 30 days after that. If we are in an active conversation with your company, we keep the details of the people we talk to there for as long as the conversation continues. If you are an agency, talent manager or connector we work with, we keep your details, including your phone or WhatsApp number, the countries and creators you cover and our agreed terms, for as long as our partnership is active. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you.</li>
             </ul>
           </section>
 
@@ -207,7 +207,7 @@ export default function PrivacyPolicy() {
               <li><strong>Account and deal data:</strong> as long as your account is active, plus a reasonable period afterward for legal, accounting, and dispute needs. You are free to request deletion of your account and personal data at any time (see &quot;Your Rights&quot; below).</li>
               <li><strong>Payment records on managed deals:</strong> as long as accounting and tax law requires.</li>
               <li><strong>YouTube API data:</strong> refreshed or deleted within 30 days (see &quot;YouTube API Services&quot;).</li>
-              <li><strong>Outreach contacts:</strong> up to 12 months after our last contact (see &quot;Outreach Contacts&quot;).</li>
+              <li><strong>Outreach contacts:</strong> removed 12 months after our last contact and deleted permanently 30 days later. We keep them while a conversation or partnership is active (see &quot;Outreach Contacts&quot;).</li>
             </ul>
           </section>
 
