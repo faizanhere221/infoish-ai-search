@@ -73,7 +73,11 @@ export function mergeExtracted(list: Extracted[]): Extracted | null {
 // One person offering several accounts, or a celebrity / fictional name.
 export function personaReason(ex: Extracted): string | null {
   if (ex.manager.is_manager) {return null}
-  const accounts = new Set(ex.accounts_offered.map((a) => a.toLowerCase().replace(/^@/, '')))
+  // "@Grow_withAI", "x.com/Grow_withAI" and "https://x.com/grow_withai" are one account.
+  const handle = (a: string) => a.toLowerCase().trim()
+    .replace(/^https?:\/\//, '').replace(/^(www\.)?(x|twitter|instagram|tiktok|youtube|linkedin)\.com\/(in\/)?/, '')
+    .replace(/^@/, '').replace(/\s*\(.*\)\s*$/, '').replace(/[/?#].*$/, '')
+  const accounts = new Set(ex.accounts_offered.map(handle).filter(Boolean))
   if (accounts.size >= 2) {return `offers ${accounts.size} accounts (${[...accounts].slice(0, 4).join(', ')})`}
   if (ex.persona_name) {return ex.persona_reason ?? 'the name looks like a celebrity or fictional name'}
   return null
@@ -144,11 +148,13 @@ export interface CheckOptions {
   askedBudget: boolean
 }
 
+// Any first-person future is a commitment ("I'll come back to you", "we will
+// reach out", "I will note it on your profile"): a draft says what is true
+// now, and anything to promise goes to Faizan as needs_faizan.
 const PROMISE_RES = [
-  /\b(?:we|i)(?:'ll| will| are going to| am going to)\s+(?:look into|look at|add|build|change|launch|book|confirm|guarantee|make sure|have)\b/i,
-  /\b(?:we|i)(?:'ll| will)\s+(?:send|share|give) you (?:the |a )?(?:brief|date|launch date|start date|booking)\b/i,
+  /\b(?:we|i)(?:['’]ll| will| shall| am going to| are going to|['’]m going to|['’]re going to)\b/i,
   /\bguarantee/i,
-  /\byou(?:'re| are) (?:booked|confirmed|selected|in)\b/i,
+  /\byou(?:['’]re| are) (?:booked|confirmed|selected)\b/i,
 ]
 
 // Problems with a draft body (signature already stripped). Empty = passes.

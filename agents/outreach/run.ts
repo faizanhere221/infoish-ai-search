@@ -999,6 +999,7 @@ async function main() {
       'Write only the reply text and end with a sign-off line such as "Best,". Never write a name, title, company line or signature: the runner adds it for the mailbox.',
       `Never use these words: ${opts.banned.join(', ')}. Negative contractions (can't, won't, don't) are fine. No em dashes.`,
       'Never promise anything for Infoishai: no product changes, bookings, campaigns, launch or start dates. If a full answer needs a promise or a fact you do not have (a date, a brand decision), write the rest, leave that part out, and put the question for Faizan in needs_faizan.',
+      'Never write what you or we will do later: no "I\'ll", "I will", "we\'ll", "we will" or "going to", not even "I\'ll come back to you" or "we\'ll be in touch". Say what is true now ("Thanks, I have your rates.") and ask your questions.',
       opts.creator && !opts.openBrief ? 'Never use the word "campaign": this creator is not linked to an open brief. Talk about paid deals with tech and AI brands instead.' : '',
       o.kind === 'creator' ? (feeLine ? 'Do not write about fees: the runner adds the fee line itself.' : 'Do not mention fees: our earlier email already covered them.') : '',
       o.kind === 'closing' ? 'Do not mention fees.' : '',
