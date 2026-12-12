@@ -7,6 +7,8 @@
 // Options: --mailbox <address>  --limit <n>  --no-llm (dry run without model calls)
 //          --list (dry run: print each message's key and a preview, then stop)
 //          --pick <key,key,...> (dry run: only these messages, keys from --list)
+//          --start-from 2026-12-12 (live run: folders with no saved cursor start at
+//                                   00:00 PKT that day; older mail is never read)
 // Dates are Pakistan time on the server receipt time: --since 2026-12-09
 // starts 00:00 PKT on 9 Dec; --until is the first day NOT read.
 
@@ -21,7 +23,7 @@ import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
 import { bannedWords, checkDraft, dbPayload, feeAlreadySaid, finishDraft, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
-import { classifySchema, draftSchema, extractSchema, lessonSchema, type Classified, type Draft, type Extracted } from './schemas.ts'
+import { classifySchema, draftSchema, extractSchema, lessonSchema, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
@@ -33,6 +35,7 @@ interface Args {
   limit: number | null
   noLlm: boolean
   list: boolean
+  startFrom: Date | null
   pick: string[] | null
 }
 
@@ -48,12 +51,13 @@ const DAY_MS = 86_400_000
 const pkt = (iso: string | null | undefined) => (iso ? `${new Date(new Date(iso).getTime() + 5 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} PKT` : '?')
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { dryRun: false, since: null, until: null, mailbox: null, limit: null, noLlm: false, list: false, pick: null }
+  const a: Args = { dryRun: false, since: null, until: null, mailbox: null, limit: null, noLlm: false, list: false, pick: null, startFrom: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     if (k === '--dry-run') {a.dryRun = true}
     else if (k === '--no-llm') {a.noLlm = true}
     else if (k === '--list') {a.list = true}
+    else if (k === '--start-from') {a.startFrom = parseDay(argv[++i], k)}
     else if (k === '--pick') {a.pick = (argv[++i] ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)}
     else if (k === '--since') {a.since = parseDay(argv[++i], k)}
     else if (k === '--until') {a.until = parseDay(argv[++i], k)}
@@ -64,6 +68,7 @@ function parseArgs(argv: string[]): Args {
   if ((a.since || a.until) && !a.dryRun) {throw new Error('--since / --until are for dry runs; live runs read from the saved cursor')}
   if (a.noLlm && !a.dryRun) {throw new Error('--no-llm is for dry runs only')}
   if ((a.list || a.pick) && !a.dryRun) {throw new Error('--list / --pick are for dry runs only')}
+  if (a.startFrom && a.dryRun) {throw new Error('--start-from is for live runs (dry runs use --since / --until)')}
   if (a.pick && a.pick.length === 0) {throw new Error('--pick needs keys from --list, comma separated')}
   if (a.dryRun && !a.since) {throw new Error('A dry run needs --since (and usually --until)')}
   return a
@@ -328,6 +333,7 @@ async function main() {
             cursor: dry ? undefined : cursorOut.mailboxes[box.id] ?? undefined,
             limit: room,
             firstRunDays: config.caps.first_run_days,
+            firstRunFrom: dry ? undefined : args.startFrom ?? undefined,
             maxChars: config.caps.max_message_chars,
             maxImages: config.caps.max_images_per_reply,
             maxPdfs: config.caps.max_pdfs_per_reply,
@@ -636,9 +642,16 @@ async function main() {
       const media = m.images.filter((i) => i.base64).map((i) => ({ media_type: i.content_type, data: i.base64 as string }))
       const notes: string[] = []
       let pdfCount = 0
+      // The API takes 32 MB per request: base64 media stays under 28 MB.
+      const MEDIA_BUDGET = 28_000_000
+      let used = media.reduce((n, x) => n + x.data.length, 0)
+      const fits = (b64: string) => used + b64.length <= MEDIA_BUDGET
       for (const p of m.pdfs) {
-        if (p.base64) {
-          media.push({ media_type: 'application/pdf', data: p.base64 }); pdfCount++
+        if (p.base64 && !fits(p.base64)) {
+          unread.push(`${p.filename} (attached PDF, too much media in one message)`)
+          notes.push(`Attached PDF ${p.filename}: not included (request size).`)
+        } else if (p.base64) {
+          media.push({ media_type: 'application/pdf', data: p.base64 }); pdfCount++; used += p.base64.length
           notes.push(`Attached PDF ${p.filename}: included below.`)
         } else {
           unread.push(`${p.filename} (attached PDF over ${Math.round(config.caps.max_pdf_bytes / 1_000_000)} MB)`)
@@ -649,8 +662,11 @@ async function main() {
       for (const link of pdfLinks(m.text)) {
         if (pdfCount >= config.caps.max_pdfs_per_reply) {unread.push(link); continue}
         const r = await fetchPdf(link, config.caps.max_pdf_bytes)
-        if (r.ok) {
-          media.push({ media_type: 'application/pdf', data: r.data }); pdfCount++; readLinks.add(link)
+        if (r.ok && !fits(r.data)) {
+          unread.push(link)
+          notes.push(`Linked PDF ${link}: not included (request size).`)
+        } else if (r.ok) {
+          media.push({ media_type: 'application/pdf', data: r.data }); pdfCount++; readLinks.add(link); used += r.data.length
           notes.push(`Linked PDF ${link}: downloaded, included below.`)
         } else {
           unread.push(link)
@@ -782,6 +798,7 @@ async function main() {
       openBrief: false, // Phase 1: no creator lead is linked to an open brief
       askedPayment: asked.has('payment_method') || asked.has('payment_timing'),
       askedBudget: asked.has('budget'),
+      playbook,
     }
     const feeLine = o.kind === 'creator' && !opts.feeSaid
     const prompt = draftPrompt(o, opts, feeLine)
@@ -797,20 +814,21 @@ async function main() {
       if (problems.length) {counts.writing_failed++}
     }
     const text = finishDraft(stripSignature(d.body), signatureFor(config, o.mailbox), config.signatures.company_line, feeLine)
-    return { text, needs: d.needs_faizan?.trim() || null, note: d.note_for_reviewer, problems, redrafted }
+    const needs = d.open_point ? `${OPEN_POINT_LABELS[d.open_point.topic]}: ${d.open_point.question.trim()}` : null
+    return { text, needs, note: d.note_for_reviewer, problems, redrafted }
   }
 
   // A draft needing a promise goes to Faizan as a question (draft attached).
   async function proposeDraft(d: WrittenDraft, o: { who: string; base: Base; context: Record<string, unknown>; dedupe: string; priority: 'normal' | 'urgent'; extraNote?: string; lead?: string }) {
     const note = [
-      d.needs ? `Needs your answer before this goes out: ${d.needs}` : '',
+      d.needs ? `Open point for you (${d.needs}). The rest of the reply is drafted.` : '',
       o.lead ?? '',
       d.note ?? '',
       d.problems.length ? `Writing check still failing after a redraft: ${d.problems.join('; ')}.` : '',
       o.extraNote?.trim() ?? '',
     ].filter(Boolean).join(' ')
     await propose({
-      summary: `${d.needs ? 'question (needs a promise) with draft' : 'reply draft'} to ${o.who}${d.problems.length ? ' [writing check failed]' : ''}`,
+      summary: `${d.needs ? 'question with draft' : 'reply draft'} to ${o.who}${d.problems.length ? ' [writing check failed]' : ''}`,
       item: { ...o.base, type: d.needs ? 'question' : 'reply', priority: o.priority, subject: o.base.subject, draft: d.text, note: note || null, context: o.context, payload: {}, dedupe_key: o.dedupe },
     })
   }
@@ -904,7 +922,7 @@ async function main() {
           const mailbox = typeof ctxIn.mailbox === 'string' ? ctxIn.mailbox : ''
           const isCreator = a.lead_type === 'creator'
           const feeSaid = feeAlreadySaid(thread.slice(0, -1).map((t) => t.text).join('\n'))
-          const opts: CheckOptions = { banned, feeSaid, creator: isCreator, openBrief: false, askedPayment: false, askedBudget: false }
+          const opts: CheckOptions = { banned, feeSaid, creator: isCreator, openBrief: false, askedPayment: false, askedBudget: false, playbook }
           const prompt = [
             'Rewrite this reply draft. The reviewer sent it back with a note; follow the note exactly.',
             `Reviewer note: ${a.decision_note ?? ''}`,
@@ -922,10 +940,10 @@ async function main() {
           await propose({
             summary: `redraft of ${a.id}`,
             item: {
-              type: d.needs_faizan ? 'question' : 'reply', priority: a.priority === 'urgent' ? 'urgent' : 'normal',
+              type: d.open_point ? 'question' : 'reply', priority: a.priority === 'urgent' ? 'urgent' : 'normal',
               lead_type: (a.lead_type as ApprovalInput['lead_type']) ?? null, lead_id: a.lead_id, contact_id: a.contact_id,
               mailbox_id: a.mailbox_id, thread_ref: a.thread_ref, subject: a.subject, draft: text,
-              note: [d.needs_faizan ? `Needs your answer: ${d.needs_faizan}` : '', d.note_for_reviewer ?? '', problems.length ? `Writing check still failing: ${problems.join('; ')}.` : ''].filter(Boolean).join(' ') || null,
+              note: [d.open_point ? `Open point for you (${OPEN_POINT_LABELS[d.open_point.topic]}): ${d.open_point.question}` : '', d.note_for_reviewer ?? '', problems.length ? `Writing check still failing: ${problems.join('; ')}.` : ''].filter(Boolean).join(' ') || null,
               context: { ...ctxIn, redo_of: a.id }, payload: {}, dedupe_key: `outreach:redo:${a.id}`,
             },
           })
@@ -998,8 +1016,9 @@ async function main() {
     const rules = [
       'Write only the reply text and end with a sign-off line such as "Best,". Never write a name, title, company line or signature: the runner adds it for the mailbox.',
       `Never use these words: ${opts.banned.join(', ')}. Negative contractions (can't, won't, don't) are fine. No em dashes.`,
-      'Never promise anything for Infoishai: no product changes, bookings, campaigns, launch or start dates. If a full answer needs a promise or a fact you do not have (a date, a brand decision), write the rest, leave that part out, and put the question for Faizan in needs_faizan.',
-      'Never write what you or we will do later: no "I\'ll", "I will", "we\'ll", "we will" or "going to", not even "I\'ll come back to you" or "we\'ll be in touch". Say what is true now ("Thanks, I have your rates.") and ask your questions.',
+      'Never commit Infoishai to bookings or selection, dates or deadlines, prices or budgets, payments, product or platform changes, or name a brand. Ordinary follow-ups ("I\'ll come back to you", "we\'ll be in touch") are fine.',
+      'Never state what brands want, ask for or usually do, unless the playbook says that exact thing.',
+      'open_point: only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity, usage rights). Still draft everything else and leave just that point out. For anything else, answer or ask in the draft and set open_point to null.',
       opts.creator && !opts.openBrief ? 'Never use the word "campaign": this creator is not linked to an open brief. Talk about paid deals with tech and AI brands instead.' : '',
       o.kind === 'creator' ? (feeLine ? 'Do not write about fees: the runner adds the fee line itself.' : 'Do not mention fees: our earlier email already covered them.') : '',
       o.kind === 'closing' ? 'Do not mention fees.' : '',

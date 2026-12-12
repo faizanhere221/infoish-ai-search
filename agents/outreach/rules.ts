@@ -146,16 +146,32 @@ export interface CheckOptions {
   openBrief: boolean
   askedPayment: boolean
   askedBudget: boolean
+  playbook: string // market claims are allowed only when the playbook makes the same point
 }
 
-// Any first-person future is a commitment ("I'll come back to you", "we will
-// reach out", "I will note it on your profile"): a draft says what is true
-// now, and anything to promise goes to Faizan as needs_faizan.
-const PROMISE_RES = [
-  /\b(?:we|i)(?:['’]ll| will| shall| am going to| are going to|['’]m going to|['’]re going to)\b/i,
-  /\bguarantee/i,
-  /\byou(?:['’]re| are) (?:booked|confirmed|selected)\b/i,
+// Commitments a draft must never make: bookings or selection, dates and
+// deadlines, prices / budgets, payments, product or platform changes,
+// naming brands. Ordinary follow-ups ("I'll come back to you", "we'll be in
+// touch") are fine.
+const WILL = String.raw`\b(?:we|i)(?:['’]ll| will| shall| am going to| are going to|['’]m going to|['’]re going to| can)\b`
+const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec'
+const PROMISE_RULES: { what: string; re: RegExp }[] = [
+  { what: 'booking or selection', re: new RegExp(`${WILL}[^.?!\\n]{0,40}\\b(?:book|select|pick|choose|shortlist|hire|put you forward|get you (?:a |the )?(?:deal|booking|spot|slot))`, 'i') },
+  { what: 'booking or selection', re: /\byou(?:['’]re| are|['’]ll be| will be) (?:booked|confirmed|selected|shortlisted|chosen|in)\b/i },
+  { what: 'guarantee', re: /\bguarantee/i },
+  { what: 'date or deadline', re: new RegExp(`${WILL}[^.?!\\n]{0,60}\\b(?:by|before|on|within|next) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next week|the end of|end of|${MONTHS}|\\d)`, 'i') },
+  { what: 'date or deadline', re: new RegExp(`\\b(?:launch(?:es)?|starts?|goes live|kicks? off|runs?)\\b[^.?!\\n]{0,30}\\b(?:on|in|by) (?:${MONTHS}|next week|next month|\\d)`, 'i') },
+  { what: 'price or budget', re: new RegExp(`${WILL}[^.?!\\n]{0,40}\\b(?:pay|offer you|match your rate|cover|meet your rate)\\b`, 'i') },
+  { what: 'price or budget', re: /\b(?:the |our |their )?(?:budget|rate|fee|price) (?:is|will be|would be|of) (?:about |around )?[$€£]?\d/i },
+  { what: 'payment', re: /\byou(?:['’]ll| will) (?:be paid|get paid|receive (?:the |your )?(?:payment|money|fee))/i },
+  { what: 'product or platform change', re: new RegExp(`${WILL}[^.?!\\n]{0,20}\\b(?:look (?:at|into) )?(?:add|adding|build|building|change|changing|launch|fix|support)\\b[^.?!\\n]{0,30}\\b(?:option|feature|list|platform|country|countries|field|dropdown|site|app)`, 'i') },
+  // Case-sensitive so the capital of a brand name counts; the subject is spelled out.
+  { what: 'naming a brand', re: /\b(?:[Ww]e|I)(?:['’]ll| will| can| am going to| are going to)\b[^.?!\n]{0,20}\b(?:introduce|connect|send|pitch) you (?:to|with) (?!the\b|a\b|an\b|our\b|brands?\b)[A-Z][a-zA-Z]/ },
 ]
+
+// Claims about what brands want, ask for or usually do. Allowed only when
+// the playbook makes the same point (the verb and the next words appear in it).
+const MARKET_RE = /\b(?:brands?|clients?|sponsors?|advertisers?|companies)\b[^.?!\n]{0,40}?\b(want|wants|look for|looks for|look at|looks at|looking for|ask for|asks for|ask about|often|usually|typically|tend to|prefer|prefers|care|cares|need|needs|expect|expects|judge|judges|value|values|focus on|focuses on)\b([^.?!\n]{0,40})/i
 
 // Problems with a draft body (signature already stripped). Empty = passes.
 export function checkDraft(body: string, o: CheckOptions): string[] {
@@ -177,11 +193,27 @@ export function checkDraft(body: string, o: CheckOptions): string[] {
   }
   if (!o.askedPayment && /\b(wise|payoneer|paypal|bank transfer|business days|paid within|payout)\b/i.test(body)) {problems.push('mentions payment method or timing (they did not ask)')}
   if (!o.askedBudget && /\bbudgets?\b/i.test(body)) {problems.push('mentions a budget (they did not ask)')}
-  for (const re of PROMISE_RES) {
-    const m = body.match(re)
-    if (m) {problems.push(`promise: "${m[0]}"`); break}
+  for (const r of PROMISE_RULES) {
+    const m = body.match(r.re)
+    if (m) {problems.push(`promise (${r.what}): "${m[0].trim()}"`); break}
   }
+  const claim = marketClaim(body, o.playbook)
+  if (claim) {problems.push(`market claim not in the playbook: "${claim}"`)}
   return problems
+}
+
+// The first sentence claiming what brands want or do that the playbook
+// does not back, or null.
+export function marketClaim(body: string, playbook: string): string | null {
+  const book = playbook.toLowerCase().replace(/\s+/g, ' ')
+  for (const sentence of body.split(/(?<=[.?!])\s+|\n+/)) {
+    const m = sentence.match(MARKET_RE)
+    if (!m) {continue}
+    const words = `${m[1]}${m[2]}`.toLowerCase().replace(/[^a-z0-9%' ]+/g, ' ').trim().split(/\s+/).slice(0, 4).join(' ')
+    if (words && book.includes(words)) {continue}
+    return sentence.trim().slice(0, 160)
+  }
+  return null
 }
 
 // ─── Signature ───────────────────────────────────────────────────────────────

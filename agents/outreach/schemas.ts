@@ -69,10 +69,24 @@ export const extractSchema = z.object({
 })
 export type Extracted = z.infer<typeof extractSchema>
 
+// What only Faizan can answer. Anything else is answered (or asked) in the
+// draft itself; 'none' means the draft is complete.
+export const OPEN_POINT_TOPICS = [
+  'pricing', 'dates', 'brand_details', 'deliverable_scope', 'legal', 'payment', 'exclusivity', 'usage_rights',
+] as const
+export const OPEN_POINT_LABELS: Record<(typeof OPEN_POINT_TOPICS)[number], string> = {
+  pricing: 'pricing or rates to offer', dates: 'launch or campaign dates', brand_details: 'brand details',
+  deliverable_scope: 'deliverable scope a brand must decide', legal: 'legal terms', payment: 'payment',
+  exclusivity: 'exclusivity', usage_rights: 'usage rights',
+}
+
 export const draftSchema = z.object({
   body: z.string().describe('The reply text, ending with a sign-off line such as "Best,". No name, title or company line.'),
-  needs_faizan: z.string().nullable().describe('A question for Faizan when a full answer would need a promise (dates, bookings, product changes, campaign details), else null'),
-  note_for_reviewer: z.string().nullable(),
+  open_point: z.object({
+    topic: z.enum(OPEN_POINT_TOPICS),
+    question: z.string().describe('The question for Faizan, one or two sentences'),
+  }).nullable().describe('Only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity, usage rights). Draft the rest of the reply anyway. Else null.'),
+  note_for_reviewer: z.string().nullable().describe('One or two short sentences, or null'),
 })
 export type Draft = z.infer<typeof draftSchema>
 

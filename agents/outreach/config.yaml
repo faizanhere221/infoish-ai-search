@@ -16,7 +16,7 @@ caps:
   max_message_chars: 12000     # body text sent to the model per message
   max_images_per_reply: 3      # screenshots (rate cards, analytics) per message
   max_pdfs_per_reply: 2        # attached PDFs (rate cards, media kits) per message
-  max_pdf_bytes: 5000000       # attached or linked PDF, 5 MB
+  max_pdf_bytes: 20000000      # attached or linked PDF, 20 MB
 
 # Read-only (EXAMINE + BODY.PEEK). \Junk = the server's Junk/Spam folder.
 folders:

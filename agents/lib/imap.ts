@@ -66,6 +66,7 @@ export interface FetchWindow {
   receivedBefore?: Date
   limit: number
   firstRunDays: number // no cursor yet: read the last N days
+  firstRunFrom?: Date // no cursor yet: read only mail received from this time (live runs, --start-from)
   maxChars: number
   maxImages: number
   maxPdfs: number
@@ -263,23 +264,29 @@ export async function fetchMailbox(
           // "n:*" always returns the last message even when n is past it.
           uids = (found || []).filter((u) => u > prev.last_uid)
         } else {
-          // No cursor (first run, or the server reset UIDs): the last N days.
-          const since = new Date(Date.now() - win.firstRunDays * 86_400_000)
+          // No cursor (first run, or the server reset UIDs): from --start-from
+          // (a day earlier for IMAP's whole days, then the exact time below),
+          // else the last N days.
+          const since = win.firstRunFrom
+            ? new Date(win.firstRunFrom.getTime() - 86_400_000)
+            : new Date(Date.now() - win.firstRunDays * 86_400_000)
           const found = await client.search({ since }, { uid: true })
           uids = found || []
         }
         uids.sort((a, b) => a - b)
+        const startFrom = !win.since && !win.before && !(prev && prev.uidvalidity === uidvalidity) ? win.firstRunFrom : undefined
+        const receivedFrom = win.receivedFrom ?? startFrom
         // Exact window: read only the receipt times first, then keep the
         // messages inside it (before the cap, so outside ones never use it).
         const receivedAt = new Map<number, Date>()
-        if (uids.length && (win.receivedFrom || win.receivedBefore)) {
+        if (uids.length && (receivedFrom || win.receivedBefore)) {
           for await (const msg of client.fetch(uids.join(","), { uid: true, internalDate: true }, { uid: true })) {
             if (msg.internalDate instanceof Date) {receivedAt.set(msg.uid, msg.internalDate)}
           }
           uids = uids.filter((u) => {
             const at = receivedAt.get(u)
             if (!at) {return true}
-            return (!win.receivedFrom || at >= win.receivedFrom) && (!win.receivedBefore || at < win.receivedBefore)
+            return (!receivedFrom || at >= receivedFrom) && (!win.receivedBefore || at < win.receivedBefore)
           })
         }
         const room = win.limit - messages.length
@@ -352,6 +359,9 @@ export async function fetchMailbox(
             })
           }
         }
+        // --start-from with nothing read past it: start after the newest
+        // message in the folder, so older mail is never read later.
+        if (startFrom && !more && typeof box.uidNext === 'number') {lastUid = Math.max(lastUid, box.uidNext - 1)}
         if (!win.since && !win.before) {cursor[path] = { uidvalidity, last_uid: lastUid }}
       } finally {
         lock.release()

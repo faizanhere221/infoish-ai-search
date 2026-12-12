@@ -25,9 +25,9 @@ npm run outreach                                                 # live run: app
 npm run typecheck
 ```
 
-Model input: the email text, up to `max_images_per_reply` images, up to `max_pdfs_per_reply` attached PDFs, and PDFs linked directly in the email (https, public host, `%PDF` file, at most `max_pdf_bytes`); anything else unread is listed so the draft asks for the details. `outreach/rules.ts` holds the draft check, signature and merge rules; `outreach/schemas.ts` the model outputs.
+Model input: the email text, up to `max_images_per_reply` images, up to `max_pdfs_per_reply` attached PDFs, and PDFs linked directly in the email (https, public host, `%PDF` file, at most `max_pdf_bytes`, 20 MB; media in one request stays under 28 MB); anything else unread is listed so the draft asks for the details. `outreach/rules.ts` holds the draft check, signature and merge rules; `outreach/schemas.ts` the model outputs.
 
-Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages), `--list` (dry run: print each message's 8-character key, sender, subject, first lines, attachments and thread match, then stop; no model calls), `--pick <key,key,...>` (dry run: only those messages from the window). Dates are Pakistan time on the server receipt time: `--since 2026-12-09` starts at 00:00 PKT on 9 December, and `--until` is the first day not read. A live run reads new mail after the saved cursor (the first run: the last `first_run_days` days), at most `max_replies_per_run` (50) messages.
+Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages), `--start-from <YYYY-MM-DD>` (live run: a folder with no saved cursor starts at 00:00 PKT that day, and its cursor is saved even when nothing is new), `--list` (dry run: print each message's 8-character key, sender, subject, first lines, attachments and thread match, then stop; no model calls), `--pick <key,key,...>` (dry run: only those messages from the window). Dates are Pakistan time on the server receipt time: `--since 2026-12-09` starts at 00:00 PKT on 9 December, and `--until` is the first day not read. A live run reads new mail after the saved cursor (the first run: the last `first_run_days` days), at most `max_replies_per_run` (50) messages.
 
 ### Cost
 
