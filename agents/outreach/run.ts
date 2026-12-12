@@ -5,7 +5,8 @@
 //   npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11
 //                                         dry run: reads mail + CRM, writes nothing
 // Options: --mailbox <address>  --limit <n>  --no-llm (dry run without model calls)
-// --until is the first day NOT read (IMAP BEFORE).
+// Dates are Pakistan time on the server receipt time: --since 2026-12-09
+// starts 00:00 PKT on 9 Dec; --until is the first day NOT read.
 
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -28,12 +29,16 @@ interface Args {
   noLlm: boolean
 }
 
+// A day in Pakistan time: 00:00 PKT (UTC+5, no DST) on that date.
 function parseDay(v: string | undefined, flag: string): Date {
-  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`))) {
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00+05:00`))) {
     throw new Error(`${flag} needs a date like 2026-12-09`)
   }
-  return new Date(`${v}T00:00:00Z`)
+  return new Date(`${v}T00:00:00+05:00`)
 }
+const DAY_MS = 86_400_000
+// "2026-12-09 05:28 PKT" from an ISO time.
+const pkt = (iso: string | null | undefined) => (iso ? `${new Date(new Date(iso).getTime() + 5 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} PKT` : '?')
 
 function parseArgs(argv: string[]): Args {
   const a: Args = { dryRun: false, since: null, until: null, mailbox: null, limit: null, noLlm: false }
@@ -318,8 +323,12 @@ async function main() {
           { host: imapHost, port: imapPort, password },
           config.folders,
           {
-            since: dry ? args.since ?? undefined : undefined,
-            before: dry ? args.until ?? undefined : undefined,
+            // One extra day each side for IMAP (whole days in the server's
+            // time zone), then the exact PKT window on the receipt time.
+            since: dry && args.since ? new Date(args.since.getTime() - DAY_MS) : undefined,
+            before: dry && args.until ? new Date(args.until.getTime() + DAY_MS) : undefined,
+            receivedFrom: dry ? args.since ?? undefined : undefined,
+            receivedBefore: dry ? args.until ?? undefined : undefined,
             cursor: dry ? undefined : cursorOut.mailboxes[box.id] ?? undefined,
             limit: room,
             firstRunDays: config.caps.first_run_days,
@@ -339,7 +348,7 @@ async function main() {
     }
 
     // Process oldest first; a failed message holds its folder's cursor back.
-    messages.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''))
+    messages.sort((a, b) => (a.received_at ?? a.date ?? '').localeCompare(b.received_at ?? b.date ?? ''))
     const failedUids = new Map<string, number>() // mailbox_id|folder -> lowest failed uid
     for (const m of messages) {
       counts.read++
@@ -396,9 +405,9 @@ async function main() {
     if (match) {counts.matched++} else {counts.unmatched++}
     const kind = !match ? 'none' : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
     counts.match_kinds[kind] = (counts.match_kinds[kind] ?? 0) + 1
-    if (!match) {counts.unmatched_senders.push({ mailbox: m.mailbox, from: m.from_address, subject: m.subject, date: m.date })}
+    if (!match) {counts.unmatched_senders.push({ mailbox: m.mailbox, from: m.from_address, subject: m.subject, date: m.received_at ?? m.date })}
     const stop = stopLine(m)
-    if (stop) {counts.stop_hits.push({ mailbox: m.mailbox, from: m.from_address, date: m.date, line: stop })}
+    if (stop) {counts.stop_hits.push({ mailbox: m.mailbox, from: m.from_address, date: m.received_at ?? m.date, line: stop })}
 
     // Category: deterministic rules first, then the model.
     let c: Classified
@@ -445,7 +454,7 @@ async function main() {
     })
     const dk = (type: string) => `outreach:${key}:${type}`
     const who = match ? `${match.lead_id}${match.contact?.name ? ` (${match.contact.name})` : ''}` : (m.from_address ?? 'unknown sender')
-    console.log(`\n${m.date?.slice(0, 16) ?? '?'}  ${m.mailbox} [${m.folder}]  from ${m.from_address}  "${(m.subject ?? '').slice(0, 70)}"`)
+    console.log(`\n${pkt(m.received_at ?? m.date)}  ${m.mailbox} [${m.folder}]  from ${m.from_address}  "${(m.subject ?? '').slice(0, 70)}"`)
     console.log(`  match: ${match ? `${match.lead_type} ${who} via ${match.via}, status ${match.contact?.status ?? match.lead?.status ?? '?'}` : 'none'}  ->  ${c.category} (${c.confidence}) ${c.summary}`)
 
     // A brand matched by its domain, from someone who is not a contact yet:
@@ -459,7 +468,8 @@ async function main() {
         title: c.signature_title?.trim() || g.title,
         email: m.from_address,
         source: `Agent 5, reply to ${m.mailbox}`.slice(0, 255),
-        notes: `Added from a reply on ${(m.date ?? '').slice(0, 10)}. Role tag: unknown.`,
+        role_tag: 'unknown',
+        notes: `Added from a reply on ${(m.received_at ?? m.date ?? '').slice(0, 10)}.`,
       }
     })() : null
     const contactPart = (contactId: string | null) => (newContact ? { contact_id: null, new_contact: newContact } : { contact_id: contactId })
@@ -834,9 +844,9 @@ function printPlan(planned: Planned[], counts: Record<string, unknown>, cost: nu
   const mk = c.match_kinds
   console.log(`\nMatches: creator ${mk.creator ?? 0}, brand contact ${mk.brand_contact ?? 0}, brand by domain ${mk.brand_domain ?? 0}, partner ${mk.partner ?? 0}, no match ${mk.none ?? 0}`)
   console.log(`\nSTOP matches (${c.stop_hits.length}):`)
-  for (const h of c.stop_hits) {console.log(`  ${h.date?.slice(0, 16) ?? '?'}  ${h.from ?? '?'} -> ${h.mailbox}: "${h.line.slice(0, 160)}"`)}
+  for (const h of c.stop_hits) {console.log(`  ${pkt(h.date)}  ${h.from ?? '?'} -> ${h.mailbox}: "${h.line.slice(0, 160)}"`)}
   console.log(`\nUnmatched senders (${c.unmatched_senders.length}):`)
-  for (const u of c.unmatched_senders) {console.log(`  ${u.date?.slice(0, 16) ?? '?'}  ${u.from ?? '?'} -> ${u.mailbox}  "${(u.subject ?? '').slice(0, 80)}"`)}
+  for (const u of c.unmatched_senders) {console.log(`  ${pkt(u.date)}  ${u.from ?? '?'} -> ${u.mailbox}  "${(u.subject ?? '').slice(0, 80)}"`)}
   const order = { opt_out: 0, urgent: 1, normal: 2 } as const
   const sorted = [...planned].sort((a, b) => order[a.item.priority ?? 'normal'] - order[b.item.priority ?? 'normal'])
   console.log(`\n${dry ? 'Would add' : 'Proposed'} ${planned.length} approval item(s):`)

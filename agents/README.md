@@ -25,7 +25,7 @@ npm run outreach                                                 # live run: app
 npm run typecheck
 ```
 
-Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages). `--until` is the first day not read. A live run reads new mail after the saved cursor (the first run: the last `first_run_days` days), at most `max_replies_per_run` (50) messages.
+Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages). Dates are Pakistan time on the server receipt time: `--since 2026-12-09` starts at 00:00 PKT on 9 December, and `--until` is the first day not read. A live run reads new mail after the saved cursor (the first run: the last `first_run_days` days), at most `max_replies_per_run` (50) messages.
 
 ### Cost
 

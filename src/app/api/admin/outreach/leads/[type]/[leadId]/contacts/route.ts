@@ -26,7 +26,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (removed && !caller.isAdmin) {return NextResponse.json({ error: 'Admin access required' }, { status: 403 })}
     if (removed && !features.contactRemoval) {return NextResponse.json({ contacts: [], migrated: true, removal: false })}
     const contacts = await loadContacts(supabase, params.leadId, { softDelete: features.contactRemoval, removed })
-    return NextResponse.json({ contacts, migrated: true, removal: features.contactRemoval })
+    return NextResponse.json({ contacts, migrated: true, removal: features.contactRemoval, roleTag: features.contactRoleTag })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/leads/[leadId]/contacts' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

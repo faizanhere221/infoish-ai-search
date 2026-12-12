@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Crown, Loader2, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { CONTACT_ACTIONS, contactName, STATUS_LABELS, viaLabel } from '@/lib/outreach/rules'
+import { CONTACT_ACTIONS, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, contactName, STATUS_LABELS, viaLabel } from '@/lib/outreach/rules'
 import type { BrandContact, OutreachLeadRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ActionDialog } from '@/components/admin/outreach/LeadActions'
-import { ExternalLink, ghostButtonClass, inputClass, StatusBadge } from '@/components/admin/outreach/ui'
+import { ExternalLink, ghostButtonClass, inputClass, selectClass, StatusBadge } from '@/components/admin/outreach/ui'
 
 // Every contact of one brand: inline editing, add, remove, make primary,
 // and per-contact actions (contacted, followed up, replied, ...). The
@@ -20,12 +20,12 @@ const FIELDS = [
   { key: 'email', label: 'Email' },
   { key: 'linkedin', label: 'LinkedIn' },
 ] as const
-type Draft = Record<(typeof FIELDS)[number]['key'] | 'notes', string>
+type Draft = Record<(typeof FIELDS)[number]['key'] | 'notes' | 'role_tag', string>
 
-const empty = (): Draft => ({ first_name: '', last_name: '', title: '', email: '', linkedin: '', notes: '' })
+const empty = (): Draft => ({ first_name: '', last_name: '', title: '', email: '', linkedin: '', notes: '', role_tag: 'unknown' })
 const draftOf = (c: BrandContact): Draft => ({
   first_name: c.first_name ?? '', last_name: c.last_name ?? '', title: c.title ?? '',
-  email: c.email ?? '', linkedin: c.linkedin ?? '', notes: c.notes ?? '',
+  email: c.email ?? '', linkedin: c.linkedin ?? '', notes: c.notes ?? '', role_tag: c.role_tag ?? 'unknown',
 })
 
 interface ContactsEditorProps {
@@ -43,6 +43,8 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
   const [migrated, setMigrated] = useState(true)
   // Removed contacts (soft delete): admins see and restore them.
   const [removal, setRemoval] = useState(false)
+  // Role tag (outreach_contact_role_tag_migration.sql): shown once migrated.
+  const [roleTag, setRoleTag] = useState(false)
   const [showRemoved, setShowRemoved] = useState(false)
   const [removed, setRemoved] = useState<BrandContact[]>([])
   const [editId, setEditId] = useState<string | 'new' | null>(null)
@@ -54,7 +56,7 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
 
   const load = useCallback(async () => {
     const res = await fetch(base)
-    const data = await readJson<{ contacts: BrandContact[]; migrated: boolean; removal?: boolean }>(res)
+    const data = await readJson<{ contacts: BrandContact[]; migrated: boolean; removal?: boolean; roleTag?: boolean }>(res)
     if (!res.ok) {
       toast('error', data.error ?? 'Failed to load contacts')
       return
@@ -62,6 +64,7 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
     setContacts(data.contacts)
     setMigrated(data.migrated)
     setRemoval(!!data.removal)
+    setRoleTag(!!data.roleTag)
     if (showRemoved && isAdmin && data.removal) {
       const r = await fetch(`${base}?removed=1`)
       const rd = await readJson<{ contacts: BrandContact[] }>(r)
@@ -91,7 +94,8 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
   }
 
   const save = async () => {
-    const body = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim() || null]))
+    const body: Record<string, string | null> = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim() || null]))
+    if (!roleTag) {delete body.role_tag}
     const ok = editId === 'new' ? await send(base, 'POST', body) : await send(`${base}/${editId}`, 'PATCH', body)
     if (ok) {
       setEditId(null)
@@ -114,6 +118,15 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
           {errors[f.key] && <span className="text-xs text-red-300">{errors[f.key]}</span>}
         </div>
       ))}
+      {roleTag && (
+        <div>
+          <select className={cn(selectClass, 'w-full py-1.5', errors.role_tag && 'border-red-600')} aria-label="Role" value={draft.role_tag}
+            onChange={(e) => setDraft({ ...draft, role_tag: e.target.value })}>
+            {CONTACT_ROLE_TAGS.map((r) => <option key={r} value={r}>{CONTACT_ROLE_TAG_LABELS[r]}</option>)}
+          </select>
+          {errors.role_tag && <span className="text-xs text-red-300">{errors.role_tag}</span>}
+        </div>
+      )}
       <input className={cn(inputClass, 'py-1.5')} placeholder="Notes" aria-label="Notes" value={draft.notes}
         onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
       <div className="flex gap-1.5 sm:col-span-3 lg:col-span-6">
@@ -143,6 +156,7 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
                   {contactName(c)}
                 </button>
                 {c.title && <span className="text-xs text-slate-500">{c.title}</span>}
+                {c.role_tag && <span className={cn('rounded-full px-1.5 py-0.5 text-[10px] font-medium', c.role_tag === 'unknown' ? 'bg-slate-800 text-slate-400' : 'bg-sky-900/50 text-sky-200')}>{CONTACT_ROLE_TAG_LABELS[c.role_tag]}</span>}
                 <StatusBadge status={c.status} />
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">

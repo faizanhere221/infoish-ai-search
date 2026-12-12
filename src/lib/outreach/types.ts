@@ -273,6 +273,7 @@ export interface BrandContact {
   channel: string | null
   notes: string | null
   source: string | null
+  role_tag?: 'decision_maker' | 'marketing' | 'partnerships' | 'unknown' // after outreach_contact_role_tag_migration.sql
   created_at: string
   deleted_at?: string | null // removed (soft delete, outreach_contact_soft_delete_migration.sql)
   deleted_by?: string | null

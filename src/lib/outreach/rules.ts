@@ -1081,6 +1081,14 @@ export function brandStatusFromContacts(statuses: string[], current: string): st
 
 const CONTACT_TEXT_FIELDS = ['first_name', 'last_name', 'title', 'notes', 'source']
 
+// A contact's part in brand outreach (outreach_contact_role_tag_migration.sql).
+// Phase 2 emails the decision maker, then marketing, then partnerships.
+export const CONTACT_ROLE_TAGS = ['decision_maker', 'marketing', 'partnerships', 'unknown'] as const
+export type ContactRoleTag = (typeof CONTACT_ROLE_TAGS)[number]
+export const CONTACT_ROLE_TAG_LABELS: Record<ContactRoleTag, string> = {
+  decision_maker: 'Decision maker', marketing: 'Marketing', partnerships: 'Partnerships', unknown: 'Role unknown',
+}
+
 // One contact as typed in the table or the edit panel. partial = an edit.
 // Status and dates move through actions, never here.
 export function validateContactFields(body: Record<string, unknown>, partial: boolean): { values: Record<string, unknown>; errors: Record<string, string> } {
@@ -1100,6 +1108,10 @@ export function validateContactFields(body: Record<string, unknown>, partial: bo
     } else if (k === 'is_primary') {
       if (typeof raw !== 'boolean') {errors[k] = 'Choose Yes or No'}
       else {values[k] = raw}
+    } else if (k === 'role_tag') {
+      if (raw === null || raw === undefined || raw === '') {values[k] = 'unknown'}
+      else if ((CONTACT_ROLE_TAGS as readonly unknown[]).includes(raw)) {values[k] = raw}
+      else {errors[k] = 'Pick a role'}
     } else {
       errors[k] = 'This field is not editable'
     }

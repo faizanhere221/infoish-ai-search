@@ -40,13 +40,21 @@ export interface OutreachFeatures {
   // outreach_agents_migration.sql (version 13): agent role + keys, approvals,
   // agent runs, learnings, mailbox agent settings
   agents: boolean
+  // outreach_contact_role_tag_migration.sql (version 14): role_tag on brand
+  // contacts (decision maker / marketing / partnerships / unknown)
+  contactRoleTag: boolean
 }
 
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14,
   }
+}
+
+export const NEEDS_ROLE_TAG_MIGRATION = {
+  error: 'Run supabase/outreach_contact_role_tag_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_AGENTS_MIGRATION = {

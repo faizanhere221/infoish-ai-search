@@ -26,7 +26,8 @@ export interface MailMessage {
   message_id: string | null
   in_reply_to: string | null
   references: string[]
-  date: string | null
+  date: string | null // Date header, else the server receipt time
+  received_at: string | null // when the server received it (INTERNALDATE)
   from_address: string | null
   from_name: string | null
   reply_to: string | null
@@ -40,10 +41,15 @@ export interface MailMessage {
 }
 
 export interface FetchWindow {
-  // Live runs: new UIDs after the cursor. Dry runs: a date range.
+  // Live runs: new UIDs after the cursor. Dry runs: a date range. IMAP
+  // SINCE / BEFORE work on whole days in the server's time zone, so the
+  // caller asks for a wider range and receivedFrom / receivedBefore keep only
+  // messages the server received in that exact window (INTERNALDATE).
   since?: Date
   before?: Date
   cursor?: Record<string, FolderCursor>
+  receivedFrom?: Date
+  receivedBefore?: Date
   limit: number
   firstRunDays: number // no cursor yet: read the last N days
   maxChars: number
@@ -169,6 +175,19 @@ export async function fetchMailbox(
           uids = found || []
         }
         uids.sort((a, b) => a - b)
+        // Exact window: read only the receipt times first, then keep the
+        // messages inside it (before the cap, so outside ones never use it).
+        const receivedAt = new Map<number, Date>()
+        if (uids.length && (win.receivedFrom || win.receivedBefore)) {
+          for await (const msg of client.fetch(uids.join(","), { uid: true, internalDate: true }, { uid: true })) {
+            if (msg.internalDate instanceof Date) {receivedAt.set(msg.uid, msg.internalDate)}
+          }
+          uids = uids.filter((u) => {
+            const at = receivedAt.get(u)
+            if (!at) {return true}
+            return (!win.receivedFrom || at >= win.receivedFrom) && (!win.receivedBefore || at < win.receivedBefore)
+          })
+        }
         const room = win.limit - messages.length
         if (uids.length > room) {
           more = true
@@ -199,7 +218,8 @@ export async function fetchMailbox(
                 base64: a.size <= IMAGE_MAX_BYTES ? a.content.toString('base64') : null,
               })
             }
-            const date = parsed.date ?? (msg.internalDate instanceof Date ? msg.internalDate : null)
+            const internal = msg.internalDate instanceof Date ? msg.internalDate : receivedAt.get(msg.uid) ?? null
+            const date = parsed.date ?? internal
             messages.push({
               mailbox_id: mailbox.id,
               mailbox: mailbox.address,
@@ -210,6 +230,7 @@ export async function fetchMailbox(
               in_reply_to: parsed.inReplyTo ?? null,
               references: Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [],
               date: date ? date.toISOString() : null,
+              received_at: internal ? internal.toISOString() : null,
               from_address: from.address,
               from_name: from.name,
               reply_to: replyTo.address,

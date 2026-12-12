@@ -149,7 +149,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 // A brand matched by its domain, from a sender who is not one of its
 // contacts yet: the item carries the new contact, added when it is approved
 // (approvals-apply.ts) and then used for the status action. Email required.
-export const NEW_CONTACT_FIELDS = ['first_name', 'last_name', 'title', 'email', 'linkedin', 'notes', 'source'] as const
+export const NEW_CONTACT_FIELDS = ['first_name', 'last_name', 'title', 'email', 'linkedin', 'notes', 'source', 'role_tag'] as const
 
 function checkNewContact(raw: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (!isObj(raw)) {return { ok: false, error: 'new_contact: send an object' }}

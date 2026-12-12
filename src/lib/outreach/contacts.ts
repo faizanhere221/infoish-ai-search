@@ -2,7 +2,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { contactName, emailDomain, previouslyLabel, validateContactFields } from '@/lib/outreach/rules'
 import { mapDbError, matchKeys, type OutreachCaller } from '@/lib/outreach/server'
-import { NEEDS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_MIGRATION, NEEDS_ROLE_TAG_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import type { BrandContact, ContactSummary } from '@/lib/outreach/types'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -82,7 +82,8 @@ export async function saveContact(
   body: unknown,
   route: string,
 ): Promise<ContactOutcome> {
-  if (!(await outreachFeatures(supabase)).contacts) {return { status: 409, body: NEEDS_MIGRATION }}
+  const features = await outreachFeatures(supabase)
+  if (!features.contacts) {return { status: 409, body: NEEDS_MIGRATION }}
   if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0) {
     return { status: 400, body: { error: 'Send the contact fields' } }
   }
@@ -91,6 +92,8 @@ export async function saveContact(
   if (errorFields.length > 0) {
     return { status: 400, body: { error: errors[errorFields[0]], fields: Object.fromEntries(errorFields.map((f) => [f, [errors[f]]])) } }
   }
+
+  if ('role_tag' in values && !features.contactRoleTag) {return { status: 409, body: NEEDS_ROLE_TAG_MIGRATION }}
 
   const email = typeof values.email === 'string' ? values.email : null
   if (email) {

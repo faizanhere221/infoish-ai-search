@@ -3419,6 +3419,15 @@ async function agentChecks() {
     assert.ok(!ak.scopeAllows(['no_such_scope'], 'GET', O + '/mailboxes'))
   })
 
+  await check('contact role tag: decision_maker / marketing / partnerships / unknown, empty = unknown, anything else refused', () => {
+    assert.deepEqual([...rules.CONTACT_ROLE_TAGS], ['decision_maker', 'marketing', 'partnerships', 'unknown'])
+    assert.equal(rules.validateContactFields({ email: 'a@b.co', role_tag: 'marketing' }, false).values.role_tag, 'marketing')
+    assert.equal(rules.validateContactFields({ role_tag: '' }, true).values.role_tag, 'unknown')
+    assert.equal(rules.validateContactFields({ role_tag: null }, true).values.role_tag, 'unknown')
+    assert.ok(rules.validateContactFields({ role_tag: 'ceo' }, true).errors.role_tag)
+    assert.ok(!('role_tag' in rules.validateContactFields({ email: 'a@b.co' }, false).values), 'not sent: the database default applies')
+  })
+
   await check('agent accounts: <agent>@agents.invalid, never a real address', () => {
     assert.equal(ak.agentEmail('outreach'), 'outreach@agents.invalid')
     assert.equal(ak.agentFromEmail('outreach@agents.invalid'), 'outreach')

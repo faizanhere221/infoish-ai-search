@@ -8,7 +8,7 @@ import {
   AGENT_STATUS_ACTIONS, APPLY_TYPES, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
-import { PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
+import { CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 
@@ -62,13 +62,19 @@ function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payloa
             <p className="mb-2 text-xs text-slate-400">
               Matched by company domain. Approving adds {String(nc.email)} as a contact of {item.lead_id}, then sets the status for them.
             </p>
-            <div className="grid gap-2 md:grid-cols-3">
+            <div className="grid gap-2 md:grid-cols-4">
               {(['first_name', 'last_name', 'title'] as const).map((k) => (
                 <label key={k} className="flex flex-col gap-1 text-xs text-slate-400">
                   {k === 'first_name' ? 'First name' : k === 'last_name' ? 'Last name' : 'Title'}
                   <input value={String(nc[k] ?? '')} onChange={(e) => setNc(k, e.target.value)} className={inputClass} />
                 </label>
               ))}
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Role
+                <select value={String(nc.role_tag ?? 'unknown')} onChange={(e) => setNc('role_tag', e.target.value)} className={selectClass}>
+                  {CONTACT_ROLE_TAGS.map((r) => <option key={r} value={r}>{CONTACT_ROLE_TAG_LABELS[r]}</option>)}
+                </select>
+              </label>
             </div>
           </div>
         )}

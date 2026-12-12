@@ -52,7 +52,10 @@ async function ensureNewContact(supabase: Supabase, leadId: string, fields: Reco
   if (error) {throw error}
   if (existing) {return { id: existing.id as string, created: false }}
   const caller = { userId: adminId, role: 'admin', isAdmin: true, isSuperAdmin: false, isAgent: false, agentName: null, agentKeyId: null }
-  const outcome = await saveContact(supabase, caller, leadId, null, fields, 'approval apply new contact')
+  // Before outreach_contact_role_tag_migration.sql the contact has no role.
+  const { role_tag: roleTag, ...rest } = fields
+  const toSave = (await outreachFeatures(supabase)).contactRoleTag && roleTag !== undefined ? { ...rest, role_tag: roleTag } : rest
+  const outcome = await saveContact(supabase, caller, leadId, null, toSave, 'approval apply new contact')
   const body = outcome.body as { error?: string; contact?: { id?: string } }
   if (outcome.status >= 300 || !body.contact?.id) {
     throw new ApplyError(outcome.status >= 300 ? outcome.status : 500, `Could not add the contact: ${body.error ?? 'unknown error'}`)
