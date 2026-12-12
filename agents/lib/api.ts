@@ -175,7 +175,7 @@ export class AdminApi {
   }
 
   addApproval(item: ApprovalInput) {
-    return this.call<{ message: string; duplicate?: boolean; approval?: { id: string } }>('POST', '/approvals', item)
+    return this.call<{ message: string; duplicate?: boolean; approval?: { id: string; status?: string } }>('POST', '/approvals', item)
   }
 
   decidedApprovals(status: 'edited' | 'rejected' | 'redo', since: string | null) {

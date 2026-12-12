@@ -38,6 +38,18 @@ export interface MailMessage {
   auto_submitted: boolean
   attachments: { filename: string; content_type: string; size: number }[]
   images: MailImage[]
+  // Our message this one answers, found in the mailbox's Sent folder:
+  // by In-Reply-To / References, else by the same subject. Its recipients
+  // let a reply from an address the CRM lacks match the lead we wrote to.
+  thread: ThreadInfo | null
+}
+
+export interface ThreadInfo {
+  via: 'in_reply_to' | 'subject'
+  sent_message_id: string | null
+  sent_subject: string | null
+  sent_at: string | null
+  recipients: string[] // to + cc of our message, our own addresses removed
 }
 
 export interface FetchWindow {
@@ -107,6 +119,75 @@ export function cleanBody(parsed: ParsedMail, maxChars: number): { text: string;
   const cleaned = out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
   const quoted = lines.slice(cut).map((l) => l.replace(/^>+ ?/, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim()
   return { text: cap(cleaned, maxChars), quoted: cap(quoted, Math.floor(maxChars / 2)) }
+}
+
+// "Re: Fwd: Brand collabs for X" -> "Brand collabs for X"
+export function baseSubject(s: string | null): string {
+  let out = (s ?? '').trim()
+  for (let i = 0; i < 5; i++) {
+    const next = out.replace(/^\s*(re|fwd?|aw|sv|antw)\s*(\[\d+\])?\s*:\s*/i, '')
+    if (next === out) {break}
+    out = next
+  }
+  return out.trim()
+}
+
+function sentFolder(list: ListResponse[]): string | null {
+  return (list.find((f) => f.specialUse === '\\Sent')
+    ?? list.find((f) => /^(sent|sent items|sent messages|sent mail)$/i.test(f.name)))?.path ?? null
+}
+
+// Finds our sent message for each reply (read-only, envelopes only).
+async function lookupThreads(client: ImapFlow, own: string, messages: MailMessage[]): Promise<void> {
+  if (messages.length === 0) {return}
+  const path = sentFolder(await client.list())
+  if (!path) {return}
+  const lock = await client.getMailboxLock(path, { readOnly: true, description: 'agent-outreach thread lookup' })
+  try {
+    const envelopeOf = async (uid: number) => {
+      for await (const msg of client.fetch(String(uid), { uid: true, envelope: true }, { uid: true })) {
+        const env = msg.envelope
+        if (!env) {return null}
+        const rcpt = [...(env.to ?? []), ...(env.cc ?? [])]
+          .map((a) => (a.address ?? '').toLowerCase())
+          .filter((a) => a && a !== own)
+        return { message_id: env.messageId ?? null, subject: env.subject ?? null, sent_at: env.date ? new Date(env.date).toISOString() : null, recipients: [...new Set(rcpt)] }
+      }
+      return null
+    }
+    for (const m of messages) {
+      // In-Reply-To first, then References newest first.
+      const ids = [m.in_reply_to, ...[...m.references].reverse()].filter((v): v is string => !!v)
+      let found: ThreadInfo | null = null
+      for (const id of [...new Set(ids)].slice(0, 6)) {
+        const uids = await client.search({ header: { 'message-id': id } }, { uid: true })
+        if (uids && uids.length) {
+          const env = await envelopeOf(uids[uids.length - 1])
+          if (env && env.recipients.length) {
+            found = { via: 'in_reply_to', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
+            break
+          }
+        }
+      }
+      if (!found) {
+        // Fallback: our latest message with the same subject, sent before the reply.
+        const base = baseSubject(m.subject)
+        if (base.length >= 8) {
+          const uids = (await client.search({ subject: base }, { uid: true })) || []
+          for (const uid of [...uids].sort((a, b) => b - a).slice(0, 5)) {
+            const env = await envelopeOf(uid)
+            if (!env || !env.recipients.length || baseSubject(env.subject) !== base) {continue}
+            if (m.received_at && env.sent_at && env.sent_at > m.received_at) {continue}
+            found = { via: 'subject', sent_message_id: env.message_id, sent_subject: env.subject, sent_at: env.sent_at, recipients: env.recipients }
+            break
+          }
+        }
+      }
+      m.thread = found
+    }
+  } finally {
+    lock.release()
+  }
 }
 
 async function findFolders(client: ImapFlow, wanted: string[]): Promise<string[]> {
@@ -241,6 +322,7 @@ export async function fetchMailbox(
               auto_submitted: !!auto && auto.toLowerCase() !== 'no',
               attachments: parsed.attachments.map((a) => ({ filename: a.filename ?? 'file', content_type: a.contentType, size: a.size })),
               images,
+              thread: null,
             })
           }
         }
@@ -248,6 +330,12 @@ export async function fetchMailbox(
       } finally {
         lock.release()
       }
+    }
+    // Thread lookup in Sent, for replies (a failure only skips it).
+    try {
+      await lookupThreads(client, mailbox.address.toLowerCase(), messages.filter((m) => m.in_reply_to || m.references.length || /^\s*re\s*:/i.test(m.subject ?? '')))
+    } catch {
+      // Thread matching is a fallback; the reply is still read and matched by sender.
     }
   } finally {
     await client.logout().catch(() => undefined)

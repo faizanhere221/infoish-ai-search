@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
-import { validateContactFields, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
 
 // The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
 // Agents add items (POST /api/admin/outreach/approvals, scope approvals:write);
@@ -89,6 +89,7 @@ export interface ApprovalContext {
   lead_name?: string | null
   attachments?: { filename: string; content_type: string; size: number }[]
   redo_of?: string | null
+  match_via?: string | null
 }
 
 const text = (max: number) => z.string().max(max).nullable().optional()
@@ -102,6 +103,8 @@ const contextSchema = z.object({
   lead_name: text(255),
   attachments: z.array(z.object({ filename: z.string().max(255), content_type: z.string().max(100), size: z.number().int().min(0) })).max(20).optional(),
   redo_of: text(255),
+  // How the reply was matched: email, domain, thread (in_reply_to) or thread (subject).
+  match_via: text(255),
 }).strict()
 
 export const approvalCreateSchema = z.object({
@@ -161,6 +164,18 @@ function checkNewContact(raw: unknown): { ok: true; value: Record<string, unknow
   return { ok: true, value: values }
 }
 
+// A creator matched by thread (the reply came from an address the CRM does
+// not have): add_email goes on the creator when approved. It becomes the main
+// email when the lead has none, else an extra email (extra.alt_emails); the
+// main email is never overwritten.
+function addEmailPart(leadType: string, payload: Record<string, unknown>): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (payload.add_email === undefined || payload.add_email === null || payload.add_email === '') {return { ok: true, value: {} }}
+  if (leadType !== 'creator') {return { ok: false, error: 'add_email: creators only (brands get a new contact)' }}
+  const r = validateLeadField('email', payload.add_email)
+  if (!r.ok || typeof r.value !== 'string' || !r.value) {return { ok: false, error: `add_email: ${r.ok ? 'Enter an email' : r.error}` }}
+  return { ok: true, value: { add_email: r.value } }
+}
+
 // contact_id, or new_contact (brands only, never both).
 function brandContactPart(leadType: string, payload: Record<string, unknown>): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   const contactId = typeof payload.contact_id === 'string' && payload.contact_id ? payload.contact_id : null
@@ -188,7 +203,9 @@ export function checkApprovalPayload(
       }
       const part = brandContactPart(leadType, payload)
       if (!part.ok) {return { ok: false, error: part.error }}
-      return { ok: true, payload: { action: payload.action, ...part.value } }
+      const add = addEmailPart(leadType, payload)
+      if (!add.ok) {return { ok: false, error: add.error }}
+      return { ok: true, payload: { action: payload.action, ...part.value, ...add.value } }
     }
     case 'opt_out': {
       // Matched lead: opted_out through the action. Unmatched sender: the
@@ -197,7 +214,9 @@ export function checkApprovalPayload(
         if (leadType !== 'creator' && leadType !== 'brand') {return { ok: false, error: 'An opt-out needs a creator or brand lead' }}
         const part = brandContactPart(leadType, payload)
         if (!part.ok) {return { ok: false, error: part.error }}
-        return { ok: true, payload: { action: 'opted_out', ...part.value } }
+        const add = addEmailPart(leadType, payload)
+        if (!add.ok) {return { ok: false, error: add.error }}
+        return { ok: true, payload: { action: 'opted_out', ...part.value, ...add.value } }
       }
       const dnc = isObj(payload.dnc) ? payload.dnc : null
       const email = dnc && typeof dnc.value === 'string' ? dnc.value.trim().toLowerCase() : ''
@@ -253,12 +272,16 @@ function newContactLabel(p: Record<string, unknown>): string {
   return `, adding ${name ? `${name} (${String(nc.email)})` : String(nc.email)} as a contact`
 }
 
+function addEmailLabel(p: Record<string, unknown>): string {
+  return typeof p.add_email === 'string' && p.add_email ? `, adding ${p.add_email} to the creator` : ''
+}
+
 // One line for the list view: what approving it does.
 export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_id'>): string {
   const p = a.payload ?? {}
   switch (a.type) {
-    case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}${newContactLabel(p)}`
-    case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)${newContactLabel(p)}` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`
+    case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}${newContactLabel(p)}${addEmailLabel(p)}`
+    case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)${newContactLabel(p)}${addEmailLabel(p)}` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`
     case 'database_update': {
       const fields = Object.keys((p.fields as Record<string, unknown> | undefined) ?? {})
       const rates = Array.isArray(p.rates) ? p.rates.length : 0

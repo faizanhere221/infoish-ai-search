@@ -57,10 +57,16 @@ function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payloa
             {actions.map((a) => <option key={a} value={a}>{a.replace(/_/g, ' ')}</option>)}
           </select>
         </label>
+        {typeof payload.add_email === 'string' && payload.add_email && (
+          <p className="rounded-lg border border-white/10 p-3 text-xs text-slate-400">
+            Matched by thread: this reply came from {payload.add_email}, which {item.lead_id} does not have yet. Approving adds it
+            to {item.lead_id} (as the main email if it has none, else as an extra email; the main email stays), then sets the status.
+          </p>
+        )}
         {nc && (
           <div className="rounded-lg border border-white/10 p-3">
             <p className="mb-2 text-xs text-slate-400">
-              Matched by company domain. Approving adds {String(nc.email)} as a contact of {item.lead_id}, then sets the status for them.
+              {String(nc.email)} is not a contact of {item.lead_id} yet. Approving adds them as a contact, then sets the status for them.
             </p>
             <div className="grid gap-2 md:grid-cols-4">
               {(['first_name', 'last_name', 'title'] as const).map((k) => (
@@ -211,6 +217,12 @@ export function ApprovalCard({ item, onDecide }: {
             <span className="text-slate-500">{item.agent} agent · {new Date(item.created_at).toLocaleString()}</span>
             {ctx.category && <span className="text-slate-500">· {ctx.category.replace(/_/g, ' ')}</span>}
             {ctx.confidence && ctx.confidence !== 'high' && <span className="text-amber-300">· {ctx.confidence} confidence</span>}
+            {ctx.match_via?.startsWith('thread') && (
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300" title={ctx.match_via}>Matched by thread</span>
+            )}
+            {ctx.match_via?.startsWith('domain') && (
+              <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300" title={ctx.match_via}>Matched by company domain</span>
+            )}
           </div>
           <p className="mt-1 text-sm text-white">
             {href ? <Link href={href} className="text-violet-300 hover:underline">{item.lead_name ?? item.lead_id}</Link> : <span>{ctx.from ?? 'Unknown sender'}</span>}

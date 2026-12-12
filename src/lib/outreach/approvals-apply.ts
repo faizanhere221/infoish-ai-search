@@ -4,7 +4,7 @@ import { validateDbItem } from '@/lib/outreach/database'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { saveContact } from '@/lib/outreach/contacts'
 import { partnerKeyCheck } from '@/lib/outreach/partners-server'
-import { applyInterestedRule, loadTeam, mapDbError } from '@/lib/outreach/server'
+import { applyInterestedRule, findDuplicates, loadTeam, mapDbError } from '@/lib/outreach/server'
 import type { ApprovalRow } from '@/lib/outreach/approvals'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -63,6 +63,32 @@ async function ensureNewContact(supabase: Supabase, leadId: string, fields: Reco
   return { id: body.contact.id, created: true }
 }
 
+// A creator matched by thread wrote from an address the CRM lacks. The
+// address becomes the main email when the lead has none (it then claims its
+// duplicate key like any email); otherwise it goes in extra.alt_emails and
+// the main email stays. Written through outreach_edit_lead(), logged as
+// 'edited'. Refused when another lead or contact already holds the address.
+async function addCreatorEmail(supabase: Supabase, leadId: string, email: string, adminId: string): Promise<{ added: 'main' | 'alt' | null }> {
+  const { data: lead, error } = await supabase.from('outreach_creators').select('email, email_norm, extra').eq('lead_id', leadId).maybeSingle()
+  if (error) {throw error}
+  if (!lead) {throw new ApplyError(404, `${leadId} no longer exists.`)}
+  const extra = (lead.extra && typeof lead.extra === 'object' && !Array.isArray(lead.extra) ? lead.extra : {}) as Record<string, unknown>
+  const alts = Array.isArray(extra.alt_emails) ? (extra.alt_emails as unknown[]).filter((v): v is string => typeof v === 'string') : []
+  if (lead.email_norm === email || (lead.email ?? '').toLowerCase() === email || alts.includes(email)) {return { added: null }}
+
+  const dup = (await findDuplicates(supabase, [{ type: 'email', value: email }])).get(`email:${email}`)
+  if (dup && dup.lead_id !== leadId) {
+    throw new ApplyError(409, `${email} already belongs to ${dup.lead_id || 'a removed record'}${dup.owner_name ? ` (owned by ${dup.owner_name})` : ''}. Check the match before approving.`)
+  }
+  const updates = lead.email ? { extra: { ...extra, alt_emails: [...alts, email] } } : { email }
+  const { error: editError } = await supabase.rpc('outreach_edit_lead', { p_lead_type: 'creator', p_lead_id: leadId, p_user_id: adminId, p_updates: updates })
+  if (editError) {dbFail(editError, 'Could not add the email to the creator.')}
+  return { added: lead.email ? 'alt' : 'main' }
+}
+
+// "replied" never moves a lead back from a further step.
+const PAST_REPLIED = ['replied', 'signed_up', 'call_booked', 'won']
+
 async function logAction(supabase: Supabase, item: ApprovalRow, action: string, adminId: string): Promise<Record<string, unknown>> {
   const leadType = item.lead_type as 'creator' | 'brand'
   const leadId = item.lead_id as string
@@ -70,6 +96,18 @@ async function logAction(supabase: Supabase, item: ApprovalRow, action: string, 
   const current = await leadStatus(supabase, leadType, leadId)
   if (!current) {throw new ApplyError(404, `${leadId} no longer exists.`)}
   if (current.deleted) {throw new ApplyError(409, `${leadId} was deleted. Restore it first.`)}
+  // Matched by thread: the sender's address goes on the creator first.
+  let emailAdded: { email: string; added: 'main' | 'alt' | null } | null = null
+  const addEmail = typeof item.payload.add_email === 'string' ? item.payload.add_email : null
+  if (leadType === 'creator' && addEmail) {
+    emailAdded = { email: addEmail, ...(await addCreatorEmail(supabase, leadId, addEmail, adminId)) }
+    // An extra email is not a lead key, so an opt-out lists it on its own.
+    if (action === 'opted_out' && emailAdded.added === 'alt') {await addDnc(supabase, addEmail, adminId, item.id)}
+  }
+  const emailPart = emailAdded?.added ? { email_added: emailAdded } : {}
+  if (action === 'replied' && PAST_REPLIED.includes(current.status) && !contactId && !item.payload.new_contact) {
+    return { already: true, status: current.status, ...emailPart }
+  }
   let contactAdded: string | null = null
   const newContact = item.payload.new_contact
   if (leadType === 'brand' && !contactId && newContact && typeof newContact === 'object' && !Array.isArray(newContact)) {
@@ -78,7 +116,7 @@ async function logAction(supabase: Supabase, item: ApprovalRow, action: string, 
     if (c.created) {contactAdded = c.id}
   }
   // Already there (a person did it first): nothing to do.
-  if (current.status === action && !contactId) {return { already: true, status: action }}
+  if (current.status === action && !contactId) {return { already: true, status: action, ...emailPart }}
 
   const { data, error } = await supabase.rpc('outreach_log_action', {
     p_lead_type: leadType,
@@ -100,7 +138,7 @@ async function logAction(supabase: Supabase, item: ApprovalRow, action: string, 
   } catch (ruleError) {
     captureError(ruleError, { step: 'approval apply interested rule', leadId })
   }
-  return { activity: data, ...(contactAdded ? { contact_added: contactAdded } : {}), ...(contactId ? { contact_id: contactId } : {}) }
+  return { activity: data, ...(contactAdded ? { contact_added: contactAdded } : {}), ...(contactId ? { contact_id: contactId } : {}), ...emailPart }
 }
 
 async function addDnc(supabase: Supabase, email: string, adminId: string, approvalId: string): Promise<Record<string, unknown>> {

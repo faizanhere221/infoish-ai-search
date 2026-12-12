@@ -35,7 +35,9 @@ An agent reads every lead and partner (no owner filter), never writes a lead, an
 
 `check-duplicate` returns `{duplicates: [...], dnc: [...]}`. Each duplicate: `key_type`, `key_value`, `lead_type` (`creator`, `brand`, `partner`), `lead_id`, `owner_name`, `status`, `deleted`, `contact_id` (a brand contact's email), `contact_removed`, `removed`. Skip deleted leads, removed contacts and `removed` (purged) keys.
 
-Order: the Reply-To and From address as an email key (one email exists once across creators, brands, brand contacts and partners), then the sender's domain as a brand domain, never for free-mail domains (`generic_email_domains` in config.yaml). A bounce matches on the failed recipient in the bounce text.
+Order: the Reply-To and From address as an email key (one email exists once across creators, brands, brand contacts and partners), then the thread (below), then the sender's domain as a brand domain, never for free-mail domains (`generic_email_domains` in config.yaml). A bounce matches on the failed recipient in the bounce text.
+
+Thread match (the sender's address is not in the CRM): the CRM does not store the Message-IDs we send, so the runner looks in the same mailbox's Sent folder (read-only) for the message this one answers: by In-Reply-To and References (newest first), else by the same subject without Re:/Fwd: (8+ characters, sent before the reply arrived). The To and Cc of that sent message are matched as email keys. `context.match_via` records how (`email <x>`, `thread (in_reply_to) <x>`, `thread (subject) <x>`, `domain <x>`); the card shows "Matched by thread" or "Matched by company domain".
 
 ## Statuses
 
@@ -61,16 +63,17 @@ POST `/approvals` body:
 | `thread_ref` | The Message-ID being answered |
 | `subject`, `draft` | The reply draft (`reply`) |
 | `note` | One or two lines for the reviewer |
-| `context` | `from`, `to`, `mailbox`, `folder`, `received_at`, `message_id`, `category`, `confidence`, `flags`, `thread` [{from, date, text}], `extracted`, `lead_name`, `attachments` [{filename, content_type, size}], `redo_of`. No other keys. |
+| `context` | `from`, `to`, `mailbox`, `folder`, `received_at`, `message_id`, `category`, `confidence`, `flags`, `thread` [{from, date, text}], `extracted`, `lead_name`, `attachments` [{filename, content_type, size}], `redo_of`, `match_via`. No other keys. |
 | `payload` | Per type, below |
 | `run_id` | The current `agent_runs.id` |
-| `dedupe_key` | `outreach:<message hash>:<type>`; a second POST with the same key answers `duplicate: true` and adds nothing |
+| `dedupe_key` | A second POST with the same key answers `duplicate: true` (with the existing item's `status`) and adds nothing. `status_change`, `opt_out` and `question` use one key per thread, `outreach:thread:<thread hash>:<type>` (thread = References[0], else In-Reply-To, else mailbox + subject + sender); when that item is already decided, the runner retries with the per-message key, so a new message in a closed thread still gets an item. `reply`, `database_update` and `partner_link` use `outreach:<message hash>:<type>`. |
 
 Payload per type (checked when added and again when an admin edits it):
 
 - `status_change`: `{action: 'replied'|'not_interested'|'bounced'|'opted_out', contact_id}` (contact for brands).
 - `opt_out`: matched lead `{contact_id}`; no lead `{dnc: {key_type: 'email', value: '<sender>'}}`.
-- Brand matched by its domain only (the sender is not a contact yet), for `status_change` and `opt_out`: `{action, contact_id: null, new_contact: {first_name, last_name, title, email, role_tag, source, notes}}`. `email` is required; name and title come from the signature when present; `role_tag` is always `unknown` (the reviewer picks the role on the card; before the role tag migration it is dropped). Approving adds the sender as a contact of that brand (same duplicate and DNC rules as adding one by hand; a contact with that email added since is reused), then applies the status for that contact. Brand replies stay urgent.
+- Creator matched by thread (the reply came from an address the creator does not have), for `status_change` and `opt_out`: add `add_email: '<sender>'`. Approving saves it first: as the main email when the creator has none, else in `extra.alt_emails` (the main email is never overwritten); a 409 when another lead holds it. Then the status applies; `replied` never moves a lead back from `replied`, `signed_up`, `call_booked` or `won`. An opt-out also puts the added address on the do-not-contact list. Creators only (brands get `new_contact`).
+- Brand matched by its domain or by thread (the sender is not a contact yet), for `status_change` and `opt_out`: `{action, contact_id: null, new_contact: {first_name, last_name, title, email, role_tag, source, notes}}`. `email` is required; name and title come from the signature when present; `role_tag` is always `unknown` (the reviewer picks the role on the card; before the role tag migration it is dropped). Approving adds the sender as a contact of that brand (same duplicate and DNC rules as adding one by hand; a contact with that email added since is reused), then applies the status for that contact. Brand replies stay urgent.
 - `database_update` (creators only): `{fields: {...}, rates: [...]}`.
   - Fields: `availability` (`available`, `limited`, `booked`), `next_available_date` (YYYY-MM-DD), `min_lead_days`, `payment_methods` (`wise`, `payoneer`, `bank`, `paypal`, `crypto`), `upfront_pct` (0-100), `audience_countries`, `audience_languages`, `past_collabs`, `followers`, `tags`, `notes` (appended with a date). Never `quality_rating`.
   - Rates (up to 30): `platform` (`youtube`, `linkedin`, `twitter`, `tiktok`, `instagram`), `format` (`dedicated_video`, `integration`, `short`, `post`, `thread`, `story`, `live`, `newsletter`, `other`), `price`, `currency` (`USD`, `EUR`, `GBP`, `CAD`, `AUD`, `SGD`, `INR`, `PKR`), `usage_rights`, `usage_note`, `quoted_at`. A rate already saved is skipped.

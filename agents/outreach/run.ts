@@ -5,6 +5,8 @@
 //   npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11
 //                                         dry run: reads mail + CRM, writes nothing
 // Options: --mailbox <address>  --limit <n>  --no-llm (dry run without model calls)
+//          --list (dry run: print each message's key and a preview, then stop)
+//          --pick <key,key,...> (dry run: only these messages, keys from --list)
 // Dates are Pakistan time on the server receipt time: --since 2026-12-09
 // starts 00:00 PKT on 9 Dec; --until is the first day NOT read.
 
@@ -16,7 +18,7 @@ import { AdminApi, ApiError, type ApprovalInput, type Contact, type DuplicateMat
 import { Claude, RefusalError } from '../lib/claude.ts'
 import { loadOutreachConfig, type OutreachConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
-import { fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
+import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
@@ -27,6 +29,8 @@ interface Args {
   mailbox: string | null
   limit: number | null
   noLlm: boolean
+  list: boolean
+  pick: string[] | null
 }
 
 // A day in Pakistan time: 00:00 PKT (UTC+5, no DST) on that date.
@@ -41,11 +45,13 @@ const DAY_MS = 86_400_000
 const pkt = (iso: string | null | undefined) => (iso ? `${new Date(new Date(iso).getTime() + 5 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} PKT` : '?')
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { dryRun: false, since: null, until: null, mailbox: null, limit: null, noLlm: false }
+  const a: Args = { dryRun: false, since: null, until: null, mailbox: null, limit: null, noLlm: false, list: false, pick: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     if (k === '--dry-run') {a.dryRun = true}
     else if (k === '--no-llm') {a.noLlm = true}
+    else if (k === '--list') {a.list = true}
+    else if (k === '--pick') {a.pick = (argv[++i] ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)}
     else if (k === '--since') {a.since = parseDay(argv[++i], k)}
     else if (k === '--until') {a.until = parseDay(argv[++i], k)}
     else if (k === '--mailbox') {a.mailbox = (argv[++i] ?? '').toLowerCase() || null}
@@ -54,6 +60,8 @@ function parseArgs(argv: string[]): Args {
   }
   if ((a.since || a.until) && !a.dryRun) {throw new Error('--since / --until are for dry runs; live runs read from the saved cursor')}
   if (a.noLlm && !a.dryRun) {throw new Error('--no-llm is for dry runs only')}
+  if ((a.list || a.pick) && !a.dryRun) {throw new Error('--list / --pick are for dry runs only')}
+  if (a.pick && a.pick.length === 0) {throw new Error('--pick needs keys from --list, comma separated')}
   if (a.dryRun && !a.since) {throw new Error('A dry run needs --since (and usually --until)')}
   return a
 }
@@ -172,6 +180,20 @@ function isOoo(m: MailMessage): boolean {
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 32)
 const msgKey = (m: MailMessage) => sha(m.message_id ?? `${m.mailbox}/${m.folder}/${m.uidvalidity}/${m.uid}`)
 const today = () => new Date().toISOString().slice(0, 10)
+const shortKey = (m: MailMessage) => msgKey(m).slice(0, 8)
+
+// --list: one block per message, to choose a --pick set without model calls.
+function printList(messages: MailMessage[], own: Set<string>) {
+  console.log(`${messages.length} message(s) in the window\n`)
+  for (const m of messages) {
+    if (m.from_address && own.has(m.from_address)) {continue}
+    const lines = m.text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 3).join(' / ').slice(0, 220)
+    const media = [m.attachments.length ? `${m.attachments.length} attachment(s)` : '', m.images.length ? `${m.images.length} image(s)` : ''].filter(Boolean).join(', ')
+    console.log(`${shortKey(m)}  ${pkt(m.received_at ?? m.date)}  ${m.mailbox} [${m.folder}]`)
+    console.log(`  from ${m.from_address}  "${(m.subject ?? '').slice(0, 80)}"${media ? `  [${media}]` : ''}${m.thread ? `  [thread: ${m.thread.via} -> ${m.thread.recipients.join(', ')}]` : ''}`)
+    console.log(`  ${lines || '(empty)'}\n`)
+  }
+}
 
 function emailDomain(e: string): string | null {
   const at = e.lastIndexOf('@')
@@ -193,6 +215,7 @@ interface Match {
   lead_id: string
   contact_id: string | null
   via: string // which key matched
+  thread: boolean // matched through our sent message's recipients, not the sender
   lead: Lead | null
   contact: Contact | null
   recent_subjects: string[]
@@ -201,6 +224,9 @@ interface Match {
 interface Planned {
   item: ApprovalInput
   summary: string
+  // A thread-wide dedupe_key whose item was already decided: use this
+  // per-message key instead, so a new message in a closed thread still counts.
+  fallback_key?: string
 }
 
 interface Counts {
@@ -278,10 +304,22 @@ async function main() {
 
   // Queue one approval (live) or print it (dry run).
   async function propose(p: Planned): Promise<'added' | 'duplicate' | 'refused'> {
+    if (dry) {
+      // Same rule as the server: one item per dedupe_key.
+      if (p.item.dedupe_key && planned.some((x) => x.item.dedupe_key === p.item.dedupe_key)) {
+        counts.approvals_duplicate++
+        console.log(`  (same thread, already planned: ${p.summary})`)
+        return 'duplicate'
+      }
+      planned.push(p)
+      return 'added'
+    }
     planned.push(p)
-    if (dry) {return 'added'}
     try {
-      const res = await api.addApproval({ ...p.item, run_id: runId })
+      let res = await api.addApproval({ ...p.item, run_id: runId })
+      if (res.duplicate && p.fallback_key && res.approval?.status && res.approval.status !== 'pending') {
+        res = await api.addApproval({ ...p.item, dedupe_key: p.fallback_key, run_id: runId })
+      }
       if (res.duplicate) {counts.approvals_duplicate++; return 'duplicate'}
       counts.approvals_added++
       return 'added'
@@ -306,8 +344,9 @@ async function main() {
       console.log('No mailbox is switched on for agents (Mailboxes tab, "Agents" card).')
     }
 
-    let room = args.limit ?? config.caps.max_replies_per_run
-    const messages: MailMessage[] = []
+    // --list / --pick read the whole window first, then choose.
+    let room = args.list || args.pick ? 500 : args.limit ?? config.caps.max_replies_per_run
+    let messages: MailMessage[] = []
     for (const box of boxes) {
       if (room <= 0) {break}
       const envName = imapPasswordVar(box.address)
@@ -349,6 +388,17 @@ async function main() {
 
     // Process oldest first; a failed message holds its folder's cursor back.
     messages.sort((a, b) => (a.received_at ?? a.date ?? '').localeCompare(b.received_at ?? b.date ?? ''))
+    if (args.list) {
+      printList(messages, ownAddresses)
+      return
+    }
+    if (args.pick) {
+      const want = new Set(args.pick)
+      messages = messages.filter((m) => want.has(shortKey(m)))
+      const missing = args.pick.filter((k) => !messages.some((m) => shortKey(m) === k))
+      if (missing.length) {console.warn(`Not in this window: ${missing.join(', ')}`)}
+      if (args.limit) {messages = messages.slice(0, args.limit)}
+    }
     const failedUids = new Map<string, number>() // mailbox_id|folder -> lowest failed uid
     for (const m of messages) {
       counts.read++
@@ -403,7 +453,7 @@ async function main() {
     const bounce = isBounce(m)
     const match = await matchMessage(m, bounce)
     if (match) {counts.matched++} else {counts.unmatched++}
-    const kind = !match ? 'none' : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
+    const kind = !match ? 'none' : match.thread ? `${match.lead_type}_thread` : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
     counts.match_kinds[kind] = (counts.match_kinds[kind] ?? 0) + 1
     if (!match) {counts.unmatched_senders.push({ mailbox: m.mailbox, from: m.from_address, subject: m.subject, date: m.received_at ?? m.date })}
     const stop = stopLine(m)
@@ -445,6 +495,7 @@ async function main() {
       confidence: c.confidence,
       flags: c.flags,
       lead_name: match?.lead ? String(match.lead.name ?? match.lead.company ?? match.lead_id) : null,
+      match_via: match?.via.slice(0, 255) ?? null,
       thread: [
         ...(m.quoted ? [{ from: 'Earlier in the thread (quoted)', date: null, text: m.quoted }] : []),
         { from: m.from_address, date: m.date, text: m.text || '(empty message)' },
@@ -453,6 +504,15 @@ async function main() {
       ...extra,
     })
     const dk = (type: string) => `outreach:${key}:${type}`
+    // One status change / question / opt-out per thread: the thread's root
+    // message id (References[0]), else what it answers, else subject + sender.
+    const tKey = sha(m.references[0] ?? m.in_reply_to ?? m.thread?.sent_message_id ?? `${m.mailbox_id}|${baseSubject(m.subject)}|${m.from_address ?? ''}`)
+    const tdk = (type: string) => ({ dedupe_key: `outreach:thread:${tKey}:${type}`, fallback: dk(type) })
+    // A creator reached through the thread, writing from an address the CRM
+    // lacks: approving also saves that address on the creator.
+    const addEmail = match?.thread && match.lead_type === 'creator' && m.from_address ? m.from_address : null
+    const emailPart = addEmail ? { add_email: addEmail } : {}
+    const threadNote = match?.thread ? ` Matched by thread: ${m.from_address} answered our email to ${match.via.replace(/^thread \S+ /, '')}.${addEmail ? ' Approving adds this address to the creator (the main email stays).' : ''}` : ''
     const who = match ? `${match.lead_id}${match.contact?.name ? ` (${match.contact.name})` : ''}` : (m.from_address ?? 'unknown sender')
     console.log(`\n${pkt(m.received_at ?? m.date)}  ${m.mailbox} [${m.folder}]  from ${m.from_address}  "${(m.subject ?? '').slice(0, 70)}"`)
     console.log(`  match: ${match ? `${match.lead_type} ${who} via ${match.via}, status ${match.contact?.status ?? match.lead?.status ?? '?'}` : 'none'}  ->  ${c.category} (${c.confidence}) ${c.summary}`)
@@ -483,18 +543,20 @@ async function main() {
       if (leadMatch && status === 'opted_out') {return}
       const email = (m.reply_to ?? m.from_address ?? '').toLowerCase()
       if (!leadMatch && !email) {return}
+      const k = tdk('opt_out')
       await propose({
-        summary: leadMatch ? `OPT-OUT ${who}` : `OPT-OUT ${email} (no lead: do-not-contact list)`,
+        summary: leadMatch ? `OPT-OUT ${who}${addEmail ? ` (adds ${addEmail})` : ''}` : `OPT-OUT ${email} (no lead: do-not-contact list)`,
+        fallback_key: k.fallback,
         item: {
           ...base,
           lead_type: leadMatch?.lead_type ?? null,
           lead_id: leadMatch?.lead_id ?? null,
           type: 'opt_out',
           priority: 'opt_out',
-          note: 'Asked us to stop. Approve to set opted_out and add them to the do-not-contact list. No reply is sent.',
+          note: `Asked us to stop. Approve to set opted_out and add them to the do-not-contact list. No reply is sent.${threadNote}`,
           context: ctx(),
-          payload: leadMatch ? contactPart(leadMatch.contact_id) : { dnc: { key_type: 'email', value: email } },
-          dedupe_key: dk('opt_out'),
+          payload: leadMatch ? { ...contactPart(leadMatch.contact_id), ...emailPart } : { dnc: { key_type: 'email', value: email } },
+          dedupe_key: k.dedupe_key,
         },
       })
       return
@@ -514,9 +576,11 @@ async function main() {
 
     // 3. Partner replies: Faizan handles them.
     if (partner && match) {
+      const k = tdk('question')
       await propose({
         summary: `partner ${match.lead_id} replied`,
-        item: { ...base, lead_type: 'partner', lead_id: match.lead_id, contact_id: null, partner_id: match.lead_id, type: 'question', priority: 'normal', note: `Partner ${match.lead_id} replied: ${c.summary}`, context: ctx(), payload: {}, dedupe_key: dk('question') },
+        fallback_key: k.fallback,
+        item: { ...base, lead_type: 'partner', lead_id: match.lead_id, contact_id: null, partner_id: match.lead_id, type: 'question', priority: 'normal', note: `Partner ${match.lead_id} replied: ${c.summary}${threadNote}`, context: ctx(), payload: {}, dedupe_key: k.dedupe_key },
       })
       return
     }
@@ -528,9 +592,11 @@ async function main() {
       if (leadMatch) {
         const action = c.category === 'not_interested' ? 'not_interested' : 'replied'
         if (status !== action && !(action === 'replied' && ['replied', 'call_booked', 'won'].includes(status ?? ''))) {
+          const k = tdk('status_change')
           await propose({
             summary: `brand ${who} -> ${action}${newContact ? ` (adds ${newContact.email} as a contact)` : ''}`,
-            item: { ...base, type: 'status_change', priority: 'urgent', note: `Brand replied: ${c.summary}${newContact ? ' Sender matched by company domain; approving adds them as a contact.' : ''}`, context: ctx(), payload: { action, ...contactPart(leadMatch.contact_id) }, dedupe_key: dk('status_change') },
+            fallback_key: k.fallback,
+            item: { ...base, type: 'status_change', priority: 'urgent', note: `Brand replied: ${c.summary}${newContact ? ` Sender matched by ${match?.thread ? 'thread' : 'company domain'}; approving adds them as a contact.` : ''}`, context: ctx(), payload: { action, ...contactPart(leadMatch.contact_id) }, dedupe_key: k.dedupe_key },
           })
         }
       }
@@ -538,8 +604,11 @@ async function main() {
       if (claude && !sensitive && c.needs_reply) {
         draft = await claude.run('draft', draftSchema, draftPrompt(m, match, c, null, signatureFor(config, m.mailbox), 'brand'))
       }
+      const isQuestion = sensitive || !draft
+      const kq = tdk('question')
       await propose({
         summary: `URGENT brand reply from ${who}${draft ? ' (suggested reply)' : ''}`,
+        fallback_key: isQuestion ? kq.fallback : undefined,
         item: {
           ...base,
           type: sensitive || !draft ? 'question' : 'reply',
@@ -549,7 +618,7 @@ async function main() {
           note: [leadMatch ? 'A brand replied. Reply yourself; the agent never answers brands.' : 'New brand inbound (not in the CRM).', c.summary, draft?.note_for_reviewer ?? ''].filter(Boolean).join(' '),
           context: ctx(),
           payload: {},
-          dedupe_key: dk(sensitive || !draft ? 'question' : 'reply'),
+          dedupe_key: isQuestion ? kq.dedupe_key : dk('reply'),
         },
       })
       return
@@ -557,9 +626,11 @@ async function main() {
 
     // 5. Unmatched, not a brand: new inbound or someone we can't place.
     if (!leadMatch) {
+      const k = tdk('question')
       await propose({
         summary: `unmatched ${m.from_address}: ${c.category}`,
-        item: { ...base, type: 'question', priority: 'normal', note: `Not in the CRM (${c.sender_kind}). ${c.summary}`, context: ctx(), payload: {}, dedupe_key: dk('question') },
+        fallback_key: k.fallback,
+        item: { ...base, type: 'question', priority: 'normal', note: `Not in the CRM (${c.sender_kind}). ${c.summary}`, context: ctx(), payload: {}, dedupe_key: k.dedupe_key },
       })
       return
     }
@@ -567,10 +638,12 @@ async function main() {
     // 6. Creators.
     const paused = pausedNow()
     if (c.category === 'not_interested') {
-      if (status !== 'not_interested') {
+      if (status !== 'not_interested' || addEmail) {
+        const k = tdk('status_change')
         await propose({
-          summary: `${who} -> not_interested`,
-          item: { ...base, type: 'status_change', priority: 'normal', note: c.summary, context: ctx(), payload: { action: 'not_interested', contact_id: null }, dedupe_key: dk('status_change') },
+          summary: `${who} -> not_interested${addEmail ? ` (adds ${addEmail})` : ''}`,
+          fallback_key: k.fallback,
+          item: { ...base, type: 'status_change', priority: 'normal', note: `${c.summary}${threadNote}`, context: ctx(), payload: { action: 'not_interested', contact_id: null, ...emailPart }, dedupe_key: k.dedupe_key },
         })
       }
       if (claude && !paused) {
@@ -580,10 +653,14 @@ async function main() {
       return
     }
 
-    if (!['replied', 'signed_up', 'not_interested', 'opted_out', 'bounced'].includes(status ?? '')) {
+    // A thread match always proposes, so the new address gets saved; the
+    // server never moves a lead back from replied or later.
+    if (addEmail || !['replied', 'signed_up', 'not_interested', 'opted_out', 'bounced'].includes(status ?? '')) {
+      const k = tdk('status_change')
       await propose({
-        summary: `${who} -> replied`,
-        item: { ...base, type: 'status_change', priority: 'normal', note: c.summary, context: ctx(), payload: { action: 'replied', contact_id: null }, dedupe_key: dk('status_change') },
+        summary: `${who} -> replied${addEmail ? ` (adds ${addEmail})` : ''}`,
+        fallback_key: k.fallback,
+        item: { ...base, type: 'status_change', priority: 'normal', note: `${c.summary}${threadNote}`, context: ctx(), payload: { action: 'replied', contact_id: null, ...emailPart }, dedupe_key: k.dedupe_key },
       })
     }
 
@@ -592,6 +669,7 @@ async function main() {
     if (claude && worthExtracting && !paused) {
       const images = m.images.filter((i) => i.base64).map((i) => ({ media_type: i.content_type, data: i.base64 as string }))
       ex = await claude.run('extract', extractSchema, extractPrompt(m, match), images)
+      if (dry) {console.log(`  extracted (${images.length} image(s) sent): ${JSON.stringify(ex)}`)}
       const db = dbPayload(ex)
       if (db) {
         await propose({
@@ -601,6 +679,7 @@ async function main() {
       }
       if (ex.manager.is_manager || c.manages_other_creators) {
         const found = m.from_address ? (await api.partners(m.from_address)).partners[0] : undefined
+        if (dry) {console.log(`  partner check: manager (${ex.manager.is_manager ? 'extract' : 'classifier'}), ${found ? `existing partner ${found.partner_id}` : 'no partner on file: proposes a new one'}`)}
         await propose({
           summary: `partner ${found ? found.partner_id : ex.manager.name ?? m.from_name ?? m.from_address} <- ${leadMatch.lead_id}`,
           item: {
@@ -629,13 +708,19 @@ async function main() {
             dedupe_key: dk('partner_link'),
           },
         })
+      } else if (dry) {
+        console.log('  partner check: not a manager')
       }
+    } else if (dry && claude) {
+      console.log(`  extract: skipped (${paused ? 'budget pause' : `category ${c.category}, not interested`})`)
     }
 
     if (sensitive) {
+      const k = tdk('question')
       await propose({
         summary: `FLAG ${who}: ${c.flags.join(', ')}`,
-        item: { ...base, type: 'question', priority: 'urgent', note: `Needs you, not a draft (${c.flags.join(', ')}). ${c.summary}`, context: ctx(), payload: {}, dedupe_key: dk('question') },
+        fallback_key: k.fallback,
+        item: { ...base, type: 'question', priority: 'urgent', note: `Needs you, not a draft (${c.flags.join(', ')}). ${c.summary}`, context: ctx(), payload: {}, dedupe_key: k.dedupe_key },
       })
       return
     }
@@ -668,6 +753,20 @@ async function main() {
       const hit = res.duplicates.find(usable)
       if (hit) {return loadMatch(hit, `email ${email}`)}
     }
+    // The sender is not in the CRM, but answered an email we sent from this
+    // mailbox: match whoever we wrote to (In-Reply-To / References, else the
+    // same subject in Sent). A brand reached this way gets the sender as a new contact.
+    if (!bounce && m.thread) {
+      for (const email of m.thread.recipients.filter((e) => !ownAddresses.has(e)).slice(0, 5)) {
+        const res = await api.checkDuplicate('creator', { email })
+        const hit = res.duplicates.find(usable)
+        if (hit) {
+          const brand = hit.lead_type === 'brand'
+          const found = await loadMatch(brand ? { ...hit, contact_id: null } : hit, `thread (${m.thread.via}) ${email}`)
+          return { ...found, thread: true }
+        }
+      }
+    }
     if (!bounce) {
       for (const email of candidates) {
         const domain = emailDomain(email)
@@ -683,7 +782,7 @@ async function main() {
 
   async function loadMatch(hit: DuplicateMatch, via: string): Promise<Match> {
     if (hit.lead_type === 'partner') {
-      return { lead_type: 'partner', lead_id: hit.lead_id, contact_id: null, via, lead: null, contact: null, recent_subjects: [] }
+      return { lead_type: 'partner', lead_id: hit.lead_id, contact_id: null, via, thread: false, lead: null, contact: null, recent_subjects: [] }
     }
     const { lead, activity } = await api.lead(hit.lead_type, hit.lead_id)
     let contact: Contact | null = null
@@ -692,7 +791,7 @@ async function main() {
       contact = contacts.find((ct) => ct.id === hit.contact_id) ?? null
     }
     const recent = activity.filter((a) => a.subject && !a.undone_at).map((a) => String(a.subject)).slice(0, 3)
-    return { lead_type: hit.lead_type, lead_id: hit.lead_id, contact_id: contact?.id ?? null, via, lead, contact, recent_subjects: recent }
+    return { lead_type: hit.lead_type, lead_id: hit.lead_id, contact_id: contact?.id ?? null, via, thread: false, lead, contact, recent_subjects: recent }
   }
 
   // ─── Feedback from decisions (live runs) ───────────────────────────────────
