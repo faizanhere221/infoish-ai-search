@@ -400,7 +400,7 @@ async function main() {
 
   counts.paused_non_urgent = pausedNow()
   const cost = claude?.cost() ?? 0
-  const finalCounts = { ...counts, tokens: claude?.tokens ?? {}, budget_usd: budget, models: config.models }
+  const finalCounts = { ...counts, tokens: claude?.tokens ?? {}, model_retries: claude?.retries ?? 0, budget_usd: budget, models: config.models }
   printPlan(planned, finalCounts, cost, dry)
   if (runId) {
     const status = fatal ? 'error' : counts.errors > 0 ? 'partial' : 'ok'
@@ -1041,12 +1041,13 @@ function printPlan(planned: Planned[], counts: Record<string, unknown>, cost: nu
   console.log(`\n${dry ? 'Would add' : 'Proposed'} ${planned.length} approval item(s):`)
   for (const p of sorted) {
     console.log(`  [${(p.item.priority ?? 'normal').toUpperCase()}] ${p.item.type}: ${p.summary}`)
+    if (p.item.note && (p.item.type === 'question' || p.item.type === 'reply' || p.item.type === 'database_update')) {console.log(`      note: ${p.item.note}`)}
     if (p.item.draft) {console.log(p.item.draft.split('\n').map((l) => `      | ${l}`).join('\n'))}
     if (p.item.payload && Object.keys(p.item.payload).length) {console.log(`      payload ${JSON.stringify(p.item.payload)}`)}
   }
   if (!dry) {console.log(`Added ${c.approvals_added}, already queued ${c.approvals_duplicate}, refused ${c.approvals_refused}. Lessons ${c.learnings}, redrafts ${c.redrafts}.`)}
   console.log(`Writing check: ${c.writing_redrafts} draft(s) redrafted once, ${c.writing_failed} still failing (marked in the note).`)
-  console.log(`Tokens: ${JSON.stringify(c.tokens)}`)
+  console.log(`Tokens: ${JSON.stringify(c.tokens)}${(c as unknown as { model_retries?: number }).model_retries ? `  (model answers retried: ${(c as unknown as { model_retries: number }).model_retries}; the failed calls are not counted)` : ''}`)
   console.log(`Estimated cost of this run: $${cost.toFixed(4)}${c.paused_non_urgent ? '  (budget pause line reached: non-urgent work skipped)' : ''}`)
   if (c.errors) {console.log(`Errors: ${c.errors}`)}
 }

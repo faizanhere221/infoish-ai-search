@@ -28,7 +28,7 @@ models:
   classify:
     model: claude-haiku-5-5
     effort: low
-    max_tokens: 1000
+    max_tokens: 4000   # thinking counts against it; 1000 cut answers short
   extract:
     model: claude-sonnet-5-5
     effort: medium

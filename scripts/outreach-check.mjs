@@ -488,6 +488,8 @@ async function databaseChecks() {
     assert.deepEqual(db.mergeAudienceCountries(['United States 40%'], ['Canada 5%', 'United States 30%']), ['United States 40%', 'Canada 5%'])
     assert.deepEqual(db.mergeAudienceCountries(['US'], ['US', 'UK']), ['US', 'UK'])
     assert.equal(db.mergeAudienceCountries(['US'], ['us']), null)
+    assert.equal(db.mergeAudienceCountries(['US 44.2%', 'UK 10.3%'], ['United States 44.2%', 'United Kingdom 10.3%']), null)
+    assert.deepEqual(db.mergeAudienceCountries(['US', 'UK', 'Europe (no % yet)'], ['United States', 'United Kingdom', 'Europe']), null)
   })
 
   await check('agent rate formats: fixed list per platform, Reel = instagram short; quote/repost saved as other before v15', () => {

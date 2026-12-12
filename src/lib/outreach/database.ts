@@ -451,7 +451,10 @@ export function validateDbFields(leadType: DbLeadType, body: Record<string, unkn
 // keep it import-free.
 export function mergeAudienceCountries(existing: readonly string[], incoming: readonly string[]): string[] | null {
   const pct = (s: string) => /\d+(?:\.\d+)?\s*%/.test(s)
-  const name = (s: string) => s.replace(/\s*[-:]?\s*\d+(?:\.\d+)?\s*%.*$/, '').trim().toLowerCase()
+  const name = (s: string) => {
+    const n = s.replace(/\s*[-:]?\s*\d+(?:\.\d+)?\s*%.*$/, '').replace(/\s*\(.*\)\s*$/, '').trim().toLowerCase().replace(/\./g, '')
+    return COUNTRY_ALIASES[n] ?? n
+  }
   const oldSpec = existing.filter(pct)
   const newSpec = incoming.filter(pct)
   let out: string[]
@@ -461,14 +464,24 @@ export function mergeAudienceCountries(existing: readonly string[], incoming: re
   } else if (newSpec.length > 0) {
     out = [...newSpec]
   } else {
-    const have = new Set(existing.map((s) => s.trim().toLowerCase()))
-    out = [...existing, ...incoming.filter((s) => !have.has(s.trim().toLowerCase()))]
+    const have = new Set(existing.map(name))
+    out = [...existing]
+    for (const s of incoming) {
+      if (!have.has(name(s))) {out.push(s); have.add(name(s))}
+    }
   }
   out = out.slice(0, LIST_MAX_AUDIENCE)
   const same = out.length === existing.length && out.every((s, i) => s === existing[i])
   return same ? null : out
 }
 const LIST_MAX_AUDIENCE = 50
+// Short forms people type for the same country ("US 44%" = "United States 44%").
+const COUNTRY_ALIASES: Record<string, string> = {
+  us: 'united states', usa: 'united states', 'united states of america': 'united states', america: 'united states',
+  uk: 'united kingdom', gb: 'united kingdom', 'great britain': 'united kingdom', britain: 'united kingdom', england: 'united kingdom',
+  uae: 'united arab emirates', ksa: 'saudi arabia', nl: 'netherlands', 'the netherlands': 'netherlands', holland: 'netherlands',
+  de: 'germany', ca: 'canada', au: 'australia', in: 'india', pk: 'pakistan', sg: 'singapore',
+}
 
 // A validated rate row as the database takes it: before schema version 15
 // a quote / repost is saved as "other", its label kept in the usage note.

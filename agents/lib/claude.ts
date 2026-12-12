@@ -26,6 +26,7 @@ type TextBlock = { type: 'text'; text: string }
 export class Claude {
   private client: Anthropic
   readonly tokens: Record<string, TokenTotals> = {}
+  retries = 0 // answers that failed to parse and were asked again
 
   constructor(private config: OutreachConfig, private system: string, apiKey: string) {
     this.client = new Anthropic({ apiKey })
@@ -40,13 +41,23 @@ export class Claude {
         : { type: 'image', source: { type: 'base64', media_type: i.media_type as ImageBlock['source']['media_type'], data: i.data } })),
       { type: 'text', text: user },
     ]
-    const res = await this.client.messages.parse({
+    const call = (maxTokens: number) => this.client.messages.parse({
       model: m.model,
-      max_tokens: m.max_tokens,
+      max_tokens: maxTokens,
       system: [{ type: 'text', text: this.system, cache_control: { type: 'ephemeral' } }],
       messages: [{ role: 'user', content }],
       output_config: { format: zodOutputFormat(schema), effort: m.effort },
     })
+    let res: Awaited<ReturnType<typeof call>>
+    try {
+      res = await call(m.max_tokens)
+    } catch (err) {
+      // A cut-off answer fails to parse before stop_reason can be read:
+      // one retry with twice the room. (The failed call's tokens are not counted.)
+      if (!(err instanceof Error && /parse structured output/i.test(err.message))) {throw err}
+      this.retries++
+      res = await call(Math.min(m.max_tokens * 2, 32_000))
+    }
     const t = (this.tokens[m.model] ??= { input: 0, output: 0, cache_write: 0, cache_read: 0, calls: 0 })
     t.input += res.usage.input_tokens
     t.output += res.usage.output_tokens
