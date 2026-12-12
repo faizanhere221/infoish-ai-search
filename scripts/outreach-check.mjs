@@ -3471,13 +3471,22 @@ async function agentChecks() {
     assert.equal(ak.agentFromEmail('outreach@agents.invalid'), 'outreach')
     assert.equal(ak.agentFromEmail('outreach@infoishai.com'), null)
   })
+
+  await check('agent types: each its own account and its own default key scopes', () => {
+    assert.notEqual(ak.agentEmail('briefing'), ak.agentEmail('outreach'))
+    for (const n of ak.AGENT_NAMES) {assert.equal(ak.agentFromEmail(ak.agentEmail(n)), n)}
+    assert.deepEqual([...ak.DEFAULT_AGENT_SCOPES.briefing].sort(), ['briefing:read', 'runs:write'])
+    assert.ok(!ak.DEFAULT_AGENT_SCOPES.briefing.some((s) => ak.DEFAULT_AGENT_SCOPES.outreach.includes(s) && s !== 'runs:write'))
+  })
 }
 
 // Agent keys over HTTP. Needs AGENT_KEY (an outreach agent key from the Team
 // page) in .env.test.local; ADMIN_TOKEN or SUPER_ADMIN_TOKEN adds the
 // approval decision checks; SUPER_ADMIN_TOKEN adds the revoked-key check.
 // WRITES DATA: two question items in the approval queue (decided at once,
-// none left pending) and one extra key, revoked at once.
+// none left pending) and one extra key, revoked at once. With
+// SUPER_ADMIN_TOKEN it also adds the outreach and briefing agent accounts
+// when missing and makes one briefing key, revoked at once.
 async function agentHttpChecks() {
   const fileEnv = loadEnvFile(path.join(REPO_ROOT, '.env.test.local'))
   const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
@@ -3567,6 +3576,36 @@ async function agentHttpChecks() {
     skip('revoked agent key', 'SUPER_ADMIN_TOKEN not set')
     return
   }
+  // Two agent types side by side: adding briefing never returns the outreach
+  // account, and a briefing key gets only the briefing scopes. (Adds the
+  // briefing service account if it is missing; the test key is revoked.)
+  await check('Add agent: outreach and briefing are separate accounts with their own key scopes', async () => {
+    const add = async (agent) => {
+      const r = await call('POST', O + '/agents', { cookie: SUPER, body: { agent, reason: 'outreach-check agent types' } })
+      assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.json))
+      assert.equal(r.json.agent, agent)
+      return r.json.user_id
+    }
+    const outreachId = await add('outreach')
+    const briefingId = await add('briefing')
+    assert.notEqual(briefingId, outreachId, 'briefing must not return the outreach account')
+    assert.equal(await add('briefing'), briefingId, 'adding again returns the same briefing account')
+    const list = await call('GET', O + '/agents', { cookie: SUPER })
+    assert.equal(list.json.agents.find((x) => x.user_id === briefingId)?.agent, 'briefing')
+    assert.equal(list.json.agents.find((x) => x.user_id === outreachId)?.agent, 'outreach')
+    assert.deepEqual([...list.json.default_scopes.briefing].sort(), ['briefing:read', 'runs:write'])
+    const made = await call('POST', O + '/agents/' + encodeURIComponent(briefingId) + '/keys', { cookie: SUPER, body: { label: 'outreach-check ' + tag, reason: 'outreach-check agent types' } })
+    assert.equal(made.status, 201, JSON.stringify(made.json))
+    try {
+      assert.equal(made.json.agent_key.agent, 'briefing')
+      assert.deepEqual([...made.json.agent_key.scopes].sort(), ['briefing:read', 'runs:write'])
+      assert.equal((await call('GET', O + '/briefing', { bearer: made.json.key })).status, 200)
+      assert.equal((await call('GET', O + '/mailboxes', { bearer: made.json.key })).status, 403, 'no outreach scope')
+    } finally {
+      await call('DELETE', O + '/agent-keys/' + encodeURIComponent(made.json.agent_key.id), { cookie: SUPER, body: { reason: 'outreach-check agent types' } })
+    }
+  })
+
   await check('a revoked key answers 401 on the next request', async () => {
     const list = await call('GET', O + '/agents', { cookie: SUPER })
     assert.equal(list.status, 200)

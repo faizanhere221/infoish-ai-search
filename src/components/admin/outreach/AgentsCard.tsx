@@ -12,6 +12,7 @@ interface AgentsResponse {
   agents: AgentAccount[]
   scopes: { id: string; label: string }[]
   names: string[]
+  default_scopes: Record<string, string[]>
 }
 
 type Pending =
@@ -25,10 +26,17 @@ type Pending =
 export function AgentsCard({ isSuper }: { isSuper: boolean }) {
   const { toast } = useOutreach()
   const [data, setData] = useState<AgentsResponse | null>(null)
-  const [newAgent, setNewAgent] = useState('outreach')
+  // The agent type picked in "Add an agent". It must always be one of the
+  // options shown: a hard-coded 'outreach' default stayed in state after the
+  // outreach agent existed (and its option was hidden), so picking the first
+  // visible option fired no change and the form re-added outreach.
+  const [picked, setPicked] = useState('')
   const [labels, setLabels] = useState<Record<string, string>>({})
   const [pending, setPending] = useState<Pending | null>(null)
   const [shownKey, setShownKey] = useState<{ agent: string; key: string } | null>(null)
+  const [highlight, setHighlight] = useState<string | null>(null)
+  const available = data ? data.names.filter((n) => !data.agents.some((a) => a.agent === n && a.is_active)) : []
+  const newAgent = available.includes(picked) ? picked : available[0] ?? ''
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/outreach/agents')
@@ -53,12 +61,17 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
       })
     }
-    const body = await readJson<{ message: string; key?: string }>(res)
+    const body = await readJson<{ message: string; key?: string; agent?: string }>(res)
     if (!res.ok) {
       toast('error', body.error ?? 'Failed')
       return
     }
     if (pending.kind === 'key' && body.key) {setShownKey({ agent: pending.account.agent, key: body.key })}
+    // Show the agent that was added (or already existed): its row and keys.
+    if (pending.kind === 'add') {
+      setHighlight(body.agent ?? pending.agent)
+      setPicked('')
+    }
     toast('success', body.message)
     setPending(null)
     await load()
@@ -101,9 +114,11 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
           {data.agents.map((a) => {
             const active = a.keys.filter((k) => !k.revoked_at)
             return (
-              <div key={a.user_id} className="rounded-lg border border-slate-800 p-3">
+              <div key={a.user_id} className={highlight === a.agent ? 'rounded-lg border border-emerald-500/60 p-3' : 'rounded-lg border border-slate-800 p-3'}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm text-white">{a.agent} <span className="text-xs text-slate-500">{a.email}{a.is_active ? '' : ' · deactivated'}</span></p>
+                  <p className="text-sm text-white">{a.agent} <span className="text-xs text-slate-500">{a.email}{a.is_active ? '' : ' · deactivated'}</span>
+                    <span className="block text-xs text-slate-500">New keys get: {(data.default_scopes?.[a.agent] ?? []).join(', ') || 'no default scopes'}</span>
+                  </p>
                   {isSuper && a.is_active && (
                     <div className="flex items-center gap-2">
                       <input value={labels[a.user_id] ?? ''} onChange={(e) => setLabels({ ...labels, [a.user_id]: e.target.value })}
@@ -149,14 +164,16 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
           })}
 
           {isSuper ? (
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="flex flex-col gap-1 text-xs text-slate-400">Add an agent
-                <select value={newAgent} onChange={(e) => setNewAgent(e.target.value)} className={selectClass}>
-                  {data.names.filter((n) => !data.agents.some((a) => a.agent === n && a.is_active)).map((n) => <option key={n} value={n}>{n}</option>)}
-                </select>
-              </label>
-              <button onClick={() => setPending({ kind: 'add', agent: newAgent })} disabled={!newAgent} className={buttonClass}><Plus className="h-4 w-4" /> Add agent</button>
-            </div>
+            available.length === 0 ? <p className="text-xs text-slate-500">Every agent type has an account.</p> : (
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex flex-col gap-1 text-xs text-slate-400">Add an agent
+                  <select value={newAgent} onChange={(e) => setPicked(e.target.value)} className={selectClass}>
+                    {available.map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </label>
+                <button onClick={() => setPending({ kind: 'add', agent: newAgent })} disabled={!newAgent} className={buttonClass}><Plus className="h-4 w-4" /> Add {newAgent || 'agent'}</button>
+              </div>
+            )
           ) : <p className="text-xs text-slate-500">Only a super admin adds agents and makes or revokes keys.</p>}
         </div>
       )}
@@ -166,9 +183,9 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
           danger={pending.kind === 'revoke'}
           title={pending.kind === 'add' ? `Add the ${pending.agent} agent?` : pending.kind === 'key' ? `New key for ${pending.account.agent}?` : `Revoke key ${pending.key.key_prefix}…?`}
           description={pending.kind === 'add'
-            ? 'Creates a service account with no password and no profile. It does nothing until you give it a key.'
+            ? `Creates the ${pending.agent} service account (${pending.agent}@agents.invalid) with no password and no profile. It does nothing until you give it a key.`
             : pending.kind === 'key'
-              ? 'The key gets this agent\'s default scopes. It is shown once, right after this.'
+              ? `The key gets the ${pending.account.agent} agent's default scopes: ${(data?.default_scopes?.[pending.account.agent] ?? []).join(', ') || 'none'}. It is shown once, right after this.`
               : 'The agent using this key is refused from its next request.'}
           confirmLabel={pending.kind === 'add' ? 'Add agent' : pending.kind === 'key' ? 'Create key' : 'Revoke'}
           onConfirm={run}
