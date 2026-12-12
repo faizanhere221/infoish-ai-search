@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
 import { platformName } from '@/utils/constants'
 import {
   BRAND_STATUSES, CHANNEL_LABELS, CHANNELS, CREATOR_STATUSES, isStale, LIST_LABELS, listsFor, primaryLink, STALE_AFTER_DAYS, STATUS_LABELS,
-  type LeadType,
+  YT_CLEAR_DAYS, YT_DUE_WITHIN_DAYS, type LeadType,
 } from '@/lib/outreach/rules'
 import type { OutreachLeadRow } from '@/lib/outreach/types'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
@@ -119,6 +119,8 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   // enforces it); admins switch tabs or pick a person.
   const [owner, setOwner] = useState(sp.get('owner') ?? 'me')
   const [stale, setStale] = useState(sp.get('stale') === '1')
+  // YouTube API data reaching 28 days within 2 days (the daily briefing links here).
+  const [ytDue, setYtDue] = useState(sp.get('yt_due') === '1')
   const [splitOpen, setSplitOpen] = useState(false)
   const [status, setStatus] = useState(sp.get('status') ?? '')
   const [country, setCountry] = useState('')
@@ -129,7 +131,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   const [list, setList] = useState(sp.get('list') ?? '')
   // What the database has (lists, brand contacts: outreach_contacts_lists_migration.sql).
   // assignment: stale filter, auto-split (outreach_assignment_migration.sql).
-  const [features, setFeatures] = useState<{ lists: boolean; contacts: boolean; assignment?: boolean }>({ lists: false, contacts: false })
+  const [features, setFeatures] = useState<{ lists: boolean; contacts: boolean; assignment?: boolean; retention?: boolean }>({ lists: false, contacts: false })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [missingEmail, setMissingEmail] = useState(sp.get('missing') === 'email')
   const [showDeleted, setShowDeleted] = useState(sp.get('deleted') === '1')
@@ -211,13 +213,14 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     return () => clearTimeout(t)
   }, [q])
 
-  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
+  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, ytDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
 
   const filterParams = useMemo(() => {
     const p = new URLSearchParams()
     if (debouncedQ) {p.set('q', debouncedQ)}
     if (owner) {p.set('owner', owner)}
     if (stale) {p.set('stale', '1')}
+    if (ytDue) {p.set('yt_due', '1')}
     if (status) {p.set('status', status)}
     if (country) {p.set('country', country)}
     if (niche) {p.set('niche', niche)}
@@ -230,7 +233,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     p.set('sort', sort)
     p.set('dir', dir)
     return p
-  }, [debouncedQ, owner, stale, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
+  }, [debouncedQ, owner, stale, ytDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
   const inDeletedView = showDeleted && isAdmin
 
   const load = useCallback(async () => {
@@ -502,6 +505,18 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
               : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
           >
             Stale ({STALE_AFTER_DAYS}+ days)
+          </button>
+        )}
+        {features.retention && (
+          <button
+            onClick={() => setYtDue(!ytDue)}
+            aria-pressed={ytDue}
+            title={`YouTube API data not cleared yet and reaching ${YT_CLEAR_DAYS} days within ${YT_DUE_WITHIN_DAYS} days`}
+            className={ytDue
+              ? 'inline-flex items-center gap-1.5 rounded-lg border border-amber-600 bg-amber-950/50 px-3 py-1.5 text-sm text-amber-200'
+              : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
+          >
+            YouTube data due
           </button>
         )}
         <div className="flex-1" />

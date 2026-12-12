@@ -314,6 +314,15 @@ export function staleCutoff(now: Date = new Date(), days: number = STALE_AFTER_D
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000)
 }
 
+// YouTube API data is cleared 28 days after yt_fetched_at (RETENTION_YOUTUBE_DAYS
+// in retention.ts). "Due" (filter yt_due=1, the daily briefing): not cleared
+// yet and reaching 28 days within YT_DUE_WITHIN_DAYS, overdue rows included.
+export const YT_CLEAR_DAYS = 28
+export const YT_DUE_WITHIN_DAYS = 2
+export function ytDueCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - (YT_CLEAR_DAYS - YT_DUE_WITHIN_DAYS) * 24 * 60 * 60 * 1000)
+}
+
 export function isStale(
   lead: { status: string; last_activity_at?: string | null },
   now: Date = new Date(),

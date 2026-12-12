@@ -86,3 +86,8 @@ generic_email_domains:
   - zoho.com
   - yandex.com
   - mail.com
+
+# Agent 7's sending mailbox (briefings and alerts to Faizan only). Agent 5
+# never reads it or treats it as an outreach mailbox.
+reserved_mailboxes:
+  - alerts@getinfoishai.com

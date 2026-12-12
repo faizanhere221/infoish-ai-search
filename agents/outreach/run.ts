@@ -301,7 +301,8 @@ async function main() {
     const { mailboxes: allBoxes, features } = await api.mailboxes()
     if (features && features.agentSettings === false) {throw new Error('Run supabase/outreach_agents_migration.sql first.')}
     ownAddresses = new Set(allBoxes.map((b) => b.address.toLowerCase()))
-    let boxes = allBoxes.filter((b) => b.is_active && b.agent_enabled)
+    const reserved = new Set(config.reserved_mailboxes.map((a) => a.toLowerCase()))
+    let boxes = allBoxes.filter((b) => b.is_active && b.agent_enabled && !reserved.has(b.address.toLowerCase()))
     if (args.mailbox) {boxes = boxes.filter((b) => b.address.toLowerCase() === args.mailbox)}
     if (boxes.length === 0) {
       console.log('No mailbox is switched on for agents (Mailboxes tab, "Agents" card).')

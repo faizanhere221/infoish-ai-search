@@ -28,7 +28,7 @@ export class Claude {
   readonly tokens: Record<string, TokenTotals> = {}
   retries = 0 // answers that failed to parse and were asked again
 
-  constructor(private config: OutreachConfig, private system: string, apiKey: string) {
+  constructor(private config: Pick<OutreachConfig, 'models' | 'prices_per_mtok'>, private system: string, apiKey: string) {
     this.client = new Anthropic({ apiKey })
   }
 

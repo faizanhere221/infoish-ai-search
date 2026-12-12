@@ -42,6 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
     const filters = scopeToCaller({ ...parseLeadFilters(leadType, request.nextUrl.searchParams, caller.userId), deleted: false }, caller)
     if (!features.lists) {filters.list = null}
     if (!features.assignment) {filters.stale = false}
+    if (!features.retention) {filters.ytDue = false}
     const leads = await fetchAllRows<OutreachLead>(
       (from, to) => leadListQuery(supabase, leadType, filters, false).range(from, to),
       MAX_EXPORT_ROWS,

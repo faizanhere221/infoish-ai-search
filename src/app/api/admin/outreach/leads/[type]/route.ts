@@ -47,6 +47,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     const features = await outreachFeatures(supabase)
     if (!features.lists) {filters.list = null}
     if (!features.assignment) {filters.stale = false}
+    if (!features.retention) {filters.ytDue = false}
 
     if (sp.get('ids') === '1') {
       if (!caller.isAdmin) {return adminOnly()}

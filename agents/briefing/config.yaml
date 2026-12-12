@@ -1,0 +1,52 @@
+# Agent 7: daily briefing and instant alerts. Read-only: it never writes CRM
+# data or approvals. Every run reads docs/playbook.md and docs/agent-admin-map.md.
+agent: briefing
+enabled: true
+
+# Railway cron (UTC): 0 16 * * *  = 21:00 PKT for `npm run briefing`.
+# Alerts run straight after each Agent 5 run: npm run outreach; npm run briefing:alerts
+
+# Haiku writes only the headline and the "Notable replies" lines; code
+# writes everything else from the facts.
+model:
+  model: claude-haiku-5-5
+  effort: low
+  max_tokens: 4000
+
+prices_per_mtok:
+  claude-haiku-5-5:
+    input: 0.10
+    output: 0.50
+    cache_write: 0.125
+    cache_read: 0.01
+
+budget:
+  monthly_usd: 50
+
+# Briefings and alerts only, to BRIEFING_RECIPIENT only (agents/.env.local).
+# Password: IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM. Never used for outreach:
+# Agent 5 skips it (outreach/config.yaml reserved_mailboxes).
+smtp:
+  from: alerts@getinfoishai.com
+  host: smtp.hostinger.com
+  port: 465
+  max_emails_per_day: 20       # its own limit; alerts collapse into one email when near it
+
+# BRIEFING_RECIPIENT may never be an address at these domains.
+own_domains:
+  - getinfoishai.com
+  - infoishai.com
+  - buildxagents.com
+  - getbuildxagent.com
+  - buildxagent.com
+
+admin_base_url: https://infoishai.com
+max_alerts_per_run: 5          # more than this: one summary email instead
+
+expected_every_hours:
+  outreach: 6
+
+# The "Tomorrow" section, per agent.
+tomorrow:
+  outreach: "Agent 5 reads replies and queues drafts every 6 hours (06:00, 12:00, 18:00, 00:00 PKT once the Railway cron is on). It sends nothing."
+  briefing: "Agent 7 sends brand-reply and opt-out alerts after each Agent 5 run, and the next briefing at 21:00 PKT."

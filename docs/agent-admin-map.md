@@ -1,6 +1,6 @@
 # Agent admin map (Phase 1)
 
-Every route, table, field and status Agent 5 (Outreach & CRM) uses in Phase 1. Every agent run reads this file together with docs/playbook.md. When a route or field changes, update this file in the same change (master prompt rule 11).
+Every route, table, field and status Agent 5 (Outreach & CRM) and Agent 7 (daily briefing, scope `briefing:read` + `runs:write` only, never writes CRM data or approvals) use. Every agent run reads this file together with docs/playbook.md. When a route or field changes, update this file in the same change (master prompt rule 11).
 
 Phase 1 is reading only. The agent never sends email and never changes CRM data itself: it reads, then puts every intended change in the approval queue. A person approves it, and the change runs as that person through the same SQL functions the team uses.
 
@@ -27,6 +27,8 @@ Phase 1 is reading only. The agent never sends email and never changes CRM data 
 | `approvals:write` | POST `/approvals` | Add an item to the queue |
 | `approvals:read` | GET `/approvals?status=edited\|rejected\|redo&since=` | The agent's own decided items (feedback, redo) |
 | `runs:write` | POST `/agent-runs`, PATCH `/agent-runs/<id>`, GET `/agent-runs/latest`, GET `/agent-runs/usage` | Start / finish a run, the saved cursor, month-to-date cost |
+| `briefing:read` | GET `/briefing?date=YYYY-MM-DD` | Agent 7 only. The day's facts (Karachi day): pending approvals by type and priority (top 25 items), open questions, new learnings, YouTube API rows reaching 28 days within 2 days (`yt_due=1` filter on the creator / brand tables), live brand conversations (`replied`, `call_booked`) with owner and follow-up date, the day's counts (leads added, sends, replies, opt-outs, bounces, not interested, Creator Database adds with rates), 7-day reply rate, Agent 5's items per sender (notable replies), agent runs of the last 24 h with errors and mailbox errors, each agent's latest run, follow-ups due tomorrow, month-to-date cost, `briefing_emails_today` |
+| `briefing:read` | GET `/briefing/alerts?since=<ISO>` | Agent 7 only. Agent 5's new `urgent` brand items (lead type brand, or no lead) and `opt_out` items after `since`, oldest first, plus `briefing_emails_today` |
 | `learnings:write` | POST `/learnings` | Save a lesson from an edited, rejected or redone item |
 
 An agent reads every lead and partner (no owner filter), never writes a lead, and gets 403 on every other admin route.

@@ -1,0 +1,192 @@
+// Agent 7 (daily briefing and instant alerts). Read-only on the CRM: it
+// reads one summary route and records its own runs. It sends email only to
+// BRIEFING_RECIPIENT, from the alerts mailbox, through lib/mailer.ts.
+//
+//   npm run briefing                 send today's briefing (Railway cron 0 16 * * * UTC = 21:00 PKT)
+//   npm run briefing:dry             print today's briefing, send nothing, record nothing
+//   npm run briefing:alerts          email new brand replies / opt-outs since the last alerts run
+// Options: --date 2026-12-12 (briefing for that PKT day)  --no-llm (no model call)
+//          --dry-run with --alerts prints the alerts and keeps the cursor.
+
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { AdminApi } from '../lib/api.ts'
+import { Claude } from '../lib/claude.ts'
+import { loadBriefingConfig, type BriefingConfig } from '../lib/config.ts'
+import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
+import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mailer.ts'
+import { fallbackNotable, groupAlerts, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
+import type { BriefingAlert, BriefingFacts } from './types.ts'
+
+interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null }
+
+function parseArgs(argv: string[]): Args {
+  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null }
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i]
+    if (k === '--dry-run') {a.dryRun = true}
+    else if (k === '--alerts') {a.alerts = true}
+    else if (k === '--no-llm') {a.noLlm = true}
+    else if (k === '--date') {
+      const v = argv[++i] ?? ''
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {throw new Error('--date needs a date like 2026-12-12')}
+      a.date = v
+    } else {throw new Error(`Unknown option ${k}`)}
+  }
+  if (a.date && a.alerts) {throw new Error('--date is for the briefing, not --alerts')}
+  return a
+}
+
+const karachiToday = () => new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 10)
+
+const linesSchema = z.object({
+  headline: z.string().describe('One short line on what matters most today'),
+  notable: z.array(z.string()).describe('At most 5 lines: who replied, what they said, what the agent did'),
+})
+
+type Cursor = { alerts_since?: string }
+
+function readDoc(rel: string): string {
+  return readFileSync(join(REPO_DIR, rel), 'utf8')
+}
+
+// Refuse to start when the recipient or the sending mailbox is not safe.
+function makeMailer(cfg: BriefingConfig): OwnerMailer {
+  const from = cfg.smtp.from.toLowerCase()
+  if (!cfg.own_domains.includes(from.slice(from.indexOf('@') + 1))) {throw new Error(`smtp.from ${from} is not one of our domains`)}
+  const check = checkRecipient(process.env.BRIEFING_RECIPIENT, cfg.own_domains, [from])
+  if (!check.ok) {throw new Error(`Refusing to start: ${check.error}`)}
+  const password = process.env[imapPasswordVar(from)]
+  if (!password) {throw new Error(`Refusing to start: set ${imapPasswordVar(from)} in agents/.env.local`)}
+  return createOwnerMailer({
+    from, password, recipient: check.address,
+    host: process.env.SMTP_HOST || cfg.smtp.host,
+    port: Number(process.env.SMTP_PORT || cfg.smtp.port),
+  })
+}
+
+async function main() {
+  loadEnv()
+  const args = parseArgs(process.argv.slice(2))
+  const cfg = loadBriefingConfig()
+  if (!cfg.enabled) {console.log('Agent 7 is switched off in briefing/config.yaml (enabled: false).'); return}
+
+  // Every run reads the playbook and the admin map first.
+  const system = [
+    readFileSync(join(AGENTS_DIR, 'briefing', 'prompt.md'), 'utf8'),
+    `# docs/playbook.md\n\n${readDoc('docs/playbook.md')}`,
+    `# docs/agent-admin-map.md\n\n${readDoc('docs/agent-admin-map.md')}`,
+  ].join('\n\n---\n\n')
+
+  const api = new AdminApi(process.env.INFOISHAI_API_URL || 'http://localhost:3000', requireEnv('AGENT_BRIEFING_KEY'))
+  // A dry run sends nothing; it still says when sending would be refused.
+  let mailer: OwnerMailer | null = null
+  if (args.dryRun) {
+    const check = checkRecipient(process.env.BRIEFING_RECIPIENT, cfg.own_domains, [cfg.smtp.from])
+    if (!check.ok) {console.warn(`Note: a live run would refuse to start: ${check.error}`)}
+    else if (!process.env[imapPasswordVar(cfg.smtp.from)]) {console.warn(`Note: a live run would refuse to start: set ${imapPasswordVar(cfg.smtp.from)}`)}
+  } else {
+    mailer = makeMailer(cfg)
+  }
+
+  const latest = (await api.latestRun()).run // read-only; dry runs use it too
+  const prevCursor = (latest?.cursor ?? {}) as Cursor
+  const run = args.dryRun ? null : (await api.startRun(true, { budget_usd: cfg.budget.monthly_usd, mode: args.alerts ? 'alerts' : 'briefing' })).run
+  const counts: Record<string, unknown> = { mode: args.alerts ? 'alerts' : 'briefing', emails_sent: 0, budget_usd: cfg.budget.monthly_usd }
+  let cursor: Cursor = { ...prevCursor }
+  let claude: Claude | null = null
+  let fatal: string | null = null
+
+  try {
+    if (args.alerts) {
+      cursor = await alerts(api, cfg, mailer, prevCursor, counts, args.dryRun)
+    } else {
+      const facts = (await api.briefing<BriefingFacts>(args.date ?? karachiToday())).briefing
+      let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
+      if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {
+        claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model }, prices_per_mtok: cfg.prices_per_mtok }, system, requireEnv('ANTHROPIC_API_KEY'))
+        try {
+          const l = await claude.run('classify', linesSchema, [
+            'Write the headline and the notable-reply lines for today\'s briefing from these facts only.',
+            'Brand replies and opt-outs first. At most 5 notable lines, one per sender: who, what they said, what the agent did.',
+            `<facts>\n${JSON.stringify({ date: facts.date, approvals: facts.approvals, deals: facts.deals, today: facts.today, notable: facts.notable })}\n</facts>`,
+          ].join('\n\n'))
+          lines = { headline: noDashes(l.headline.trim()).slice(0, 200) || null, notable: l.notable.slice(0, 5).map((x) => noDashes(x.trim()).slice(0, 300)).filter(Boolean) }
+        } catch (err) {
+          console.warn(`Model lines failed, using plain lines: ${err instanceof Error ? err.message : err}`)
+        }
+      }
+      const { subject, text } = renderBriefing(facts, cfg, lines)
+      if (args.dryRun || !mailer) {
+        console.log(`To: ${process.env.BRIEFING_RECIPIENT || '(BRIEFING_RECIPIENT not set)'}\nFrom: ${cfg.smtp.from}\nSubject: ${subject}\n\n${text}`)
+      } else {
+        if (facts.briefing_emails_today >= cfg.smtp.max_emails_per_day) {throw new Error(`${cfg.smtp.from} reached its limit of ${cfg.smtp.max_emails_per_day} emails today`)}
+        await mailer.sendToOwner(subject, text)
+        counts.emails_sent = 1
+        console.log(`Briefing sent to ${mailer.recipient}.`)
+      }
+      counts.pending_approvals = facts.approvals.pending
+    }
+  } catch (err) {
+    fatal = err instanceof Error ? err.message : String(err)
+  } finally {
+    mailer?.close()
+  }
+
+  const cost = claude?.cost() ?? 0
+  if (claude) {console.log(`Tokens: ${JSON.stringify(claude.tokens)}  Cost: $${cost.toFixed(4)}`)}
+  if (run) {
+    await api.finishRun(run.id, {
+      status: fatal ? 'error' : 'ok',
+      counts: { ...counts, tokens: claude?.tokens ?? {} },
+      cursor: fatal ? undefined : (cursor as Record<string, unknown>),
+      cost_usd: cost,
+      error: fatal,
+    })
+  }
+  if (fatal) {
+    console.error(`Run failed: ${fatal}`)
+    process.exitCode = 1
+  }
+}
+
+// New brand replies and opt-outs since the last alerts run, one email per
+// sender (a summary email when there are many or the daily limit is near).
+// The first run starts from now: no backlog.
+async function alerts(api: AdminApi, cfg: BriefingConfig, mailer: OwnerMailer | null, prev: Cursor, counts: Record<string, unknown>, dry: boolean): Promise<Cursor> {
+  const startedAt = new Date().toISOString()
+  if (!prev.alerts_since) {
+    console.log('First alerts run: alerts start from now (nothing older is sent).')
+    counts.alerts_sent = 0
+    return { ...prev, alerts_since: startedAt }
+  }
+  const { alerts: found, briefing_emails_today: sentToday } = await api.briefingAlerts<BriefingAlert>(prev.alerts_since)
+  const groups = groupAlerts(found)
+  counts.alerts_found = groups.length
+  if (groups.length === 0) {
+    console.log('No new brand replies or opt-outs.')
+    return prev
+  }
+  const base = cfg.admin_base_url
+  // Keep one email of today's limit for the 21:00 briefing.
+  const room = cfg.smtp.max_emails_per_day - 1 - sentToday
+  const emails = groups.length > cfg.max_alerts_per_run || groups.length > room
+    ? [renderAlertDigest(groups, base)]
+    : groups.map((g) => renderAlert(g, base))
+  if (room < 1 && !dry) {throw new Error(`${cfg.smtp.from} is at its daily limit (${sentToday} sent); alerts wait for tomorrow`)}
+  for (const e of emails) {
+    if (dry || !mailer) {console.log(`\nSubject: ${e.subject}\n${e.text}`); continue}
+    await mailer.sendToOwner(e.subject, e.text)
+    counts.emails_sent = Number(counts.emails_sent) + 1
+  }
+  counts.alerts_sent = dry ? 0 : emails.length
+  const newest = found.reduce((m, a) => (a.created_at > m ? a.created_at : m), prev.alerts_since)
+  console.log(`${dry ? 'Would send' : 'Sent'} ${emails.length} alert email(s) for ${groups.length} sender(s).`)
+  return dry ? prev : { ...prev, alerts_since: newest }
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err)
+  process.exitCode = 1
+})

@@ -169,6 +169,15 @@ export class AdminApi {
     return this.call<{ partners: { partner_id: string; name: string; email: string | null; company: string | null }[] }>('GET', `/partners?q=${encodeURIComponent(q)}`)
   }
 
+  // Agent 7 (scope briefing:read). Typed by the caller: agents/briefing/types.ts.
+  briefing<T>(date: string) {
+    return this.call<{ briefing: T }>('GET', `/briefing?date=${encodeURIComponent(date)}`)
+  }
+
+  briefingAlerts<T>(since: string) {
+    return this.call<{ alerts: T[]; briefing_emails_today: number }>('GET', `/briefing/alerts?since=${encodeURIComponent(since)}`)
+  }
+
   usage() {
     return this.call<{ cost: Usage }>('GET', '/agent-runs/usage')
   }

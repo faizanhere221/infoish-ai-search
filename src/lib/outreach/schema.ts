@@ -29,6 +29,9 @@ export interface OutreachFeatures {
   assignment: boolean
   // outreach_claim_migration.sql (version 6): members "Claim next N"
   claim: boolean
+  // outreach_retention_migration.sql (version 7): yt_fetched_at / yt_cleared_at
+  // (the yt_due=1 filter, the daily briefing's YouTube line)
+  retention: boolean
   // outreach_purge_migration.sql (version 8): super admins permanently
   // delete soft-deleted brands so they import again
   purge: boolean
@@ -51,7 +54,7 @@ export interface OutreachFeatures {
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15,
   }
 }
 

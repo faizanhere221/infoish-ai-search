@@ -1,0 +1,206 @@
+# Infoishai Outreach Templates
+
+Approved templates for Agent 5. First emails and follow-ups from this file go out without review, inside mailbox limits. Everything else goes to the Approvals page.
+
+## How to use this file
+
+- `{placeholders}` are filled by the agent from the CRM. Never leave one empty: if a value is missing, skip the lead and add a question item.
+- `{personal_line}` is the only part the model writes. One sentence, about one real, recent video or post of theirs (or, for brands, one real product, launch or funding fact). Max 30 words. No praise words, no claims about results.
+- `{fresh_line}` (follow-ups) must add something new and real: a newer video of theirs, or an open brief in their niche described without the brand name. If nothing new and real exists, leave the line out. Never "just checking in".
+- The signature and company line are added by code from the mailbox. Don't write them in the body.
+- Every first email and follow-up ends with the STOP line before the signature.
+- The writing check runs on the filled email: no em dashes, no banned words from the playbook.
+- Sender names: `{sender_first_name}` = Faizan, or Farhan for farhan@getinfoishai.com. `{sender_title}` = founder, or co-founder for Farhan.
+
+## Shared lines
+
+STOP line (every first email and follow-up):
+
+> Not interested? Reply STOP and we won't email you again.
+
+Creator marketplace and fee line (creator first email and creator follow-ups only). Two versions:
+
+Not on Infoishai yet:
+
+> Joining the Infoishai marketplace is free: create your profile at infoishai.com/creators and brands find and contact you directly. On paid deals we bring you, a 10% fee comes out of your rate.
+
+Already has a profile on infoishai.com/creators:
+
+> You already have a free profile on Infoishai, so brands find and contact you there directly. On paid deals we bring you, a 10% fee comes out of your rate.
+
+The marketplace is free for creators. The 10% fee applies only to managed deals Infoishai brings, and comes out of the creator's rate.
+
+---
+
+## 1. Creator first email
+
+**Subject:** Paid collabs for {channel_name} ({niche} brands)
+
+```
+Hi {first_name},
+
+{personal_line}
+
+I'm {sender_first_name}, {sender_title} of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.
+
+We're building creator shortlists for tech and AI brands. To include you, please send:
+- Your rate card or packages, per platform and format
+- Your availability for the next two months
+- Your audience's top countries, with percentages (a screenshot of your analytics works)
+
+{marketplace_fee_line}
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+`{marketplace_fee_line}`: use the "already has a profile" version if the creator is on infoishai.com/creators, otherwise the "not on Infoishai yet" version (see Shared lines).
+
+## 2. Creator follow-up 1
+
+Same thread. Sent after `followup_after_days`, only if no reply.
+
+**Subject:** (same thread, Re:)
+
+```
+Hi {first_name},
+
+{fresh_line}
+
+If paid deals with tech and AI brands interest you, reply with your rates per format, your availability and your top audience countries. A screenshot of your analytics works.
+
+{marketplace_fee_line}
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+## 3. Creator follow-up 2 (last one)
+
+Only if the mailbox allows 2 or more follow-ups per lead.
+
+```
+Hi {first_name},
+
+Last note from me on this. {fresh_line}
+
+If the timing is off, no problem. Reply any time with your rates and top countries, and we'll keep you in mind for future tech and AI deals.
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+---
+
+## 4. Brand first emails
+
+Sent to the three contacts one day apart: decision maker, then marketing, then partnerships. If anyone at the company replies, stop the rest and alert Faizan. No creator names in any brand first email.
+
+`{creator_types}`: the agent writes this from the brand's product: niche + platforms + audience countries. Example: "AI tool and coding creators on YouTube and X, with audiences in the US, UK and Canada". Max 25 words.
+
+### 4a. Decision maker (founder, CEO)
+
+**Subject:** Tech creators for {company}
+
+```
+Hi {first_name},
+
+{personal_line}
+
+I run Infoishai. We match tech and AI brands with creators on YouTube, X, LinkedIn, TikTok and Instagram, and run paid deals for you from shortlist to payment.
+
+For {company}, the best fit looks like {creator_types}.
+
+Want a free shortlist of 3 to 5 creators, with their rates, median views and audience countries? Reply "yes" and I'll put it together for you.
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+### 4b. Marketing or growth lead
+
+**Subject:** Creator shortlist for {company}
+
+```
+Hi {first_name},
+
+{personal_line}
+
+I'm {sender_first_name} from Infoishai. We find tech creators for brands like {company} and handle the deal: outreach, rates, brief checks and payment to the creator.
+
+For {company}, I'd start with {creator_types}.
+
+I'd like to send you a free shortlist of 3 to 5 creators, with rates, median views from recent posts and audience countries. Want me to put one together?
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+### 4c. Partnerships or influencer lead
+
+**Subject:** More tech creators for {company}
+
+```
+Hi {first_name},
+
+{personal_line}
+
+I'm {sender_first_name} from Infoishai. We work with tech and AI creators on YouTube, X, LinkedIn, TikTok and Instagram, and we collect their rates and audience countries up front.
+
+If you're adding creators for {company}, {creator_types} look like a good fit.
+
+Happy to send a free shortlist of 3 to 5, with rates and audience data in one sheet. Want one?
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+## 5. Brand follow-up 1
+
+Same thread, each contact. Sent after `followup_after_days`, only if nobody at the company replied.
+
+```
+Hi {first_name},
+
+{fresh_line}
+
+The offer stands: a free shortlist of 3 to 5 tech creators for {company}, with rates and audience countries. Reply "yes" and I'll send it.
+
+Not interested? Reply STOP and we won't email you again.
+```
+
+`{fresh_line}` for brands: a real, new fact. Either a real count from the Creator Database ("We now have {n} {niche} creators with shared rates and audience data."), or a new launch or funding round of theirs. If neither, leave it out.
+
+---
+
+## 6. Pre-approved closing replies (go out without review)
+
+Only for creators, and only when the reply clearly fits one of these. Anything else gets a draft for approval.
+
+**6a. Not interested**
+
+```
+Thanks for letting me know, {first_name}. I won't follow up on this. If anything changes, reply any time.
+```
+
+**6b. Not now / later**
+
+```
+Thanks, noted. I'll reach out when a paid deal fits your channel.
+```
+
+**6c. Opt-out confirmation (after STOP)**
+
+```
+Done. You won't get more emails from us.
+```
+
+Send at most once. The contact is on the do-not-contact list before this goes out.
+
+No reply for: out of office, auto-replies, bounces, emoji reactions.
+
+---
+
+## 7. X DM (drafted by the agent, sent by a person)
+
+Only for creators with no email in their bio. Max 10 a day.
+
+```
+Hi {first_name}, {personal_line} I'm {sender_first_name} from Infoishai. We connect tech and AI brands with creators for paid deals. Want in? Send your rates per format, availability and top audience countries. Free profile at infoishai.com/creators so brands find you directly; on paid deals we bring you, 10% comes out of your rate.
+```
+
+Keep under 500 characters after filling.

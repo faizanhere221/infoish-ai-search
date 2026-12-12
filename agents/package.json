@@ -10,17 +10,23 @@
   "scripts": {
     "outreach": "tsx outreach/run.ts",
     "outreach:dry": "tsx outreach/run.ts --dry-run",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "briefing": "tsx briefing/run.ts",
+    "briefing:dry": "tsx briefing/run.ts --dry-run",
+    "briefing:alerts": "tsx briefing/run.ts --alerts",
+    "briefing:check": "tsx briefing/check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.4",
+    "nodemailer": "^10.6.6",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3"
   }

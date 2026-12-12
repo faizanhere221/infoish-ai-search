@@ -36,3 +36,20 @@ Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`
 ### Railway (prepared, not deployed)
 
 `Dockerfile` and `railway.json` are ready. Create a Railway service from this repo with the root directory as build context and `agents/railway.json` as the config file; set the env vars from `.env.example` in Railway (never in the image). Cron `0 1,7,13,19 * * *` (UTC) runs it every 6 hours, starting 06:00 PKT. The start command is `npm run outreach`. Point `INFOISHAI_API_URL` at production only after the dry run and a few manual live runs look right.
+
+## Agent 7: Daily briefing and alerts
+
+Read-only: its key has `briefing:read` and `runs:write` only. It reads one summary route (`/api/admin/outreach/briefing`) and never writes CRM data or approvals. It emails Faizan only: `BRIEFING_RECIPIENT`, from alerts@getinfoishai.com (`briefing/config.yaml` `smtp`), through `lib/mailer.ts`, which takes no recipient argument and refuses to start without exactly one valid personal address.
+
+```bash
+npm run briefing:dry                       # print today's briefing (PKT), send nothing, record nothing
+npm run briefing:dry -- --date 2026-12-11  # another day
+npm run briefing:dry -- --no-llm           # no model call ($0)
+npm run briefing                           # send it (Railway cron 0 16 * * * UTC = 21:00 PKT)
+npm run briefing:alerts                    # email new brand replies / opt-outs since the last alerts run
+npm run briefing:check                     # pure tests: recipient lock, section order, alert subjects
+```
+
+Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
+
+Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The mailbox's own limit is `smtp.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.

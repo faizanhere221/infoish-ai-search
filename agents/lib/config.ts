@@ -39,8 +39,40 @@ export const outreachConfigSchema = z.object({
     company_line: z.string().min(1),
   }),
   generic_email_domains: z.array(z.string()).default([]),
+  // Never read or used for outreach, even when switched on in the Mailboxes tab.
+  reserved_mailboxes: z.array(z.string()).default([]),
 })
 export type OutreachConfig = z.infer<typeof outreachConfigSchema>
+
+export const briefingConfigSchema = z.object({
+  agent: z.literal('briefing'),
+  enabled: z.boolean(),
+  model: modelSchema,
+  prices_per_mtok: z.record(z.string(), priceSchema),
+  budget: z.object({ monthly_usd: z.number().min(1) }),
+  smtp: z.object({
+    from: z.string().email(),
+    host: z.string().min(1),
+    port: z.number().int().min(1).max(65535),
+    max_emails_per_day: z.number().int().min(1).max(50),
+  }),
+  own_domains: z.array(z.string().min(3)).min(1),
+  admin_base_url: z.string().url(),
+  max_alerts_per_run: z.number().int().min(1).max(20),
+  // Hours between an agent's runs; the briefing flags it as not running after that plus one hour.
+  expected_every_hours: z.record(z.string(), z.number().min(1)).default({}),
+  tomorrow: z.record(z.string(), z.string()).default({}),
+})
+export type BriefingConfig = z.infer<typeof briefingConfigSchema>
+
+export function loadBriefingConfig(): BriefingConfig {
+  const raw = parse(readFileSync(join(AGENTS_DIR, 'briefing', 'config.yaml'), 'utf8'))
+  const parsed = briefingConfigSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(`briefing/config.yaml is invalid:\n${z.prettifyError(parsed.error)}`)
+  }
+  return parsed.data
+}
 
 export function loadOutreachConfig(): OutreachConfig {
   const raw = parse(readFileSync(join(AGENTS_DIR, 'outreach', 'config.yaml'), 'utf8'))

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import {
-  ASSIGN_SETTING_KEYS, emailDomain, isInterested, karachiToday, listsFor, staleCutoff, STALE_STATUSES,
+  ASSIGN_SETTING_KEYS, emailDomain, isInterested, karachiToday, listsFor, staleCutoff, STALE_STATUSES, ytDueCutoff,
   type AssignDefaults, type LeadType,
 } from '@/lib/outreach/rules'
 import type { ContactedInfo, DuplicateMatch, OutreachLead, OutreachTeamMember } from '@/lib/outreach/types'
@@ -343,6 +343,7 @@ export interface LeadFilters {
   missingEmail: boolean
   deleted: boolean // true: only deleted leads (admin "Deleted" filter); false: deleted leads hidden
   stale: boolean // open status, no activity for STALE_AFTER_DAYS (assignment migration; routes clear it before then)
+  ytDue: boolean // YouTube API data not cleared and reaching 28 days within 2 days (ytDueCutoff)
   list: string | null // needs the contacts/lists migration; routes clear it before then
   q: string | null
   sort: string
@@ -373,6 +374,7 @@ export function parseLeadFilters(leadType: LeadType, params: URLSearchParams, ca
     missingEmail: params.get('missing') === 'email',
     deleted: params.get('deleted') === '1',
     stale: params.get('stale') === '1',
+    ytDue: params.get('yt_due') === '1',
     list: (listsFor(leadType) as readonly string[]).includes(params.get('list') ?? '') ? params.get('list') : null,
     // PostgREST's or() syntax treats , ( ) as separators; strip them and the
     // ilike wildcards so a search term can't change the filter itself.
@@ -405,6 +407,7 @@ export function leadListQuery(
   if (f.list) {query = query.eq('list', f.list)}
   query = f.deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
   if (f.stale) {query = query.in('status', [...STALE_STATUSES]).lt('last_activity_at', staleCutoff().toISOString())}
+  if (f.ytDue) {query = query.is('yt_cleared_at', null).lte('yt_fetched_at', ytDueCutoff().toISOString())}
   if (f.q) {
     const term = f.q
     query = query.or(SEARCH_COLUMNS[leadType].map((c) => `${c}.ilike.%${term}%`).join(','))

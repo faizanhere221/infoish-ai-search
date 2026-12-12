@@ -3440,6 +3440,23 @@ async function agentChecks() {
     assert.ok(!ak.scopeAllows(['no_such_scope'], 'GET', O + '/mailboxes'))
   })
 
+  await check('briefing scope: Agent 7 reads the briefing and alerts, records runs, writes nothing else', () => {
+    const b = ak.DEFAULT_AGENT_SCOPES.briefing
+    for (const [m, p] of [['GET', O + '/briefing'], ['GET', O + '/briefing/alerts'], ['POST', O + '/agent-runs'], ['GET', O + '/agent-runs/latest'], ['GET', O + '/agent-runs/usage']]) {
+      assert.ok(ak.scopeAllows(b, m, p), m + ' ' + p)
+    }
+    for (const [m, p] of [['POST', O + '/approvals'], ['GET', O + '/approvals'], ['POST', O + '/learnings'], ['GET', O + '/leads/creators'], ['POST', O + '/briefing'], ['GET', O + '/briefing/x']]) {
+      assert.ok(!ak.scopeAllows(b, m, p), m + ' ' + p)
+    }
+    assert.ok(!ak.scopeAllows(ak.DEFAULT_AGENT_SCOPES.outreach, 'GET', O + '/briefing'), 'Agent 5 has no briefing:read')
+  })
+
+  await check('YouTube data due: not cleared and reaching 28 days within 2 days', () => {
+    const now = new Date('2026-12-12T12:00:00Z')
+    assert.equal(rules.ytDueCutoff(now).toISOString(), '2026-11-16T12:00:00.000Z')
+    assert.equal(rules.YT_CLEAR_DAYS, 28)
+  })
+
   await check('contact role tag: decision_maker / marketing / partnerships / unknown, empty = unknown, anything else refused', () => {
     assert.deepEqual([...rules.CONTACT_ROLE_TAGS], ['decision_maker', 'marketing', 'partnerships', 'unknown'])
     assert.equal(rules.validateContactFields({ email: 'a@b.co', role_tag: 'marketing' }, false).values.role_tag, 'marketing')

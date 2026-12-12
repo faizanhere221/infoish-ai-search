@@ -77,6 +77,13 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     label: "Read its own approval items (decisions, redo requests)",
     rules: [{ method: 'GET', path: new RegExp(`^${O}/approvals$`) }],
   },
+  'briefing:read': {
+    label: 'Read the daily briefing facts and new urgent items (Agent 7)',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/briefing$`) },
+      { method: 'GET', path: new RegExp(`^${O}/briefing/alerts$`) },
+    ],
+  },
   'approvals:write': {
     label: 'Add items to the approval queue',
     rules: [{ method: 'POST', path: new RegExp(`^${O}/approvals$`) }],
@@ -106,7 +113,9 @@ export function isAgentScope(s: string): s is AgentScope {
 // contacts, partners or the Database: those changes go to approvals.
 export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   outreach: ['leads:read', 'match:read', 'partners:read', 'database:read', 'mailboxes:read', 'approvals:read', 'approvals:write', 'runs:write', 'learnings:write'],
-  briefing: ['approvals:read', 'runs:write'],
+  // Agent 7 reads one purpose-built summary and records its runs; it never
+  // writes CRM data or approvals.
+  briefing: ['briefing:read', 'runs:write'],
   creator_discovery: ['match:read', 'runs:write', 'learnings:write'],
   brand_discovery: ['match:read', 'runs:write', 'learnings:write'],
   shortlists: ['database:read', 'leads:read', 'approvals:write', 'runs:write', 'learnings:write'],
