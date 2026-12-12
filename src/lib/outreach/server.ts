@@ -5,6 +5,7 @@ import {
   type AssignDefaults, type LeadType,
 } from '@/lib/outreach/rules'
 import type { ContactedInfo, DuplicateMatch, OutreachLead, OutreachTeamMember } from '@/lib/outreach/types'
+import { ytHideCutoff } from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -344,6 +345,9 @@ export interface LeadFilters {
   deleted: boolean // true: only deleted leads (admin "Deleted" filter); false: deleted leads hidden
   stale: boolean // open status, no activity for STALE_AFTER_DAYS (assignment migration; routes clear it before then)
   ytDue: boolean // YouTube API data not cleared and reaching 28 days within 2 days (ytDueCutoff)
+  ytHidden: boolean // YouTube data hidden: no good refresh for 30 days (schema 16; routes clear it before then)
+  retentionDue: boolean // reaching 12 months without contact within 30 days (schema 16)
+  onlyIds: string[] | null // set by the route for retentionDue (outreach_retention_due_soon ids)
   list: string | null // needs the contacts/lists migration; routes clear it before then
   q: string | null
   sort: string
@@ -375,6 +379,9 @@ export function parseLeadFilters(leadType: LeadType, params: URLSearchParams, ca
     deleted: params.get('deleted') === '1',
     stale: params.get('stale') === '1',
     ytDue: params.get('yt_due') === '1',
+    ytHidden: params.get('yt_hidden') === '1',
+    retentionDue: params.get('retention_due') === '1',
+    onlyIds: null,
     list: (listsFor(leadType) as readonly string[]).includes(params.get('list') ?? '') ? params.get('list') : null,
     // PostgREST's or() syntax treats , ( ) as separators; strip them and the
     // ilike wildcards so a search term can't change the filter itself.
@@ -408,6 +415,8 @@ export function leadListQuery(
   query = f.deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
   if (f.stale) {query = query.in('status', [...STALE_STATUSES]).lt('last_activity_at', staleCutoff().toISOString())}
   if (f.ytDue) {query = query.is('yt_cleared_at', null).lte('yt_fetched_at', ytDueCutoff().toISOString())}
+  if (f.ytHidden) {query = query.is('yt_cleared_at', null).lt('yt_fetched_at', ytHideCutoff().toISOString())}
+  if (f.onlyIds) {query = query.in('lead_id', f.onlyIds.length ? f.onlyIds : ['__none__'])}
   if (f.q) {
     const term = f.q
     query = query.or(SEARCH_COLUMNS[leadType].map((c) => `${c}.ilike.%${term}%`).join(','))

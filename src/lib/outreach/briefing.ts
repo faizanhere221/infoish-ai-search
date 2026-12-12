@@ -1,6 +1,9 @@
 import { createServerSupabase } from '@/lib/db'
 import { monthToDateCost, type MonthCost } from '@/lib/outreach/agent-runs'
+import { loadRetentionMode } from '@/lib/outreach/retention'
 import { addDays, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
+import { outreachFeatures } from '@/lib/outreach/schema'
+import { RETENTION_DUE_SOON_DAYS, ytHideCutoff } from '@/lib/outreach/youtube'
 import { fetchAllRows, loadTeam } from '@/lib/outreach/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -89,6 +92,71 @@ export interface BriefingFacts {
   followups_due_tomorrow: { creators: number; brands: number }
   cost: MonthCost
   briefing_emails_today: number // emails Agent 7 sent this Karachi day (its own send limit)
+  // Schema 16 (outreach_youtube_refresh_migration.sql); absent before it.
+  retention?: RetentionFacts
+}
+
+export interface RetentionFacts {
+  mode: 'counting only' | 'live' | 'live after the first manual run'
+  last_run: {
+    id: string
+    trigger: string
+    started_at: string
+    live: boolean
+    paused: boolean
+    pause_reasons: string[]
+    error: string | null
+    refreshed: number | null
+    quota_used: number | null
+    youtube_stopped: string | null
+    youtube_skipped: string | null
+    cleared: number
+    soft_deleted: number
+    hard_deleted: number
+  } | null
+  youtube: {
+    hidden_creators: number // no good refresh for 30 days: hidden on screen
+    hidden_brands: number
+    not_found_pending: number // 1-2 not-found days so far (cleared at 3)
+    refresh_failing: number // last check was an API error
+    unresolvable: number // URL / example video the refresh can't check
+  }
+  due_soon: { days: number; creators: number; brands: number } // reach 12 months without contact
+}
+
+export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionFacts | undefined> {
+  if (!(await outreachFeatures(supabase)).youtubeRefresh) {return undefined}
+  const hide = ytHideCutoff().toISOString()
+  const [mode, run, hiddenC, hiddenB, notFound, failing, unresolvable, due] = await Promise.all([
+    loadRetentionMode(supabase),
+    supabase.from('outreach_retention_runs').select('id, trigger, mode, paused, pause_reasons, counts, youtube, error, started_at')
+      .in('trigger', ['cron', 'manual']).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lt('yt_fetched_at', hide)),
+    headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).is('yt_cleared_at', null).lt('yt_fetched_at', hide)),
+    headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).gt('not_found_days', 0)),
+    headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).not('last_error', 'is', null).not('last_error', 'in', '(unresolvable_url,no_example_video)')),
+    headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).in('last_error', ['unresolvable_url', 'no_example_video'])),
+    supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS }),
+  ])
+  if (run.error) {throw run.error}
+  if (due.error) {throw due.error}
+  const r = run.data
+  const c = (r?.counts ?? {}) as { cleared?: Record<string, number>; soft_deleted?: Record<string, number>; hard_deleted?: Record<string, number> }
+  const y = (r?.youtube ?? {}) as { refreshed?: number; quota_used?: number; stopped?: string; skipped?: string }
+  const sum = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + (Number(b) || 0), 0)
+  const d = due.data as { creators: { count: number }; brands: { count: number } }
+  return {
+    mode: mode.label,
+    last_run: r ? {
+      id: r.id as string, trigger: r.trigger as string, started_at: r.started_at as string, live: r.mode === 'live',
+      paused: !!r.paused, pause_reasons: (r.pause_reasons as string[] | null) ?? [], error: clip(r.error, 200),
+      refreshed: typeof y.refreshed === 'number' ? y.refreshed : null, quota_used: typeof y.quota_used === 'number' ? y.quota_used : null,
+      youtube_stopped: y.stopped ?? null, youtube_skipped: y.skipped ?? null,
+      cleared: sum(c.cleared), soft_deleted: sum(c.soft_deleted), hard_deleted: sum(c.hard_deleted),
+    } : null,
+    youtube: { hidden_creators: hiddenC, hidden_brands: hiddenB, not_found_pending: notFound, refresh_failing: failing, unresolvable },
+    due_soon: { days: RETENTION_DUE_SOON_DAYS, creators: d.creators.count, brands: d.brands.count },
+  }
 }
 
 const OPEN_DEAL_STATUSES = ['replied', 'call_booked']
@@ -116,7 +184,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
 
   const [
     pendingRows, learningsNew, ytCreators, ytBrands, ytCreatorsOver, ytBrandsOver, deals, team, activity, activity7,
-    creatorsAdded, brandsAdded, dbAdded, runs, lastRuns, dueCreators, dueBrands, cost, notableRows,
+    creatorsAdded, brandsAdded, dbAdded, runs, lastRuns, dueCreators, dueBrands, cost, notableRows, retention,
   ] = await Promise.all([
     fetchAllRows<{ id: string; type: string; priority: string; agent: string; lead_type: string | null; lead_id: string | null; note: string | null; context: Record<string, unknown> | null; created_at: string; priority_rank: number | null }>(
       (from, to) => supabase.from('approvals').select('id, type, priority, agent, lead_type, lead_id, note, context, created_at, priority_rank')
@@ -154,6 +222,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     monthToDateCost(supabase, now),
     supabase.from('approvals').select('type, priority, lead_type, lead_id, note, context, created_at')
       .eq('agent', 'outreach').gte('created_at', s).lt('created_at', e).order('created_at', { ascending: true }).limit(500),
+    loadRetentionFacts(supabase),
   ])
   for (const r of [deals, dbAdded, runs, lastRuns, notableRows]) {if (r.error) {throw r.error}}
 
@@ -268,6 +337,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     followups_due_tomorrow: { creators: dueCreators, brands: dueBrands },
     cost,
     briefing_emails_today: briefingEmailsToday,
+    ...(retention ? { retention } : {}),
   }
 }
 

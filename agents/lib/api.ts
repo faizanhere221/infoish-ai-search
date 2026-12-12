@@ -171,8 +171,10 @@ export class AdminApi {
 
   // Agent 7 (scope briefing:read). Typed by the caller: agents/briefing/types.ts.
   // retention: also a DRY RUN of the retention job (the route only ever dry-runs it).
-  briefing<T, R = unknown>(date: string, retention = false) {
-    return this.call<{ briefing: T; retention?: R }>('GET', `/briefing?date=${encodeURIComponent(date)}${retention ? '&retention=1' : ''}`)
+  // youtube: the dry run also asks the YouTube API what the refresh would do
+  // (quota only, nothing written).
+  briefing<T, R = unknown>(date: string, retention = false, youtube = false) {
+    return this.call<{ briefing: T; retention?: R }>('GET', `/briefing?date=${encodeURIComponent(date)}${retention ? '&retention=1' : ''}${retention && youtube ? '&youtube=1' : ''}`)
   }
 
   briefingAlerts<T>(since: string) {

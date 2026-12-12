@@ -5,6 +5,7 @@ import { withContactSummaries } from '@/lib/outreach/contacts'
 import { createLead } from '@/lib/outreach/create'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { withDbFlags } from '@/lib/outreach/database-server'
+import { applyRetentionFilters, withYouTube } from '@/lib/outreach/youtube-server'
 import {
   adminOnly, fetchAllRows, filterValues, getOutreachCaller, leadListQuery, leadTypeFromSegment,
   parseLeadFilters, scopeToCaller, unauthorized, withDncFlags,
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (!features.lists) {filters.list = null}
     if (!features.assignment) {filters.stale = false}
     if (!features.retention) {filters.ytDue = false}
+    await applyRetentionFilters(supabase, leadType, filters, features)
 
     if (sp.get('ids') === '1') {
       if (!caller.isAdmin) {return adminOnly()}
@@ -64,7 +66,8 @@ export async function GET(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: 'Failed to load leads' }, { status: 500 })
     }
 
-    const flagged = await withDbFlags(supabase, leadType, await withDncFlags(supabase, (data ?? []) as OutreachLead[]))
+    const shown = await withYouTube(supabase, leadType, (data ?? []) as OutreachLead[], features)
+    const flagged = await withDbFlags(supabase, leadType, await withDncFlags(supabase, shown))
     const leads = leadType === 'brand' && features.contacts ? await withContactSummaries(supabase, flagged, features.contactRemoval) : flagged
     const meta = sp.get('meta') === '1' ? await filterValues(supabase, leadType) : undefined
 

@@ -121,6 +121,10 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   const [stale, setStale] = useState(sp.get('stale') === '1')
   // YouTube API data reaching 28 days within 2 days (the daily briefing links here).
   const [ytDue, setYtDue] = useState(sp.get('yt_due') === '1')
+  // Briefing links (schema 16): YouTube data hidden after 30 days without a
+  // good refresh; leads reaching 12 months without contact within 30 days.
+  const [ytHidden, setYtHidden] = useState(sp.get('yt_hidden') === '1')
+  const [retentionDue, setRetentionDue] = useState(sp.get('retention_due') === '1')
   const [splitOpen, setSplitOpen] = useState(false)
   const [status, setStatus] = useState(sp.get('status') ?? '')
   const [country, setCountry] = useState('')
@@ -131,7 +135,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   const [list, setList] = useState(sp.get('list') ?? '')
   // What the database has (lists, brand contacts: outreach_contacts_lists_migration.sql).
   // assignment: stale filter, auto-split (outreach_assignment_migration.sql).
-  const [features, setFeatures] = useState<{ lists: boolean; contacts: boolean; assignment?: boolean; retention?: boolean }>({ lists: false, contacts: false })
+  const [features, setFeatures] = useState<{ lists: boolean; contacts: boolean; assignment?: boolean; retention?: boolean; youtubeRefresh?: boolean }>({ lists: false, contacts: false })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [missingEmail, setMissingEmail] = useState(sp.get('missing') === 'email')
   const [showDeleted, setShowDeleted] = useState(sp.get('deleted') === '1')
@@ -213,7 +217,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     return () => clearTimeout(t)
   }, [q])
 
-  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, ytDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
+  useEffect(() => { setOffset(0) }, [debouncedQ, owner, stale, ytDue, ytHidden, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, sort, dir])
 
   const filterParams = useMemo(() => {
     const p = new URLSearchParams()
@@ -221,6 +225,8 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     if (owner) {p.set('owner', owner)}
     if (stale) {p.set('stale', '1')}
     if (ytDue) {p.set('yt_due', '1')}
+    if (ytHidden) {p.set('yt_hidden', '1')}
+    if (retentionDue) {p.set('retention_due', '1')}
     if (status) {p.set('status', status)}
     if (country) {p.set('country', country)}
     if (niche) {p.set('niche', niche)}
@@ -233,7 +239,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
     p.set('sort', sort)
     p.set('dir', dir)
     return p
-  }, [debouncedQ, owner, stale, ytDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
+  }, [debouncedQ, owner, stale, ytDue, ytHidden, retentionDue, status, country, niche, platform, channel, mailbox, list, missingEmail, showDeleted, isAdmin, sort, dir])
   const inDeletedView = showDeleted && isAdmin
 
   const load = useCallback(async () => {
@@ -507,7 +513,31 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
             Stale ({STALE_AFTER_DAYS}+ days)
           </button>
         )}
-        {features.retention && (
+        {features.youtubeRefresh && (
+          <>
+            <button
+              onClick={() => setYtHidden(!ytHidden)}
+              aria-pressed={ytHidden}
+              title="YouTube data hidden on screen: no good refresh for 30 days (never cleared for that)"
+              className={ytHidden
+                ? 'inline-flex items-center gap-1.5 rounded-lg border border-amber-600 bg-amber-950/50 px-3 py-1.5 text-sm text-amber-200'
+                : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
+            >
+              YouTube data hidden
+            </button>
+            <button
+              onClick={() => setRetentionDue(!retentionDue)}
+              aria-pressed={retentionDue}
+              title="Leads reaching 12 months without contact within 30 days: retention soft-deletes them then"
+              className={retentionDue
+                ? 'inline-flex items-center gap-1.5 rounded-lg border border-amber-600 bg-amber-950/50 px-3 py-1.5 text-sm text-amber-200'
+                : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
+            >
+              12 months soon
+            </button>
+          </>
+        )}
+        {features.retention && !features.youtubeRefresh && (
           <button
             onClick={() => setYtDue(!ytDue)}
             aria-pressed={ytDue}

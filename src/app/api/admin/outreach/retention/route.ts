@@ -1,35 +1,169 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
 import { requireSuperAdmin } from '@/lib/admin-auth'
+import { logAdminAction } from '@/lib/admin-action'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
-import { retentionIsLive, runOutreachRetention } from '@/lib/outreach/retention'
+import {
+  backupIsFresh, legacyRetentionDryRun, loadRetentionMode, RETENTION_BACKUP_MAX_AGE_HOURS, RETENTION_SETTING_KEYS,
+  RETENTION_YOUTUBE_FIELDS, retentionDryCounts, runRetentionJob, setRetentionSetting, type RetentionOutcome,
+} from '@/lib/outreach/retention'
+import { NEEDS_YOUTUBE_REFRESH_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
+export const maxDuration = 60
+
+function failed(outcome: Extract<RetentionOutcome, { ok: false }>, route: string) {
+  if (outcome.reason === 'needs_migration') {return NextResponse.json(NEEDS_YOUTUBE_REFRESH_MIGRATION, { status: 409 })}
+  captureError(outcome.error, { route })
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+}
 
 // GET /api/admin/outreach/retention (super admin): a dry run of the daily
-// outreach retention job. Returns what it would clear and delete right now,
-// changes nothing. `live` says whether the cron applies it
-// (OUTREACH_RETENTION_LIVE=1) or only logs these counts.
+// job. Writes no lead data (one outreach_retention_runs row records it).
+// ?youtube=1 also asks the YouTube API what the refresh would do (uses
+// quota). Returns the mode, what would be cleared / soft-deleted /
+// hard-deleted, the hard-delete backlog summary and the last 10 runs.
 export async function GET(request: NextRequest) {
   const denied = requireSuperAdmin(request)
   if (denied) {return denied}
   try {
     const supabase = createServerSupabase()
-    const result = await runOutreachRetention(supabase, true)
-    if (!result.ok) {
-      if (result.reason === 'needs_migration') {
-        return NextResponse.json(
-          { error: 'Run supabase/outreach_retention_migration.sql in the Supabase SQL Editor first.', code: 'outreach_needs_migration' },
-          { status: 409 },
-        )
+    if (!(await outreachFeatures(supabase)).youtubeRefresh) {
+      const legacy = await legacyRetentionDryRun(supabase)
+      if (!legacy.ok) {
+        captureError(legacy.error, { route: 'GET /api/admin/outreach/retention' })
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
       }
-      captureError(result.error, { route: 'GET /api/admin/outreach/retention' })
-      return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+      return NextResponse.json({ legacy: true, retention: legacy.counts, live: false, ...NEEDS_YOUTUBE_REFRESH_MIGRATION })
     }
-    return NextResponse.json({ retention: result.counts, live: retentionIsLive() })
+    const youtube = request.nextUrl.searchParams.get('youtube') === '1'
+    const outcome = await runRetentionJob(supabase, { trigger: 'dry', youtube, timeMs: 45_000 })
+    if (!outcome.ok) {return failed(outcome, 'GET /api/admin/outreach/retention')}
+    const { data: runs } = await supabase.from('outreach_retention_runs')
+      .select('id, trigger, mode, paused, pause_reasons, counts, youtube, before_counts, after_counts, error, started_at, finished_at')
+      .order('started_at', { ascending: false }).limit(10)
+    return NextResponse.json({ ...outcome.result, youtube_fields: RETENTION_YOUTUBE_FIELDS, runs: runs ?? [] })
   } catch (error) {
     captureError(error, { route: 'GET /api/admin/outreach/retention' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
+
+const postSchema = z.discriminatedUnion('action', [
+  // The manual run. backlog_total = the hard-delete total the super admin
+  // reviewed (GET); a different number now means review again.
+  z.object({ action: z.literal('run'), confirm: z.literal('RUN'), backlog_total: z.number().int().min(0) }),
+  // outreach-check only: up to 10 leads whose source is 'outreach-check'.
+  z.object({
+    action: z.literal('test'),
+    lead_ids: z.array(z.string().regex(/^[CB]-\d+$/)).min(1).max(10),
+    not_found_days: z.number().int().min(0).max(5).default(0),
+    now_offset_days: z.number().int().min(0).max(800).default(0),
+  }),
+])
+
+// POST (super admin): { action: 'run', confirm: 'RUN', backlog_total } runs
+// the job by hand: needs OUTREACH_RETENTION_LIVE=1, the switch on, and the
+// creators and brands Backup CSV downloaded in the last 24 hours. Hard
+// deletes go in steps of 100 until the backlog is done; returns before /
+// after counts. The first one lets the cron go live.
+// { action: 'test', lead_ids, not_found_days, now_offset_days } runs the
+// rules on outreach-check test leads only (scripts/outreach-check.mjs).
+export async function POST(request: NextRequest) {
+  const denied = requireSuperAdmin(request)
+  if (denied) {return denied}
+  const userId = request.headers.get('x-user-id')
+  try {
+    const parsed = postSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Invalid request', fields: parsed.error.flatten().fieldErrors }, { status: 400 })
+    }
+    const supabase = createServerSupabase()
+    if (!(await outreachFeatures(supabase)).youtubeRefresh) {return NextResponse.json(NEEDS_YOUTUBE_REFRESH_MIGRATION, { status: 409 })}
+
+    if (parsed.data.action === 'test') {
+      const ids = parsed.data.lead_ids
+      const creators = ids.filter((i) => i.startsWith('C-'))
+      const brands = ids.filter((i) => i.startsWith('B-'))
+      const [c, b] = await Promise.all([
+        creators.length ? supabase.from('outreach_creators').select('lead_id, source').in('lead_id', creators) : Promise.resolve({ data: [], error: null }),
+        brands.length ? supabase.from('outreach_brands').select('lead_id, source').in('lead_id', brands) : Promise.resolve({ data: [], error: null }),
+      ])
+      if (c.error) {throw c.error}
+      if (b.error) {throw b.error}
+      const found = [...(c.data ?? []), ...(b.data ?? [])] as { lead_id: string; source: string | null }[]
+      if (found.length !== ids.length || found.some((r) => r.source !== 'outreach-check')) {
+        return NextResponse.json({ error: 'Test runs work only on outreach-check test leads' }, { status: 403 })
+      }
+      const outcome = await runRetentionJob(supabase, {
+        trigger: 'test', startedBy: userId,
+        testLeads: ids.map((id) => ({ lead_type: id.startsWith('C-') ? 'creator' as const : 'brand' as const, lead_id: id })),
+        testNotFoundDays: parsed.data.not_found_days, testNowOffsetDays: parsed.data.now_offset_days,
+      })
+      if (!outcome.ok) {return failed(outcome, 'POST /api/admin/outreach/retention')}
+      return NextResponse.json(outcome.result)
+    }
+
+    const mode = await loadRetentionMode(supabase)
+    if (!mode.env_live) {
+      return NextResponse.json({ error: 'Retention is counting only: OUTREACH_RETENTION_LIVE is not 1 on the server.', code: 'retention_env_off' }, { status: 409 })
+    }
+    if (!mode.switch_on) {
+      return NextResponse.json({ error: 'Turn the retention switch on first (Team page).', code: 'retention_switch_off' }, { status: 409 })
+    }
+    if (!backupIsFresh(mode)) {
+      return NextResponse.json({
+        error: `Download the creators and brands Backup CSV first (within ${RETENTION_BACKUP_MAX_AGE_HOURS} hours of the run).`,
+        code: 'retention_backup_missing', backup: mode.backup,
+      }, { status: 409 })
+    }
+    const dry = await retentionDryCounts(supabase)
+    if (dry.hard_delete_total !== parsed.data.backlog_total) {
+      return NextResponse.json({
+        error: `The backlog changed: ${dry.hard_delete_total} rows now, ${parsed.data.backlog_total} reviewed. Review it again.`,
+        code: 'retention_backlog_changed', hard_delete_total: dry.hard_delete_total,
+      }, { status: 409 })
+    }
+    const outcome = await runRetentionJob(supabase, { trigger: 'manual', startedBy: userId, timeMs: 25_000 })
+    if (!outcome.ok) {return failed(outcome, 'POST /api/admin/outreach/retention')}
+    const r = outcome.result
+    logAdminAction({
+      request, adminId: userId, action: 'outreach_retention_manual_run', targetType: 'outreach_retention', targetId: r.run_id ?? 'run',
+      reason: 'manual retention run', before: r.before ?? null,
+      after: { ...(r.after ?? {}), paused: r.retention.paused, cleared: r.retention.cleared, soft_deleted: r.retention.soft_deleted, hard_deleted: r.retention.hard_deleted },
+    })
+    return NextResponse.json(r)
+  } catch (error) {
+    captureError(error, { route: 'POST /api/admin/outreach/retention' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
+
+const patchSchema = z.object({ switch_on: z.boolean() })
+
+// PATCH (super admin): { switch_on } the kill switch. Off takes effect on
+// the next run (read on every run); live also needs OUTREACH_RETENTION_LIVE=1.
+export async function PATCH(request: NextRequest) {
+  const denied = requireSuperAdmin(request)
+  if (denied) {return denied}
+  const userId = request.headers.get('x-user-id')
+  try {
+    const parsed = patchSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) {return NextResponse.json({ error: 'Send switch_on: true or false' }, { status: 400 })}
+    const supabase = createServerSupabase()
+    if (!(await outreachFeatures(supabase)).youtubeRefresh) {return NextResponse.json(NEEDS_YOUTUBE_REFRESH_MIGRATION, { status: 409 })}
+    const before = await loadRetentionMode(supabase)
+    await setRetentionSetting(supabase, RETENTION_SETTING_KEYS.switch, parsed.data.switch_on, userId)
+    const mode = await loadRetentionMode(supabase)
+    logAdminAction({
+      request, adminId: userId, action: 'outreach_retention_switch', targetType: 'outreach_settings', targetId: RETENTION_SETTING_KEYS.switch,
+      reason: parsed.data.switch_on ? 'switch on' : 'switch off', before: { switch_on: before.switch_on }, after: { switch_on: mode.switch_on },
+    })
+    return NextResponse.json({ message: parsed.data.switch_on ? 'Retention switch on' : 'Retention switch off', mode })
+  } catch (error) {
+    captureError(error, { route: 'PATCH /api/admin/outreach/retention' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

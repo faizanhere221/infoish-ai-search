@@ -9,6 +9,7 @@ import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, Card, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 import { AgentsCard } from '@/components/admin/outreach/AgentsCard'
+import { RetentionCard } from '@/components/admin/outreach/RetentionCard'
 
 // Shown wherever someone new is added: nobody's account or password is
 // created here.
@@ -388,6 +389,8 @@ export default function OutreachTeamPage() {
       {isSuper ? <AddMember /> : <p className="text-xs text-slate-500">Only a super admin adds or removes team members and changes roles.</p>}
 
       <AgentsCard isSuper={isSuper} />
+
+      {isSuper && <RetentionCard />}
 
       {pending && (
         <ReasonDialog

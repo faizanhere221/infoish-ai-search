@@ -8,6 +8,7 @@ import {
   adminOnly, getOutreachCaller, leadAccess, leadNotFound, leadTable, leadTypeFromSegment, unauthorized, withDncFlags,
 } from '@/lib/outreach/server'
 import type { OutreachLead } from '@/lib/outreach/types'
+import { withYouTube } from '@/lib/outreach/youtube-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -32,9 +33,10 @@ export async function GET(request: NextRequest, { params }: Params) {
     }
     if (!data) {return NextResponse.json({ error: 'Lead not found' }, { status: 404 })}
 
-    const [lead] = await withDncFlags(supabase, [data as OutreachLead])
     // subject (first contact) after outreach_followups_migration.sql
-    const { followUps } = await outreachFeatures(supabase)
+    const features = await outreachFeatures(supabase)
+    const { followUps } = features
+    const [lead] = await withDncFlags(supabase, await withYouTube(supabase, leadType, [data as OutreachLead], features))
     const { data: activity } = await supabase
       .from('outreach_activity')
       .select(`id, user_id, action, mailbox_id, channel, changes, undone_at, created_at${followUps ? ', subject' : ''}`)

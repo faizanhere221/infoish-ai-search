@@ -8,6 +8,7 @@ import {
 } from '@/lib/outreach/server'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import type { OutreachLead } from '@/lib/outreach/types'
+import { applyRetentionFilters, withYouTube } from '@/lib/outreach/youtube-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -43,10 +44,15 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
     if (!features.lists) {filters.list = null}
     if (!features.assignment) {filters.stale = false}
     if (!features.retention) {filters.ytDue = false}
-    const leads = await fetchAllRows<OutreachLead>(
+    await applyRetentionFilters(supabase, leadType, filters, features)
+    const stored = await fetchAllRows<OutreachLead>(
       (from, to) => leadListQuery(supabase, leadType, filters, false).range(from, to),
       MAX_EXPORT_ROWS,
     )
+    // Stale YouTube fields are left out of the export too; Avg views / Eng %
+    // come from the raw refresh data when the row has none (500 per query).
+    const leads: OutreachLead[] = []
+    for (let i = 0; i < stored.length; i += 500) {leads.push(...(await withYouTube(supabase, leadType, stored.slice(i, i + 500), features)))}
 
     const [team, dncRows, mailboxRows] = await Promise.all([
       loadTeam(supabase),

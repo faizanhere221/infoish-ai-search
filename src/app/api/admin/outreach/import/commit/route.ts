@@ -4,7 +4,9 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logActivity } from '@/lib/activity'
 import { classifyImportRows } from '@/lib/outreach/import'
-import { chunkRows, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner } from '@/lib/outreach/rules'
+import { chunkRows, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner, listFromSource } from '@/lib/outreach/rules'
+import { outreachFeatures } from '@/lib/outreach/schema'
+import { stripStoredScores } from '@/lib/outreach/youtube'
 import { getOutreachCaller, loadAssignDefaults, loadTeam, mapDbError, unauthorized } from '@/lib/outreach/server'
 
 export const dynamic = 'force-dynamic'
@@ -44,6 +46,11 @@ export async function POST(request: NextRequest) {
     const teamIds = new Set(team.filter((t) => t.is_active).map((t) => t.user_id))
 
     const classified = await classifyImportRows(supabase, lead_type, rows)
+    // YouTube finder files (creators_new / creators_review): no stored scores
+    // from API data (avg views, engagement, ratios). The raw counts stay; the
+    // refresh stores raw videos and the screens calculate the rest. Schema 16.
+    const stripScores = lead_type === 'creator' && ['creators_new', 'creators_review'].includes(listFromSource('creator', source))
+      && (await outreachFeatures(supabase)).youtubeRefresh
     // owner_set: true = the preview chose this row's owner, Unassigned included.
     // (The row schema drops unknown keys, so it's read from the raw rows.)
     const ownerSetRows = new Set(
@@ -65,7 +72,8 @@ export async function POST(request: NextRequest) {
         skipped.push({ row: c.row, reason: 'Owner is not an active team member' })
         continue
       }
-      toInsert.push({ ...c.lead, owner_user_id: owner, _row: c.row })
+      const lead = stripScores ? stripStoredScores(c.lead as Record<string, unknown>) : c.lead
+      toInsert.push({ ...lead, owner_user_id: owner, _row: c.row })
     }
 
     // IMPORT_BATCH_SIZE rows per call, each its own transaction (the page

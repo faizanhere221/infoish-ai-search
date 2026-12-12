@@ -1,93 +1,310 @@
+import { randomUUID } from 'node:crypto'
 import { createServerSupabase } from '@/lib/db'
-import { isMissingSchema } from '@/lib/outreach/schema'
+import { captureMessage } from '@/lib/error-tracking'
+import { isMissingSchema, outreachSchemaVersion } from '@/lib/outreach/schema'
+import { RETENTION_MAX_CLEAR, RETENTION_MAX_DELETE } from '@/lib/outreach/youtube'
+export { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
+import { dueYouTubeLeads, refreshYouTube, simulateNotFound, type RefreshSummary } from '@/lib/outreach/youtube-refresh'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
-// Outreach data retention: the rules the Privacy Policy promises, run daily
-// by outreach_retention() (latest: supabase/outreach_retention_v2_migration.sql)
-// from /api/cron/daily-summary. The SQL is the source of truth; these mirror
-// its constants for the docs and logs. Change both together.
-// Removed leads keep their activity rows, unlinked (lead_id null) and pointed
-// at a tombstone, so dashboard counts don't change. At the YouTube clear,
-// contacted creators keep their email and socials; only never-contacted ones
-// lose description emails and socials.
-export const RETENTION_YOUTUBE_DAYS = 28 // YouTube API data cleared (YouTube's rule: 30)
-export const RETENTION_NO_CONTACT_MONTHS = 12 // lead deleted after this long with no contact
-export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
+// Outreach data retention, run daily from /api/cron/daily-summary (never a
+// second Vercel cron). Since supabase/outreach_youtube_refresh_migration.sql
+// (schema 16) the rules are:
+// - YouTube data is REFRESHED from the API (youtube-refresh.ts). Fields are
+//   cleared only after 3 separate "not found / private" days; errors never
+//   clear. No good refresh for 30 days: hidden on screen, not cleared.
+// - Manual data (email, notes, status, tags, owner, contact history,
+//   Database, rates, partners, brand contacts, anything typed) is never
+//   changed.
+// - 12 months without contact: soft delete. Hard delete only for rows
+//   soft-deleted 30+ days ago.
+// - Caps: 25 clears, 100 soft deletes, 100 hard deletes per run. Over a cap
+//   the cron run writes nothing and reports "paused, needs review".
+// - Every change is a row in outreach_retention_log; every run a row in
+//   outreach_retention_runs.
+// - Live only when OUTREACH_RETENTION_LIVE=1 AND the switch on the Team page
+//   is on (outreach_settings.retention_switch). The cron stays counting-only
+//   until a super admin has done the first manual run.
+// The SQL is the source of truth; these mirror its constants. Change both.
 
-// What the YouTube clear (rule a) empties, mirrored from outreach_retention()
-// in outreach_partners_migration.sql (its latest version). A field a person
-// typed (an `edited` activity row names it) is kept. Change both together.
+export const RETENTION_NO_CONTACT_MONTHS = 12 // lead soft-deleted after this long with no contact
+export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
+export const RETENTION_MANUAL_MAX_ROUNDS = 30 // manual run: up to 30 x 100 hard deletes
+export const RETENTION_BACKUP_MAX_AGE_HOURS = 24
+
+export const RETENTION_SETTING_KEYS = {
+  switch: 'retention_switch',
+  firstManual: 'retention_first_manual_at',
+  backupCreators: 'retention_backup_creators_at',
+  backupBrands: 'retention_backup_brands_at',
+} as const
+
+// What a YouTube clear (3 not-found days) empties, mirrored from
+// outreach_retention() in outreach_youtube_refresh_migration.sql. A field a
+// person typed is kept. Email and socials are never touched.
 export const RETENTION_YOUTUBE_FIELDS = {
   creators: [
     'name', 'profile_url', 'country', 'subscribers', 'avg_views', 'engagement_pct', 'does_sponsorships', 'sponsor_brands',
     'extra: views_to_subs_pct, recent_video_titles, uploads_last_30_days, days_since_last_upload, avg_views_last10, fetched_at',
   ],
-  creators_never_contacted_also: ['email', 'instagram', 'x', 'linkedin', 'tiktok', 'website'],
   brands: ['why_them', 'extra: creators, creators_count, example_video_url, example_video_title, evidence, sponsor_link, first_seen, fetched_at'],
-  deleted_whole: 'a creator never contacted with nothing typed by a person',
+  never_touched: 'email, socials, notes, status, tags, owner, list, contact history, Creator / Client Database, rates, partners, brand contacts, any field a person typed',
 } as const
 
-export interface RetentionCounts {
-  dry_run: boolean
-  creators: {
-    youtube_cleared: number
-    youtube_deleted: number
-    stale_deleted: number
-    soft_deleted_deleted: number
-  }
-  brands: {
-    youtube_cleared: number
-    stale_deleted: number
-    soft_deleted_deleted: number
-    contacts_stale_deleted: number
-    contacts_removed_deleted: number
-  }
-  // outreach_partners_migration.sql: no contact for 12 months (Active partner
-  // and Paused exempt), soft-deleted 30+ days.
-  partners?: { stale_deleted: number; soft_deleted_deleted: number }
-  partners_deleted?: number
-  dnc_entries_kept: number
-  // outreach_retention_v2_migration.sql: activity rows unlinked (kept for
-  // the stats), keys kept as SHA-256 hashes, hashes past 12 months dropped.
-  // outreach_fingerprint_migration.sql: hashes only for contacted leads /
-  // contacts, and every hash goes at 12 months (no DNC exception).
-  activity_unlinked?: number
-  key_hashes_written?: number
-  key_hashes_expired?: number
+export interface RetentionMode {
+  env_live: boolean
+  switch_on: boolean
+  live: boolean // env AND switch
+  first_manual_at: string | null
+  cron_live: boolean // live AND the first manual run is done
+  backup: { creators: string | null; brands: string | null }
+  label: 'counting only' | 'live' | 'live after the first manual run'
 }
 
-export type RetentionResult =
-  | { ok: true; counts: RetentionCounts }
-  | { ok: false; reason: 'needs_migration' | 'failed'; error?: unknown }
-
-// The job changes data only when OUTREACH_RETENTION_LIVE=1. Anything else
-// is a dry run: counts what it would do, writes nothing.
-export function retentionIsLive(): boolean {
+export function retentionEnvLive(): boolean {
   return process.env.OUTREACH_RETENTION_LIVE === '1'
 }
 
-export async function runOutreachRetention(supabase: Supabase, dryRun: boolean): Promise<RetentionResult> {
-  const { data, error } = await supabase.rpc('outreach_retention', { p_dry_run: dryRun })
-  if (error) {
-    return { ok: false, reason: isMissingSchema(error) ? 'needs_migration' : 'failed', error }
+export async function loadRetentionMode(supabase: Supabase): Promise<RetentionMode> {
+  const { data } = await supabase.from('outreach_settings').select('key, value').in('key', Object.values(RETENTION_SETTING_KEYS))
+  const v = new Map((data ?? []).map((r) => [r.key as string, r.value as unknown]))
+  const str = (k: string) => (typeof v.get(k) === 'string' ? (v.get(k) as string) : null)
+  const env_live = retentionEnvLive()
+  const switch_on = v.get(RETENTION_SETTING_KEYS.switch) === true
+  const live = env_live && switch_on
+  const first_manual_at = str(RETENTION_SETTING_KEYS.firstManual)
+  const cron_live = live && !!first_manual_at
+  return {
+    env_live, switch_on, live, first_manual_at, cron_live,
+    backup: { creators: str(RETENTION_SETTING_KEYS.backupCreators), brands: str(RETENTION_SETTING_KEYS.backupBrands) },
+    label: cron_live ? 'live' : live ? 'live after the first manual run' : 'counting only',
   }
-  return { ok: true, counts: data as RetentionCounts }
 }
 
-// One line for logs: "dry run: creators 12 cleared, 30 deleted (YouTube) ..."
-export function retentionSummary(c: RetentionCounts): string {
+export async function setRetentionSetting(supabase: Supabase, key: string, value: unknown, userId: string | null) {
+  const { error } = await supabase.from('outreach_settings').upsert({ key, value, updated_by: userId, updated_at: new Date().toISOString() })
+  if (error) {throw error}
+}
+
+export function backupIsFresh(mode: RetentionMode, now: Date = new Date()): boolean {
+  const ok = (iso: string | null) => !!iso && now.getTime() - Date.parse(iso) <= RETENTION_BACKUP_MAX_AGE_HOURS * 3_600_000
+  return ok(mode.backup.creators) && ok(mode.backup.brands)
+}
+
+// outreach_retention() result (schema 16).
+export interface RetentionCounts {
+  dry_run: boolean
+  mode: 'cron' | 'manual' | 'test'
+  paused: boolean
+  pause_reasons: string[]
+  caps: { clear: number; delete: number }
+  cleared: { creators: number; brands: number }
+  soft_deleted: { creators: number; brands: number }
+  hard_deleted: { creators: number; brands: number; contacts: number; partners: number }
+  hard_delete_total: number
+  hard_delete_remaining: number
+  kept_needs_review: { creators_in_database: number; creators_partner_linked: number; brands_in_database: number }
+  key_hashes_expired: number
+  dnc_entries_kept: number
+  activity_unlinked?: number
+  key_hashes_written?: number
+  backlog?: Record<string, unknown>
+}
+
+async function retentionRpc(supabase: Supabase, args: Record<string, unknown>): Promise<RetentionCounts> {
+  const { data, error } = await supabase.rpc('outreach_retention', {
+    p_max_clear: RETENTION_MAX_CLEAR, p_max_delete: RETENTION_MAX_DELETE, ...args,
+  })
+  if (error) {throw error}
+  return data as RetentionCounts
+}
+
+// The SQL rules only, as a dry run (no run row, no API call): the manual
+// run compares the backlog the super admin confirmed with this.
+export async function retentionDryCounts(supabase: Supabase): Promise<RetentionCounts> {
+  return retentionRpc(supabase, { p_dry_run: true, p_mode: 'cron' })
+}
+
+// Rows per table, for the manual run's before / after.
+export async function retentionTableCounts(supabase: Supabase): Promise<Record<string, number>> {
+  const head = async (table: string, col?: string, isNull?: boolean) => {
+    let q = supabase.from(table).select('*', { count: 'exact', head: true })
+    if (col) {q = isNull ? q.is(col, null) : q.not(col, 'is', null)}
+    const { count, error } = await q
+    if (error) {throw error}
+    return count ?? 0
+  }
+  const [ca, cd, cc, ba, bd, bc, xa, xr, pa, pd, log] = await Promise.all([
+    head('outreach_creators', 'deleted_at', true),
+    head('outreach_creators', 'deleted_at', false),
+    head('outreach_creators', 'yt_cleared_at', false),
+    head('outreach_brands', 'deleted_at', true),
+    head('outreach_brands', 'deleted_at', false),
+    head('outreach_brands', 'yt_cleared_at', false),
+    head('outreach_brand_contacts', 'deleted_at', true),
+    head('outreach_brand_contacts', 'deleted_at', false),
+    head('outreach_partners', 'deleted_at', true),
+    head('outreach_partners', 'deleted_at', false),
+    head('outreach_retention_log'),
+  ])
+  return {
+    creators: ca, creators_soft_deleted: cd, creators_youtube_cleared: cc,
+    brands: ba, brands_soft_deleted: bd, brands_youtube_cleared: bc,
+    contacts: xa, contacts_removed: xr, partners: pa, partners_deleted: pd, retention_log_rows: log,
+  }
+}
+
+function addCounts(a: RetentionCounts, b: RetentionCounts): RetentionCounts {
+  return {
+    ...b,
+    cleared: { creators: a.cleared.creators + b.cleared.creators, brands: a.cleared.brands + b.cleared.brands },
+    soft_deleted: { creators: a.soft_deleted.creators + b.soft_deleted.creators, brands: a.soft_deleted.brands + b.soft_deleted.brands },
+    hard_deleted: {
+      creators: a.hard_deleted.creators + b.hard_deleted.creators, brands: a.hard_deleted.brands + b.hard_deleted.brands,
+      contacts: a.hard_deleted.contacts + b.hard_deleted.contacts, partners: a.hard_deleted.partners + b.hard_deleted.partners,
+    },
+    hard_delete_total: a.hard_delete_total,
+    activity_unlinked: (a.activity_unlinked ?? 0) + (b.activity_unlinked ?? 0),
+    key_hashes_written: (a.key_hashes_written ?? 0) + (b.key_hashes_written ?? 0),
+  }
+}
+
+export type RetentionTrigger = 'cron' | 'manual' | 'dry' | 'test'
+
+export interface RetentionRunResult {
+  run_id: string | null
+  trigger: RetentionTrigger
+  live: boolean
+  mode: RetentionMode
+  youtube: RefreshSummary | { skipped: 'counting' | 'not_requested'; due_creators?: number; due_brands?: number } | { simulated_not_found_days: number }
+  retention: RetentionCounts
+  rounds: number
+  before?: Record<string, number>
+  after?: Record<string, number>
+}
+
+export type RetentionOutcome =
+  | { ok: true; result: RetentionRunResult }
+  | { ok: false; reason: 'needs_migration' | 'failed'; error?: unknown }
+
+export interface RetentionOptions {
+  trigger: RetentionTrigger
+  startedBy?: string | null
+  youtube?: boolean // dry runs: call the YouTube API (quota) to show what the refresh would do
+  testLeads?: { lead_type: 'creator' | 'brand'; lead_id: string }[]
+  testNotFoundDays?: number
+  testNowOffsetDays?: number
+  timeMs?: number
+}
+
+// One run. `cron`: live only when cron_live, else counting only (no API
+// calls, no writes). `manual`: the caller (route) checked the switch, the
+// backup and the confirmation; hard deletes go in rounds of 100 until done.
+// `dry`: counts, writes nothing (API calls only with youtube: true). `test`:
+// the given outreach-check leads only.
+export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions): Promise<RetentionOutcome> {
+  if ((await outreachSchemaVersion(supabase)) < 16) {return { ok: false, reason: 'needs_migration' }}
+  const mode = await loadRetentionMode(supabase)
+  const live = opts.trigger === 'test' ? true : opts.trigger === 'manual' ? mode.live : opts.trigger === 'cron' ? mode.cron_live : false
+  const runId = randomUUID()
+  const now = new Date()
+  // A dry run without the YouTube API (the Team page card, the briefing's
+  // --retention) spends nothing and changes nothing: no run row.
+  const record = opts.trigger !== 'dry' || !!opts.youtube
+
+  if (record) {
+    const { error: insErr } = await supabase.from('outreach_retention_runs').insert({
+      id: runId, trigger: opts.trigger, mode: live ? 'live' : 'counting', started_by: opts.startedBy ?? null,
+    })
+    if (insErr) {return { ok: false, reason: isMissingSchema(insErr) ? 'needs_migration' : 'failed', error: insErr }}
+  }
+
+  try {
+    const before = opts.trigger === 'manual' ? await retentionTableCounts(supabase) : undefined
+
+    let youtube: RetentionRunResult['youtube']
+    if (opts.trigger === 'test') {
+      const days = Math.max(0, Math.min(opts.testNotFoundDays ?? 0, 5))
+      // Karachi days ending at today + the test's day offset.
+      const end = now.getTime() + (opts.testNowOffsetDays ?? 0) * 86_400_000
+      const dayList = Array.from({ length: days }, (_, i) => new Date(end - (days - 1 - i) * 86_400_000 + 5 * 3_600_000).toISOString().slice(0, 10))
+      if (days && opts.testLeads?.length) {await simulateNotFound(supabase, runId, opts.testLeads, dayList)}
+      youtube = { simulated_not_found_days: days }
+    } else if (live) {
+      youtube = await refreshYouTube(supabase, { dryRun: false, runId, timeMs: opts.timeMs })
+    } else if (opts.trigger === 'dry' && opts.youtube) {
+      youtube = await refreshYouTube(supabase, { dryRun: true, runId, timeMs: opts.timeMs })
+    } else {
+      const due = await dueYouTubeLeads(supabase, now)
+      youtube = {
+        skipped: opts.trigger === 'dry' ? 'not_requested' : 'counting',
+        due_creators: due.filter((d) => d.lead_type === 'creator').length,
+        due_brands: due.filter((d) => d.lead_type === 'brand').length,
+      }
+    }
+
+    let retention: RetentionCounts
+    let rounds = 1
+    if (opts.trigger === 'test') {
+      retention = await retentionRpc(supabase, {
+        p_dry_run: false, p_run_id: runId, p_mode: 'test', p_lead_ids: (opts.testLeads ?? []).map((l) => l.lead_id),
+        p_now: new Date(now.getTime() + (opts.testNowOffsetDays ?? 0) * 86_400_000).toISOString(),
+      })
+    } else if (!live) {
+      retention = await retentionRpc(supabase, { p_dry_run: true, p_run_id: runId, p_mode: 'cron' })
+    } else if (opts.trigger === 'cron') {
+      retention = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'cron' })
+    } else {
+      retention = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'manual' })
+      while (!retention.paused && retention.hard_delete_remaining > 0 && rounds < RETENTION_MANUAL_MAX_ROUNDS) {
+        const next = await retentionRpc(supabase, { p_dry_run: false, p_run_id: runId, p_mode: 'manual' })
+        retention = addCounts(retention, next)
+        rounds++
+      }
+    }
+
+    const after = opts.trigger === 'manual' ? await retentionTableCounts(supabase) : undefined
+    if (opts.trigger === 'manual' && live && !mode.first_manual_at) {
+      await setRetentionSetting(supabase, RETENTION_SETTING_KEYS.firstManual, new Date().toISOString(), opts.startedBy ?? null)
+    }
+
+    const { backlog: _backlog, ...stored } = retention
+    if (record) {await supabase.from('outreach_retention_runs').update({
+      paused: retention.paused, pause_reasons: retention.pause_reasons ?? [], counts: stored, youtube,
+      before_counts: before ?? null, after_counts: after ?? null, finished_at: new Date().toISOString(),
+    }).eq('id', runId)}
+
+    if (retention.paused && opts.trigger === 'cron' && live) {
+      captureMessage(`Outreach retention paused, needs review: ${retention.pause_reasons.join('; ')}`, 'warning', {
+        route: 'GET /api/cron/daily-summary', step: 'outreach_retention', run_id: runId,
+      })
+    }
+    return { ok: true, result: { run_id: record ? runId : null, trigger: opts.trigger, live, mode, youtube, retention, rounds, before, after } }
+  } catch (error) {
+    if (record) {await supabase.from('outreach_retention_runs').update({
+      error: error instanceof Error ? error.message.slice(0, 500) : 'failed', finished_at: new Date().toISOString(),
+    }).eq('id', runId)}
+    return { ok: false, reason: isMissingSchema(error as { code?: string }) ? 'needs_migration' : 'failed', error }
+  }
+}
+
+// One line for logs.
+export function retentionSummary(r: RetentionRunResult): string {
+  const c = r.retention
+  const y = r.youtube as Partial<RefreshSummary> & { skipped?: string }
   return [
-    c.dry_run ? 'dry run' : 'live',
-    `creators: YouTube data cleared ${c.creators.youtube_cleared}, deleted (YouTube, never contacted) ${c.creators.youtube_deleted}, ` +
-      `deleted (no contact ${RETENTION_NO_CONTACT_MONTHS} months) ${c.creators.stale_deleted}, deleted (soft-deleted ${RETENTION_SOFT_DELETED_DAYS}+ days) ${c.creators.soft_deleted_deleted}`,
-    `brands: YouTube data cleared ${c.brands.youtube_cleared}, deleted (no contact) ${c.brands.stale_deleted}, ` +
-      `deleted (soft-deleted) ${c.brands.soft_deleted_deleted}, contacts deleted (no contact) ${c.brands.contacts_stale_deleted}, ` +
-      `contacts deleted (removed) ${c.brands.contacts_removed_deleted}`,
-    ...(c.partners ? [`partners: deleted (no contact ${RETENTION_NO_CONTACT_MONTHS} months, not active or paused) ${c.partners.stale_deleted}, deleted (soft-deleted) ${c.partners.soft_deleted_deleted}`] : []),
-    `activity rows unlinked ${c.activity_unlinked ?? 0}`,
-    ...(c.dry_run ? [] : [`key hashes written ${c.key_hashes_written ?? 0}`]),
-    `key hashes expired ${c.key_hashes_expired ?? 0}`,
-    `do-not-contact entries kept ${c.dnc_entries_kept}`,
+    `${r.trigger}, ${r.live ? 'live' : 'counting only'}${c.paused ? `, PAUSED (${c.pause_reasons.join('; ')})` : ''}`,
+    y.skipped ? `YouTube refresh ${y.skipped}` : `YouTube refreshed ${y.refreshed ?? 0}, not found ${y.not_found ?? 0}, errors ${y.errors ?? 0}, quota ${y.quota_used ?? 0}`,
+    `cleared ${c.cleared.creators + c.cleared.brands}`,
+    `soft-deleted at ${RETENTION_NO_CONTACT_MONTHS} months ${c.soft_deleted.creators + c.soft_deleted.brands}`,
+    `hard-deleted ${c.hard_deleted.creators + c.hard_deleted.brands + c.hard_deleted.contacts + c.hard_deleted.partners} of ${c.hard_delete_total}`,
   ].join('; ')
+}
+
+// Before schema 16: the old function, always a dry run (the kill switch
+// lives in the new schema, so nothing is ever live before it).
+export async function legacyRetentionDryRun(supabase: Supabase): Promise<{ ok: true; counts: unknown } | { ok: false; error: unknown }> {
+  const { data, error } = await supabase.rpc('outreach_retention', { p_dry_run: true })
+  return error ? { ok: false, error } : { ok: true, counts: data }
 }

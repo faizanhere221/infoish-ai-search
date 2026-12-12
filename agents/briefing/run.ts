@@ -19,16 +19,17 @@ import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mail
 import { fallbackNotable, groupAlerts, renderRetention, type RetentionPreview, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
-interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null; retention: boolean }
+interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null; retention: boolean; youtube: boolean }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null, retention: false }
+  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null, retention: false, youtube: false }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     if (k === '--dry-run') {a.dryRun = true}
     else if (k === '--alerts') {a.alerts = true}
     else if (k === '--no-llm') {a.noLlm = true}
     else if (k === '--retention') {a.retention = true}
+    else if (k === '--youtube') {a.youtube = true}
     else if (k === '--date') {
       const v = argv[++i] ?? ''
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {throw new Error('--date needs a date like 2026-12-12')}
@@ -37,6 +38,7 @@ function parseArgs(argv: string[]): Args {
   }
   if (a.date && a.alerts) {throw new Error('--date is for the briefing, not --alerts')}
   if (a.retention && !a.dryRun) {throw new Error('--retention is for dry runs (it prints the retention job dry run)')}
+  if (a.youtube && !a.retention) {throw new Error('--youtube goes with --retention (the dry run asks the YouTube API, writes nothing)')}
   return a
 }
 
@@ -106,7 +108,7 @@ async function main() {
     if (args.alerts) {
       cursor = await alerts(api, cfg, mailer, prevCursor, counts, args.dryRun)
     } else {
-      const got = await api.briefing<BriefingFacts, RetentionPreview>(args.date ?? karachiToday(), args.retention)
+      const got = await api.briefing<BriefingFacts, RetentionPreview>(args.date ?? karachiToday(), args.retention, args.youtube)
       const facts = got.briefing
       let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
       if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {

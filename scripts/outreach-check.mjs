@@ -2394,14 +2394,13 @@ async function retentionV2HttpChecks() {
     skip('retention v2 checks', `no server at ${BASE_URL}; start the dev server first`)
     return
   }
-  if (dry.status !== 200 || dry.json?.retention?.activity_unlinked === undefined) {
+  if (dry.status !== 200 || dry.json?.retention?.key_hashes_expired === undefined) {
     skip('retention v2 checks', `run supabase/outreach_retention_v2_migration.sql first (dry run answered ${dry.status})`)
     return
   }
 
   await check('retention dry run reports unlinked activity and expiring key hashes, writes nothing', async () => {
     assert.equal(dry.json.retention.dry_run, true)
-    assert.equal(typeof dry.json.retention.activity_unlinked, 'number')
     assert.equal(typeof dry.json.retention.key_hashes_expired, 'number')
   })
 
@@ -3622,6 +3621,281 @@ async function agentHttpChecks() {
   })
 }
 
+// YouTube refresh + retention safety rules (outreach_youtube_refresh_migration.sql):
+// pure rules from src/lib/outreach/youtube.ts.
+async function youtubeRefreshChecks() {
+  const yt = await import(tsUrl('src/lib/outreach/youtube.ts'))
+  console.log('\nYouTube refresh / retention rules (pure)\n')
+
+  await check('channel URLs: handle, /channel/UC id, /user; /c/ custom and other hosts are not resolvable', () => {
+    assert.deepEqual(yt.parseYouTubeChannel('https://www.youtube.com/@Fireship'), { kind: 'handle', value: '@Fireship' })
+    assert.deepEqual(yt.parseYouTubeChannel('youtube.com/@fireship/videos'), { kind: 'handle', value: '@fireship' })
+    assert.deepEqual(yt.parseYouTubeChannel('https://m.youtube.com/channel/UCsBjURrPoezykLs9EqgamOA'), { kind: 'id', value: 'UCsBjURrPoezykLs9EqgamOA' })
+    assert.deepEqual(yt.parseYouTubeChannel('https://youtube.com/user/marquesbrownlee'), { kind: 'user', value: 'marquesbrownlee' })
+    assert.equal(yt.parseYouTubeChannel('https://youtube.com/c/SomeName'), null)
+    assert.equal(yt.parseYouTubeChannel('https://youtube.com/channel/notanid'), null)
+    assert.equal(yt.parseYouTubeChannel('https://evil.example/@x'), null)
+    assert.equal(yt.parseYouTubeChannel(null), null)
+  })
+
+  await check('video URLs: watch, youtu.be, shorts; junk ids refused', () => {
+    assert.equal(yt.parseYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1'), 'dQw4w9WgXcQ')
+    assert.equal(yt.parseYouTubeVideoId('youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+    assert.equal(yt.parseYouTubeVideoId('https://youtube.com/shorts/dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
+    assert.equal(yt.parseYouTubeVideoId('https://youtube.com/watch?v=short'), null)
+    assert.equal(yt.parseYouTubeVideoId('https://vimeo.com/123'), null)
+  })
+
+  await check('ISO durations', () => {
+    assert.equal(yt.parseIsoDuration('PT1H2M3S'), 3723)
+    assert.equal(yt.parseIsoDuration('PT45S'), 45)
+    assert.equal(yt.parseIsoDuration('P1DT1M'), 86460)
+    assert.equal(yt.parseIsoDuration('nope'), null)
+  })
+
+  await check('API errors: quota and key stop the run; anything else is a plain error; none is "not found"', () => {
+    assert.equal(yt.classifyYouTubeError(403, 'quotaExceeded'), 'quota')
+    assert.equal(yt.classifyYouTubeError(403, 'rateLimitExceeded'), 'quota')
+    assert.equal(yt.classifyYouTubeError(400, 'keyInvalid'), 'key')
+    assert.equal(yt.classifyYouTubeError(400, 'badRequest'), 'key')
+    assert.equal(yt.classifyYouTubeError(403, 'accessNotConfigured'), 'key')
+    assert.equal(yt.classifyYouTubeError(500, 'backendError'), 'error')
+    assert.equal(yt.classifyYouTubeError(404, 'playlistNotFound'), 'error')
+    assert.equal(yt.classifyYouTubeError(0, 'timeout'), 'error')
+  })
+
+  const now = new Date('2026-12-13T10:00:00Z')
+  const day = (d) => new Date(now.getTime() - d * 86_400_000).toISOString()
+  await check('metrics are calculated from raw videos: median of the last 10 long videos, Shorts left out', () => {
+    const videos = [
+      ...Array.from({ length: 12 }, (_, i) => ({ id: `v${i}`, title: `t${i}`, published_at: day(i * 3 + 1), duration_s: 600, views: (i + 1) * 1000, likes: 50, comments: 10 })),
+      { id: 's1', title: 'short', published_at: day(0), duration_s: 40, views: 1_000_000, likes: 1, comments: 1 },
+    ]
+    const m = yt.ytMetrics({ videos, subscribers: 100_000 }, now)
+    assert.equal(m.long_videos, 10)
+    assert.equal(m.median_views_last10, 5500, 'median of 1k..10k, the Short ignored')
+    assert.equal(m.avg_views_last10, 5500)
+    assert.equal(m.views_to_subs_pct, 5.5)
+    assert.equal(m.engagement_pct, 1.1) // 600 actions / 55,000 views
+    assert.equal(m.days_since_last_upload, 0)
+    assert.equal(m.uploads_last_30_days, 11)
+    assert.equal(yt.ytMetrics(null), null)
+    assert.equal(yt.ytMetrics({ videos: [], subscribers: 5 }, now).median_views_last10, null)
+  })
+
+  await check('stale = not cleared and no good fetch for 30 days; hiding blanks stats, keeps identity and manual fields', () => {
+    const row = {
+      lead_id: 'C-1', name: 'Chan', profile_url: 'https://youtube.com/@c', email: 'a@b.co', notes: 'typed', status: 'contacted',
+      country: 'India', subscribers: 5000, avg_views: 300, engagement_pct: 2, does_sponsorships: true, sponsor_brands: 'X',
+      extra: { tags: 'keep', views_to_subs_pct: 4, recent_video_titles: 'a|b' }, yt_fetched_at: day(31), yt_cleared_at: null,
+    }
+    assert.equal(yt.isYouTubeStale(row, now), true)
+    assert.equal(yt.isYouTubeStale({ ...row, yt_fetched_at: day(29) }, now), false)
+    assert.equal(yt.isYouTubeStale({ ...row, yt_cleared_at: day(1) }, now), false)
+    assert.equal(yt.isYouTubeStale({ ...row, yt_fetched_at: null }, now), false)
+    const h = yt.hideStaleYouTube(row, 'creator', now)
+    assert.equal(h.yt_hidden, true)
+    assert.deepEqual([h.subscribers, h.avg_views, h.engagement_pct, h.country, h.does_sponsorships], [null, null, null, null, null])
+    assert.deepEqual([h.name, h.profile_url, h.email, h.notes, h.status], [row.name, row.profile_url, row.email, row.notes, row.status])
+    assert.deepEqual(h.extra, { tags: 'keep' })
+    assert.equal(row.subscribers, 5000, 'the original row is not changed')
+    assert.equal(yt.hideStaleYouTube({ ...row, yt_fetched_at: day(2) }, 'creator', now).yt_hidden, undefined)
+    const b = yt.hideStaleYouTube({ lead_id: 'B-1', company: 'Co', why_them: 'sponsors', extra: { example_video_url: 'u', evidence: 'e', batch: 'W24' }, yt_fetched_at: day(40) }, 'brand', now)
+    assert.equal(b.why_them, null)
+    assert.equal(b.company, 'Co')
+    assert.deepEqual(b.extra, { example_video_url: 'u', batch: 'W24' })
+  })
+
+  await check('YouTube finder imports drop stored scores, keep raw counts and other extras', () => {
+    const s = yt.stripStoredScores({ name: 'x', subscribers: 10, avg_views: 5, engagement_pct: 1, extra: { views_to_subs_pct: 1, avg_views_last10: 2, uploads_last_30_days: 3, days_since_last_upload: 4, recent_video_titles: 'a', batch: 'b' } })
+    assert.deepEqual(s, { name: 'x', subscribers: 10, extra: { recent_video_titles: 'a', batch: 'b' } })
+  })
+
+  await check('countries: API codes map to the CRM names; Karachi day rolls at 19:00 UTC', () => {
+    assert.equal(yt.countryFromCode('us'), 'United States')
+    assert.equal(yt.countryFromCode('PK'), 'Pakistan')
+    assert.equal(yt.countryFromCode('FR'), 'FR')
+    assert.equal(yt.countryFromCode(''), null)
+    assert.equal(yt.karachiDay(new Date('2026-12-13T18:59:00Z')), '2026-12-13')
+    assert.equal(yt.karachiDay(new Date('2026-12-13T19:00:00Z')), '2026-12-14')
+  })
+
+  await check('caps and thresholds match the safety rules', () => {
+    assert.equal(yt.RETENTION_MAX_CLEAR, 25)
+    assert.equal(yt.RETENTION_MAX_DELETE, 100)
+    assert.equal(yt.YT_NOT_FOUND_DAYS_TO_CLEAR, 3)
+    assert.equal(yt.YT_HIDE_AFTER_DAYS, 30)
+    assert.ok(yt.YT_REFRESH_AFTER_DAYS < yt.YT_HIDE_AFTER_DAYS, 'refresh well before data is hidden')
+  })
+}
+
+// Retention never changes manual data (outreach_youtube_refresh_migration.sql).
+// Runs the real SQL on outreach-check leads only (POST /retention action
+// 'test', refused for any other lead): 3 simulated not-found days clear the
+// YouTube fields; 400 days later the leads are soft-deleted. Email, notes,
+// status, owner, list, tags, a typed field, Creator Database, rates, the
+// partner link and the brand contact must come out unchanged.
+// Needs SUPER_ADMIN_TOKEN. WRITES DATA: test leads and a partner (deleted after).
+async function retentionSafetyHttpChecks() {
+  const fileEnv = { ...loadEnvFile(path.join(REPO_ROOT, '.env.local')), ...loadEnvFile(path.join(REPO_ROOT, '.env.test.local')) }
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  console.log(`\nRetention safety HTTP checks against ${BASE_URL} (writes data)\n`)
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  if (!SUPER) {skip('retention safety checks', 'SUPER_ADMIN_TOKEN not set in .env.test.local'); return}
+  const sup = async (method, urlPath, body) => {
+    const res = await fetch(`${BASE_URL}${urlPath}`, {
+      method, headers: { Cookie: `auth_token=${SUPER}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    let json = null
+    try { json = await res.json() } catch { /* empty */ }
+    return { status: res.status, json }
+  }
+  const ping = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: ['C-0'] }).catch(() => null)
+  if (!ping) {skip('retention safety checks', `no server at ${BASE_URL}; start the dev server first`); return}
+  if (ping.status === 409) {skip('retention safety checks', 'run supabase/outreach_youtube_refresh_migration.sql first'); return}
+
+  const tag = `ors${Date.now()}`
+  const C = '/api/admin/outreach/leads/creators'
+  const B = '/api/admin/outreach/leads/brands'
+  const P = '/api/admin/outreach/partners'
+  const DB = '/api/admin/outreach/database/creators'
+  let creator = null
+  let brand = null
+  let partner = null
+  let other = null
+
+  const snapshot = async () => {
+    const [c, b, contacts, entry, mgr] = await Promise.all([
+      sup('GET', `${C}/${creator}`), sup('GET', `${B}/${brand}`), sup('GET', `${B}/${brand}/contacts`),
+      sup('GET', `${DB}/${creator}`), sup('GET', `${C}/${creator}/managers`),
+    ])
+    for (const r of [c, b, contacts, entry, mgr]) {assert.equal(r.status, 200, JSON.stringify(r.json))}
+    const strip = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)))
+    return {
+      creator: c.json.lead, brand: b.json.lead,
+      contacts: contacts.json.contacts.map((x) => strip(x, ['updated_at'])),
+      entry: strip(entry.json.entry ?? {}, ['updated_at']),
+      rates: entry.json.rates,
+      managers: mgr.json.managers.map((m) => m.partner_id),
+      creatorActivity: c.json.activity.filter((a) => a.action !== 'deleted' && a.action !== 'restored').length,
+    }
+  }
+  const MANUAL_CREATOR = ['email', 'notes', 'status', 'owner_user_id', 'list', 'source', 'country', 'instagram', 'x', 'linkedin', 'website', 'mailbox_id', 'channel', 'date_contacted', 'follow_up_date']
+  const MANUAL_BRAND = ['company', 'website', 'domain', 'email', 'contact_name', 'role', 'notes', 'status', 'owner_user_id', 'list', 'product', 'team_size']
+
+  try {
+    await check('setup: creator with typed, manual and YouTube fields, Database entry with a rate, a partner link; brand with a contact', async () => {
+      const c = await sup('POST', C, {
+        name: `${tag} Chan`, profile_url: `https://www.youtube.com/@${tag}`, platform: 'YouTube', subscribers: 12345, avg_views: 999,
+        engagement_pct: 3.3, sponsor_brands: 'Acme', email: `${tag}@outreach-check.invalid`, instagram: `https://instagram.com/${tag}`,
+        notes: 'typed by a person', country: 'India', source: 'outreach-check', extra: { tags: 'keep-me', views_to_subs_pct: 4.2 },
+      })
+      assert.equal(c.status, 201, JSON.stringify(c.json))
+      creator = c.json.lead.lead_id
+      // A person types the country: it must survive the clear.
+      assert.equal((await sup('PATCH', `${C}/${creator}`, { country: 'Pakistan' })).status, 200)
+      assert.equal((await sup('POST', DB, { lead_id: creator })).status, 201)
+      assert.equal((await sup('PATCH', `${DB}/${creator}`, { availability: 'limited', tags: [tag] })).status, 200)
+      assert.equal((await sup('POST', `${DB}/${creator}/rates`, { platform: 'youtube', format: 'dedicated_video', price: 1500 })).status, 201)
+      const p = await sup('POST', P, { name: `${tag} Agency`, type: 'agency', email: `team@${tag}-agency.example`, source: 'outreach-check' })
+      assert.equal(p.status, 201, JSON.stringify(p.json))
+      partner = p.json.partner.partner_id
+      assert.equal((await sup('POST', `${P}/${partner}/creators`, { lead_id: creator, link: true })).status, 200)
+      const b = await sup('POST', B, {
+        company: `${tag} Brand`, domain: `${tag}-brand.example`, why_them: 'sponsors AI creators', contact_name: 'Ann Lee', role: 'CMO',
+        email: `ann@${tag}-brand.example`, notes: 'brand notes', source: 'outreach-check',
+        extra: { example_video_url: 'https://youtu.be/dQw4w9WgXcQ', evidence: 'sponsor segment', batch: 'W24' },
+      })
+      assert.equal(b.status, 201, JSON.stringify(b.json))
+      brand = b.json.lead.lead_id
+      const o = await sup('POST', C, { name: `${tag} Other`, profile_url: `https://www.youtube.com/@${tag}other`, subscribers: 77, source: 'outreach-check' })
+      assert.equal(o.status, 201)
+      other = o.json.lead.lead_id
+    })
+
+    await check('test runs are refused for leads that are not outreach-check test leads', async () => {
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: ['C-0001'], not_found_days: 3 })
+      assert.equal(r.status, 403, JSON.stringify(r.json))
+    })
+
+    const before = await snapshot()
+
+    await check('2 not-found days clear nothing; the same day again or an older day adds nothing', async () => {
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], not_found_days: 2 })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.deepEqual(r.json.retention.cleared, { creators: 0, brands: 0 })
+      const again = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], not_found_days: 3 })
+      assert.equal(again.status, 200, JSON.stringify(again.json))
+      assert.deepEqual(again.json.retention.cleared, { creators: 0, brands: 0 }, 'today, yesterday and the day before were already counted or older')
+      assert.equal((await sup('GET', `${C}/${creator}`)).json.lead.subscribers, 12345)
+    })
+
+    await check('a 3rd separate not-found day clears the YouTube fields, and only those', async () => {
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], not_found_days: 1, now_offset_days: 1 })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.deepEqual(r.json.retention.cleared, { creators: 1, brands: 1 })
+      assert.deepEqual(r.json.retention.soft_deleted, { creators: 0, brands: 0 })
+      const after = await snapshot()
+      const c = after.creator
+      assert.deepEqual([c.name, c.profile_url, c.subscribers, c.avg_views, c.engagement_pct, c.sponsor_brands], [null, null, null, null, null, null])
+      assert.ok(c.yt_cleared_at, 'yt_cleared_at set')
+      assert.equal(c.extra.views_to_subs_pct, undefined)
+      assert.equal(c.extra.tags, 'keep-me', 'a manual extra field stays')
+      for (const f of MANUAL_CREATOR) {assert.deepEqual(c[f], before.creator[f], `creator ${f} unchanged`)}
+      assert.equal(c.country, 'Pakistan', 'the typed country stays')
+      assert.equal(after.brand.why_them, null)
+      assert.equal(after.brand.extra.evidence, undefined)
+      assert.equal(after.brand.extra.batch, 'W24')
+      for (const f of MANUAL_BRAND) {assert.deepEqual(after.brand[f], before.brand[f], `brand ${f} unchanged`)}
+      assert.deepEqual(after.contacts, before.contacts, 'brand contacts unchanged')
+      assert.deepEqual(after.entry, before.entry, 'Creator Database entry unchanged')
+      assert.deepEqual(after.rates, before.rates, 'rates unchanged')
+      assert.deepEqual(after.managers, [partner], 'partner link unchanged')
+      assert.equal(after.creatorActivity, before.creatorActivity, 'no contact history row added or removed')
+      const other1 = await sup('GET', `${C}/${other}`)
+      assert.equal(other1.json.lead.subscribers, 77, 'a lead outside the run is untouched')
+    })
+
+    await check('12 months without contact: soft delete only (restorable); manual data still unchanged', async () => {
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], now_offset_days: 400 })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.deepEqual(r.json.retention.soft_deleted, { creators: 1, brands: 1 })
+      assert.equal(r.json.retention.hard_delete_total, 0, 'nothing hard-deleted in the same run')
+      const after = await snapshot()
+      assert.ok(after.creator.deleted_at && after.brand.deleted_at)
+      for (const f of MANUAL_CREATOR) {assert.deepEqual(after.creator[f], before.creator[f], `creator ${f} unchanged`)}
+      for (const f of MANUAL_BRAND) {assert.deepEqual(after.brand[f], before.brand[f], `brand ${f} unchanged`)}
+      assert.deepEqual(after.contacts, before.contacts)
+      assert.deepEqual(after.rates, before.rates)
+      assert.deepEqual(after.managers, [partner])
+      assert.equal((await sup('POST', `${C}/restore`, { lead_ids: [creator] })).status, 200)
+      assert.equal((await sup('POST', `${B}/restore`, { lead_ids: [brand] })).status, 200)
+      assert.equal((await sup('GET', `${C}/${creator}`)).json.lead.deleted_at, null)
+    })
+
+    await check('a soft-deleted creator with a Database entry is kept for review, never hard-deleted', async () => {
+      assert.equal((await sup('POST', `${C}/delete`, { lead_ids: [creator] })).status, 200)
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator], now_offset_days: 45 })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.equal(r.json.retention.hard_deleted.creators, 0)
+      assert.equal(r.json.retention.kept_needs_review.creators_in_database, 1)
+      assert.equal((await sup('GET', `${C}/${creator}`)).status, 200, 'still there')
+      assert.deepEqual((await sup('GET', `${DB}/${creator}`)).json.rates, before.rates)
+    })
+  } finally {
+    // Test rows: soft-deleted (retention removes the creators later; the
+    // brand is purged now), the partner deleted.
+    if (creator || other) {await sup('POST', `${C}/delete`, { lead_ids: [creator, other].filter(Boolean) })}
+    if (brand) {
+      await sup('POST', `${B}/delete`, { lead_ids: [brand] })
+      await sup('POST', `${B}/purge`, { lead_ids: [brand], commit: true })
+    }
+    if (partner) {await sup('DELETE', `${P}/${partner}`, { reason: 'outreach-check cleanup' })}
+  }
+}
+
 await pureChecks()
 await databaseChecks()
 await contactsListsChecks()
@@ -3630,6 +3904,7 @@ await assignmentChecks()
 await importBatchChecks()
 await partnerChecks()
 await agentChecks()
+await youtubeRefreshChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
@@ -3647,6 +3922,7 @@ if (args.includes('--http')) {
   await partnersHttpChecks()
   await teamPromotionHttpChecks()
   await agentHttpChecks()
+  await retentionSafetyHttpChecks()
 }
 
 console.log(`\n${passCount} passed, ${failCount} failed, ${skipCount} skipped`)

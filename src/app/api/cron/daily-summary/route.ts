@@ -6,10 +6,12 @@ import { sendEmail } from '@/lib/email/send'
 import { dailySummaryTemplate } from '@/lib/email/templates/dailySummary'
 import { signUnsubscribeToken } from '@/lib/email/unsubscribeToken'
 import { processPendingFounderEmails } from '@/lib/founder-emails'
-import { retentionIsLive, retentionSummary, runOutreachRetention } from '@/lib/outreach/retention'
+import { legacyRetentionDryRun, retentionSummary, runRetentionJob } from '@/lib/outreach/retention'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
+// The YouTube refresh inside the retention step needs up to ~30 s.
+export const maxDuration = 60
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://infoishai.com'
 const USER_BATCH_LIMIT = 200
@@ -131,21 +133,25 @@ export async function GET(request: NextRequest) {
       outreachNoReply = Number(noReplyCount ?? 0)
     }
 
-    // Outreach data retention (privacy policy): YouTube API data cleared at
-    // 28 days, leads with no contact for 12 months and soft-deleted leads
-    // after 30 days deleted for good. A dry run (counts only) unless
-    // OUTREACH_RETENTION_LIVE=1. Counts go to Sentry either way; a failure
-    // is reported but doesn't fail the summary run.
+    // Outreach data retention (privacy policy): the YouTube refresh, YouTube
+    // clears after 3 not-found days, soft delete at 12 months without
+    // contact, hard delete of rows soft-deleted 30+ days ago, with per-run
+    // caps (over a cap: paused, nothing written). Counting only unless
+    // OUTREACH_RETENTION_LIVE=1 AND the Team page switch is on AND the first
+    // manual run is done (runRetentionJob). A failure is reported but
+    // doesn't fail the summary run.
     let outreachRetention: unknown = null
-    const retention = await runOutreachRetention(supabase, !retentionIsLive())
+    const retention = await runRetentionJob(supabase, { trigger: 'cron', timeMs: 30_000 })
     if (retention.ok) {
-      outreachRetention = retention.counts
-      captureMessage(`Outreach retention (${retentionSummary(retention.counts)})`, 'info', {
-        route: 'GET /api/cron/daily-summary', step: 'outreach_retention', counts: retention.counts,
+      outreachRetention = { live: retention.result.live, paused: retention.result.retention.paused, run_id: retention.result.run_id }
+      captureMessage(`Outreach retention (${retentionSummary(retention.result)})`, 'info', {
+        route: 'GET /api/cron/daily-summary', step: 'outreach_retention', run_id: retention.result.run_id,
       })
     } else if (retention.reason === 'needs_migration') {
-      outreachRetention = 'needs_migration'
-      captureMessage('Outreach retention skipped: run supabase/outreach_retention_migration.sql', 'warning', {
+      // Before schema 16: the old rules as a dry run only.
+      const legacy = await legacyRetentionDryRun(supabase)
+      outreachRetention = legacy.ok ? { legacy: true, counts: legacy.counts } : 'needs_migration'
+      captureMessage('Outreach retention counting only: run supabase/outreach_youtube_refresh_migration.sql', 'warning', {
         route: 'GET /api/cron/daily-summary', step: 'outreach_retention',
       })
     } else {
