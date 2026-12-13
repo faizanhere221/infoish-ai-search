@@ -1567,7 +1567,7 @@ async function httpChecks() {
           { _row: 6, company: 'Bad', website: 'javascript:alert(1)', first_name: 'B', email: 'b@x.co' },
           { _row: 7, company: 'X', first_name: 'D', email: email2 },
         ]
-        const body = (commit) => ({ source: `apollo_${tag}.csv`, rows, commit })
+        const body = (commit) => ({ source: 'outreach-check', rows, commit })
         const p = await call('POST', '/api/admin/outreach/import/apollo', body(false))
         assert.equal(p.status, 200, JSON.stringify(p.json))
         assert.deepEqual(p.json.counts, { contacts_added: 3, existing_brands: 1, new_brands: 1, duplicates: 1, dnc: 1, errors: 1, not_imported: 0 })
@@ -4125,7 +4125,7 @@ async function deleteTestData() {
       return
     }
     const d = json.deleted
-    console.log(`\nTest data deleted for good: ${d.creators} creators, ${d.brands} brands, ${d.contacts} contacts, ${d.partners} partners (${json.prepared.database_entries_removed} Database entries, ${json.prepared.partner_links_removed} partner links)${json.kept_needs_review ? `; ${json.kept_needs_review} kept` : ''}.`)
+    console.log(`\nTest data deleted for good: ${d.creators} creators, ${d.brands} brands, ${d.contacts} contacts, ${d.partners} partners (${json.prepared.database_entries_removed} Database entries with ${json.found.rates ?? '?'} rates, ${json.prepared.partner_links_removed} partner links)${json.kept_needs_review ? `; ${json.kept_needs_review} kept` : ''}.`)
     if (json.kept_needs_review) {failCount += 1; console.log('FAIL  some test data was kept (Database entry or partner link left)')}
   } catch (err) {
     failCount += 1

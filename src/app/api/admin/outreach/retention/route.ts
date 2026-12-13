@@ -86,6 +86,20 @@ async function cleanupTestData(supabase: ReturnType<typeof createServerSupabase>
   const leadIds = [...(c.data ?? []).map((r) => r.lead_id as string), ...(b.data ?? []).map((r) => r.lead_id as string)]
   const partnerIds = (p.data ?? []).map((r) => r.partner_id as string)
   const all = [...leadIds, ...partnerIds]
+  // Counted before anything goes: rates leave with their Database entry and
+  // contacts with their brand (cascade), so the job's own counts miss them.
+  const countIn = async (table: string, ids: string[]) => {
+    let n = 0
+    for (let i = 0; i < ids.length; i += 200) {
+      const { count, error } = await supabase.from(table).select('lead_id', { count: 'exact', head: true }).in('lead_id', ids.slice(i, i + 200))
+      if (error) {throw error}
+      n += count ?? 0
+    }
+    return n
+  }
+  const creatorIds = leadIds.filter((id) => id.startsWith('C-'))
+  const brandIds = leadIds.filter((id) => id.startsWith('B-'))
+  const [rates, brandContacts] = await Promise.all([countIn('outreach_creator_rates', creatorIds), countIn('outreach_brand_contacts', brandIds)])
   const prepared = { creators: 0, brands: 0, partners: 0, database_entries_removed: 0, partner_links_removed: 0, soft_deleted: 0 }
   for (let i = 0; i < all.length; i += 500) {
     const { data, error } = await supabase.rpc('outreach_test_cleanup_prepare', { p_lead_ids: all.slice(i, i + 500), p_user_id: userId })
@@ -108,7 +122,9 @@ async function cleanupTestData(supabase: ReturnType<typeof createServerSupabase>
     const k = outcome.result.retention.kept_needs_review
     kept += k.creators_in_database + k.creators_partner_linked + k.brands_in_database
   }
-  return { ok: true as const, found: { leads: leadIds.length, partners: partnerIds.length }, prepared, deleted, kept_needs_review: kept }
+  // Brand contacts: the ones removed on their own plus the ones deleted with their brand.
+  if (deleted.brands === brandIds.length) {deleted.contacts = Math.max(deleted.contacts, brandContacts)}
+  return { ok: true as const, found: { leads: leadIds.length, partners: partnerIds.length, rates, brand_contacts: brandContacts }, prepared, deleted, kept_needs_review: kept }
 }
 
 // POST (super admin): { action: 'run', confirm: 'RUN', backlog_total } runs
