@@ -3790,6 +3790,15 @@ async function youtubeRefreshChecks() {
 
   await check('caps and thresholds match the safety rules', () => {
     assert.equal(yt.RETENTION_MAX_CLEAR, 1000, 'clears never pause: oldest first, up to 1,000 a run')
+    assert.equal(yt.YT_QUOTA_PER_DAY, 2000, 'all runs of a day share 2,000 units')
+    assert.equal(yt.ytRunBudget(0), 2000)
+    assert.equal(yt.ytRunBudget(1800), 200, 'never past the daily cap')
+    assert.equal(yt.ytRunBudget(2500), 0)
+    assert.equal(yt.ytRunBudget(100, 500), 500, 'the per-run cap when lower')
+    assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T18:59:00Z')).toISOString(), '2026-12-12T19:00:00.000Z', 'before Karachi midnight')
+    assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T19:00:00Z')).toISOString(), '2026-12-13T19:00:00.000Z', 'Karachi midnight')
+    assert.deepEqual(yt.ytRefreshEta(451, 4.32, 50), { runs: 10, days: 1 })
+    assert.deepEqual(yt.ytRefreshEta(0, 4.32, 50), { runs: 0, days: 0 })
     assert.equal(yt.RETENTION_MAX_DELETE, 100)
     assert.equal(yt.YT_NOT_FOUND_DAYS_TO_CLEAR, 3)
     assert.equal(yt.YT_CLEAR_AFTER_DAYS, 30)
@@ -3914,6 +3923,11 @@ async function retentionSafetyHttpChecks() {
       assert.equal(s.json.field_source.sponsor_brands, 'manual')
     })
 
+    if (!creator || !brand || !stale || !partner) {
+      skip('retention safety checks after setup', 'setup failed (see above); the test data is deleted at the end of the run')
+      return
+    }
+
     await check('test runs are refused for leads that are not outreach-check test leads', async () => {
       const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: ['C-0001'], not_found_days: 3 })
       assert.equal(r.status, 403, JSON.stringify(r.json))
@@ -3944,7 +3958,7 @@ async function retentionSafetyHttpChecks() {
       assert.equal(c.extra.views_to_subs_pct, undefined)
       assert.equal(c.extra.tags, 'keep-me', 'a manual extra field stays')
       for (const f of MANUAL_CREATOR) {assert.deepEqual(c[f], before.creator[f], `creator ${f} unchanged`)}
-      assert.equal(c.country, 'Pakistan', 'the typed country stays')
+      assert.equal(c.country, 'PK', 'the typed country stays (stored as the code)')
       assert.equal(after.brand.why_them, null)
       assert.equal(after.brand.extra.evidence, undefined)
       assert.equal(after.brand.extra.batch, 'W24')
@@ -3991,16 +4005,19 @@ async function retentionSafetyHttpChecks() {
       assert.deepEqual(soft(r), { creators: 1, brands: 1 })
       assert.equal(r.json.retention.soft_deleted.partners, 0, 'partners are only in a run that names them')
       assert.equal(r.json.retention.hard_delete_total, 0, 'nothing hard-deleted in the same run')
+      assert.ok((await sup('GET', `${C}/${creator}`)).json.lead.deleted_at, 'creator soft-deleted')
+      assert.ok((await sup('GET', `${B}/${brand}`)).json.lead.deleted_at, 'brand soft-deleted')
+      // Restorable, and nothing a person entered changed (the Database
+      // entry only answers for a lead that is not deleted).
+      assert.equal((await sup('POST', `${C}/restore`, { lead_ids: [creator] })).status, 200)
+      assert.equal((await sup('POST', `${B}/restore`, { lead_ids: [brand] })).status, 200)
       const after = await snapshot()
-      assert.ok(after.creator.deleted_at && after.brand.deleted_at)
+      assert.equal(after.creator.deleted_at, null)
       for (const f of MANUAL_CREATOR) {assert.deepEqual(after.creator[f], before.creator[f], `creator ${f} unchanged`)}
       for (const f of MANUAL_BRAND) {assert.deepEqual(after.brand[f], before.brand[f], `brand ${f} unchanged`)}
       assert.deepEqual(after.contacts, before.contacts)
       assert.deepEqual(after.rates, before.rates)
       assert.deepEqual(after.managers, [partner])
-      assert.equal((await sup('POST', `${C}/restore`, { lead_ids: [creator] })).status, 200)
-      assert.equal((await sup('POST', `${B}/restore`, { lead_ids: [brand] })).status, 200)
-      assert.equal((await sup('GET', `${C}/${creator}`)).json.lead.deleted_at, null)
     })
 
     await check('a soft-deleted creator with a Database entry is kept for review, never hard-deleted', async () => {
@@ -4010,13 +4027,16 @@ async function retentionSafetyHttpChecks() {
       assert.equal(r.json.retention.hard_deleted.creators, 0)
       assert.equal(r.json.retention.kept_needs_review.creators_in_database, 1)
       assert.equal((await sup('GET', `${C}/${creator}`)).status, 200, 'still there')
-      assert.deepEqual((await sup('GET', `${DB}/${creator}`)).json.rates, before.rates)
+      assert.equal((await sup('POST', `${C}/restore`, { lead_ids: [creator] })).status, 200)
+      assert.deepEqual((await sup('GET', `${DB}/${creator}`)).json.rates, before.rates, 'rates kept')
     })
 
     await check('partners: 12 months without contact = soft delete, except active or paused', async () => {
-      const a = await sup('POST', P, { name: `${tag} Active`, type: 'connector', email: `${tag}@active-partner.example`, status: 'active', source: 'outreach-check' })
+      const a = await sup('POST', P, { name: `${tag} Active`, type: 'connector', email: `${tag}@active-partner.example`, source: 'outreach-check' })
       assert.equal(a.status, 201, JSON.stringify(a.json))
       activePartner = a.json.partner.partner_id
+      const st = await sup('POST', `${P}/${activePartner}/actions`, { action: 'status', status: 'active' })
+      assert.equal(st.status, 200, JSON.stringify(st.json))
       const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [partner, activePartner], now_offset_days: 400 })
       assert.equal(r.status, 200, JSON.stringify(r.json))
       assert.equal(r.json.retention.soft_deleted.partners, 1)
@@ -4056,18 +4076,61 @@ if (args.includes('--http')) {
     console.log('\n--http writes data. Re-run with --http --confirm=outreach-check to go ahead.')
     process.exit(1)
   }
-  await httpChecks()
-  await assignmentHttpChecks()
-  await claimHttpChecks()
-  await importOwnerHttpChecks()
-  await purgeHttpChecks()
-  await retentionV2HttpChecks()
-  await fingerprintHttpChecks()
-  await importBatchesHttpChecks()
-  await partnersHttpChecks()
-  await teamPromotionHttpChecks()
-  await agentHttpChecks()
-  await retentionSafetyHttpChecks()
+  // A section that throws stops the run, but the test data still goes.
+  let crashed = null
+  try {
+    await httpChecks()
+    await assignmentHttpChecks()
+    await claimHttpChecks()
+    await importOwnerHttpChecks()
+    await purgeHttpChecks()
+    await retentionV2HttpChecks()
+    await fingerprintHttpChecks()
+    await importBatchesHttpChecks()
+    await partnersHttpChecks()
+    await teamPromotionHttpChecks()
+    await agentHttpChecks()
+    await retentionSafetyHttpChecks()
+  } catch (err) {
+    crashed = err
+    failCount += 1
+    console.log(`FAIL  the run stopped early\n      ${err instanceof Error ? err.message.split('\n').join('\n      ') : String(err)}`)
+  } finally {
+    await deleteTestData()
+  }
+  if (crashed) {console.log('      (the remaining sections did not run)')}
+}
+
+// Every lead and partner this script makes has source 'outreach-check'.
+// One call deletes all of them for good (this run's and any left by an
+// earlier run that stopped early): their Database entries, rates and partner
+// links first, then the rows themselves (POST /retention cleanup_test,
+// super admin, outreach_youtube_hourly_migration.sql).
+async function deleteTestData() {
+  const fileEnv = { ...loadEnvFile(path.join(REPO_ROOT, '.env.local')), ...loadEnvFile(path.join(REPO_ROOT, '.env.test.local')) }
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  if (!SUPER) {console.log('\nTest data NOT deleted: SUPER_ADMIN_TOKEN is not set.'); return}
+  try {
+    const res = await fetch(`${BASE_URL}/api/admin/outreach/retention`, {
+      method: 'POST', headers: { Cookie: `auth_token=${SUPER}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'cleanup_test', confirm: 'outreach-check' }),
+    })
+    const json = await res.json().catch(() => null)
+    if (res.status === 409) {console.log('\nTest data NOT deleted: run supabase/outreach_youtube_hourly_migration.sql first.'); return}
+    if (res.status !== 200) {
+      failCount += 1
+      console.log(`FAIL  delete the test data\n      ${res.status} ${JSON.stringify(json)}`)
+      return
+    }
+    const d = json.deleted
+    console.log(`\nTest data deleted for good: ${d.creators} creators, ${d.brands} brands, ${d.contacts} contacts, ${d.partners} partners (${json.prepared.database_entries_removed} Database entries, ${json.prepared.partner_links_removed} partner links)${json.kept_needs_review ? `; ${json.kept_needs_review} kept` : ''}.`)
+    if (json.kept_needs_review) {failCount += 1; console.log('FAIL  some test data was kept (Database entry or partner link left)')}
+  } catch (err) {
+    failCount += 1
+    console.log(`FAIL  delete the test data\n      ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 console.log(`\n${passCount} passed, ${failCount} failed, ${skipCount} skipped`)

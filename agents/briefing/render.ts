@@ -268,6 +268,12 @@ export interface RetentionPreview {
     left_for_tomorrow?: number
     quota_used?: number
     stopped?: string
+    quota_used_today?: number
+    daily_cap?: number
+    paid_promotion?: {
+      videos: number; flag_returned: number; flagged: number; sponsor_text: number; flag_only: number
+      creators: number; creators_sponsoring: number; creators_by_flag: number
+    }
   }
   mode?: string
   live?: boolean
@@ -278,6 +284,20 @@ export interface RetentionPreview {
 
 const listText = (o: Record<string, number> | undefined) =>
   Object.entries(o ?? {}).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'
+
+// Expected time to refresh everything due now, from this run's own numbers:
+// units per lead and leads per run (an hourly run gets about the same time
+// as this dry run). The daily cap or the hourly runs, whichever is slower.
+export function refreshEta(y: NonNullable<RetentionPreview['youtube']>): string | null {
+  const due = (y.due_creators ?? 0) + (y.due_brands ?? 0)
+  const checked = y.checked ?? 0
+  if (!due || !checked || !y.quota_used) {return null}
+  const unitsPerLead = y.quota_used / checked
+  const perDay = Math.min(Math.floor((y.daily_cap ?? 2000) / unitsPerLead), checked * 24)
+  const runs = Math.ceil(due / checked)
+  const days = Math.ceil(due / Math.max(1, perDay))
+  return `${unitsPerLead.toFixed(1)} units and about ${checked} leads per run, up to ${perDay} leads a day; ${due} due = about ${runs} runs, ${days} day${days === 1 ? '' : 's'}`
+}
 
 export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefined): string {
   const out = ['', '──── RETENTION (dry run, nothing changed; not part of the email) ────']
@@ -290,13 +310,24 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
   const ret = f.retention
   out.push(`Mode: ${r.mode ?? ret?.mode ?? 'unknown'}${r.live ? ' (the daily cron applies the rules)' : ' (the daily cron only counts)'}.`)
   if (y.skipped) {
-    out.push(`YouTube refresh: not called (${y.skipped === 'no_key' ? 'YOUTUBE_API_KEY is not set on the server' : y.skipped}). Due now: ${y.due_creators ?? 0} creators, ${y.due_brands ?? 0} brands.`)
+    const why = y.skipped === 'no_key' ? 'YOUTUBE_API_KEY is not set on the server'
+      : y.skipped === 'daily_cap' ? `the day's ${y.daily_cap ?? 2000} quota units are used (${y.quota_used_today ?? 0} so far)` : y.skipped
+    out.push(`YouTube refresh: not called (${why}). Due now: ${y.due_creators ?? 0} creators, ${y.due_brands ?? 0} brands.`)
   } else {
     out.push(
       `YouTube refresh (API asked, nothing written): due ${y.due_creators ?? 0} creators, ${y.due_brands ?? 0} brands; checked ${y.checked ?? 0}.`,
       `  would refresh ${y.refreshed ?? 0}; not found today ${y.not_found ?? 0} (cleared only after 3 separate days); API errors ${y.errors ?? 0} (skipped, never cleared); can't check ${y.unresolvable ?? 0}; left for tomorrow ${y.left_for_tomorrow ?? 0}.`,
-      `  quota used: ${y.quota_used ?? 0} units${y.stopped ? `; stopped early: ${y.stopped}` : ''}.`,
+      `  quota used: ${y.quota_used ?? 0} units${y.quota_used_today !== undefined ? ` (${y.quota_used_today} used earlier today, cap ${y.daily_cap ?? 2000} a day)` : ''}${y.stopped ? `; stopped early: ${y.stopped}` : ''}.`,
     )
+    const p = y.paid_promotion
+    if (p) {
+      out.push(
+        `  Paid promotion: ${p.videos} videos read; YouTube returned the flag on ${p.flag_returned}, flagged ${p.flagged}; sponsor wording in ${p.sponsor_text} descriptions; flag without wording ${p.flag_only}.`,
+        `  Creators: ${p.creators} read, ${p.creators_sponsoring} marked as doing sponsorships, ${p.creators_by_flag} of them with a flagged video.`,
+      )
+    }
+    const eta = refreshEta(y)
+    if (eta) {out.push(`  At this pace (hourly runs, ${y.daily_cap ?? 2000} units a day): ${eta}.`)}
   }
   if (ret) {
     out.push(`Refresh failing (no good refresh in ${ret.youtube.failing_days}+ days, fields cleared at 30): ${ret.youtube.failing_creators} creators, ${ret.youtube.failing_brands} brands.`)

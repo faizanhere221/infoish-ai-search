@@ -1,17 +1,19 @@
 import { createServerSupabase } from '@/lib/db'
 import { fetchAllRows } from '@/lib/outreach/server'
 import {
-  countryFromCode, hasSponsorSignal, karachiDay, parseYouTubeChannel, parseYouTubeVideoId, ytRefreshCutoff,
-  YT_MAX_LEADS_PER_RUN, YT_QUOTA_PER_RUN, type YtTarget,
+  countryFromCode, hasSponsorSignal, karachiDay, karachiDayStartUtc, parseYouTubeChannel, parseYouTubeVideoId, ytRefreshCutoff,
+  ytRunBudget, YT_MAX_LEADS_PER_RUN, YT_QUOTA_MIN_TO_START, YT_QUOTA_PER_DAY, YT_QUOTA_PER_RUN, type YtTarget,
 } from '@/lib/outreach/youtube'
 import { lookupChannels, lookupVideos, recentUploads, toChannelRaw, toVideo, YtStop, type YtCtx } from '@/lib/outreach/youtube-api'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
-// The daily YouTube refresh (run by the retention job, never on its own).
-// Picks the leads that are due, asks the API, and (live) writes the results
-// through outreach_yt_apply(). A dry run makes the same API calls and
-// writes nothing.
+// The YouTube refresh: hourly (GET /api/cron/youtube-refresh, from schema
+// 19) and inside the daily retention job. Picks the leads that are due, asks
+// the API, and (live) writes the results through outreach_yt_apply(). A dry
+// run makes the same API calls and writes nothing. Every run of a Karachi
+// day shares YT_QUOTA_PER_DAY (2,000 units), counted from
+// outreach_retention_runs.youtube.quota_used.
 
 export interface YtItem {
   lead_type: 'creator' | 'brand'
@@ -24,8 +26,25 @@ export interface YtItem {
   fields?: Record<string, unknown>
 }
 
+// What the refreshed videos said about sponsorships: YouTube's
+// paid-promotion flag (paidProductPlacementDetails) and sponsor wording in
+// descriptions (hasSponsorSignal()). Shown in the dry run.
+export interface PaidPromotionStats {
+  videos: number // videos read
+  flag_returned: number // videos where YouTube returned the flag (true or false)
+  flagged: number // flag true
+  sponsor_text: number // sponsor wording in the description
+  flag_only: number // flag true, no sponsor wording
+  creators: number // creators with videos read
+  creators_sponsoring: number // creators the refresh marks does_sponsorships
+  creators_by_flag: number // ... of them with at least one flagged video
+}
+
 export interface RefreshSummary {
-  skipped?: 'no_key' | 'counting'
+  skipped?: 'no_key' | 'counting' | 'daily_cap'
+  quota_used_today?: number // before this run, all runs of the Karachi day
+  daily_cap?: number
+  paid_promotion?: PaidPromotionStats
   due_creators: number
   due_brands: number
   checked: number
@@ -50,7 +69,7 @@ interface StateRow {
   cleared_reason: string | null
 }
 
-interface Candidate {
+export interface Candidate {
   lead_type: 'creator' | 'brand'
   lead_id: string
   url: string | null
@@ -112,7 +131,11 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
   await Promise.all(workers)
 }
 
-async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string): Promise<YtItem[]> {
+function emptyPaidStats(): PaidPromotionStats {
+  return { videos: 0, flag_returned: 0, flagged: 0, sponsor_text: 0, flag_only: 0, creators: 0, creators_sponsoring: 0, creators_by_flag: 0 }
+}
+
+async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string, paid: PaidPromotionStats): Promise<YtItem[]> {
   const items: YtItem[] = []
   const targets = new Map<string, YtTarget>()
   for (const c of leads) {
@@ -156,10 +179,25 @@ async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string): Pro
     const raw = toChannelRaw(f.channel, vids)
     // does_sponsorships, re-derived from the refreshed videos: YouTube's
     // paid-promotion flag or a sponsor mention in a description.
-    const sponsors = f.ids.some((id) => {
+    let byFlag = false
+    let sponsors = false
+    for (const id of f.ids) {
       const v = videos.get(id)
-      return v?.paidProductPlacementDetails?.hasPaidProductPlacement === true || hasSponsorSignal(v?.snippet?.description)
-    })
+      if (!v) {continue}
+      const flag = v.paidProductPlacementDetails?.hasPaidProductPlacement
+      const text = hasSponsorSignal(v.snippet?.description)
+      paid.videos++
+      if (typeof flag === 'boolean') {paid.flag_returned++}
+      if (flag === true) {paid.flagged++; byFlag = true}
+      if (text) {paid.sponsor_text++}
+      if (flag === true && !text) {paid.flag_only++}
+      if (flag === true || text) {sponsors = true}
+    }
+    if (vids.length) {
+      paid.creators++
+      if (sponsors) {paid.creators_sponsoring++}
+      if (byFlag) {paid.creators_by_flag++}
+    }
     items.push({
       lead_type: 'creator', lead_id: f.lead_id, result: 'ok', checked_on: today, target_id: raw.channel_id, raw,
       fields: {
@@ -193,12 +231,24 @@ async function checkBrands(ctx: YtCtx, leads: Candidate[], today: string): Promi
   return items
 }
 
+// Units spent today (Karachi day) by every run: hourly, daily, manual, dry
+// runs with the API. The current run's own row has no youtube yet.
+export async function youtubeQuotaUsedToday(supabase: Supabase, now: Date = new Date()): Promise<number> {
+  const { data, error } = await supabase.from('outreach_retention_runs').select('youtube')
+    .gte('started_at', karachiDayStartUtc(now).toISOString()).not('youtube', 'is', null).limit(1000)
+  if (error) {throw error}
+  return (data ?? []).reduce((sum, r) => {
+    const q = Number((r.youtube as { quota_used?: unknown } | null)?.quota_used)
+    return sum + (Number.isFinite(q) && q > 0 ? q : 0)
+  }, 0)
+}
+
 export async function refreshYouTube(
   supabase: Supabase,
-  opts: { dryRun: boolean; runId: string; budget?: number; maxLeads?: number; timeMs?: number; now?: Date },
+  opts: { dryRun: boolean; runId: string; budget?: number; maxLeads?: number; timeMs?: number; now?: Date; due?: Candidate[] },
 ): Promise<RefreshSummary> {
   const now = opts.now ?? new Date()
-  const due = await dueYouTubeLeads(supabase, now)
+  const due = opts.due ?? await dueYouTubeLeads(supabase, now)
   const summary: RefreshSummary = {
     due_creators: due.filter((d) => d.lead_type === 'creator').length,
     due_brands: due.filter((d) => d.lead_type === 'brand').length,
@@ -207,15 +257,24 @@ export async function refreshYouTube(
   const key = process.env.YOUTUBE_API_KEY
   if (!key) {return { ...summary, skipped: 'no_key', left_for_tomorrow: due.length }}
 
-  const ctx: YtCtx = { key, units: 0, budget: opts.budget ?? YT_QUOTA_PER_RUN, deadline: Date.now() + (opts.timeMs ?? 30_000) }
+  // 2,000 units a day across all runs.
+  const usedToday = await youtubeQuotaUsedToday(supabase, now)
+  const budget = ytRunBudget(usedToday, opts.budget ?? YT_QUOTA_PER_RUN)
+  summary.quota_used_today = usedToday
+  summary.daily_cap = YT_QUOTA_PER_DAY
+  if (budget < YT_QUOTA_MIN_TO_START) {return { ...summary, skipped: 'daily_cap', left_for_tomorrow: due.length }}
+
+  const ctx: YtCtx = { key, units: 0, budget, deadline: Date.now() + (opts.timeMs ?? 30_000) }
   const today = karachiDay(now)
   const picked = due.slice(0, opts.maxLeads ?? YT_MAX_LEADS_PER_RUN)
   const items: YtItem[] = []
+  const paid = emptyPaidStats()
+  summary.paid_promotion = paid
   try {
     // 50 creators at a time, so a stop leaves whole batches done.
     const creators = picked.filter((p) => p.lead_type === 'creator')
     for (let i = 0; i < creators.length; i += 50) {
-      items.push(...(await checkCreators(ctx, creators.slice(i, i + 50), today)))
+      items.push(...(await checkCreators(ctx, creators.slice(i, i + 50), today, paid)))
     }
     items.push(...(await checkBrands(ctx, picked.filter((p) => p.lead_type === 'brand'), today)))
   } catch (err) {

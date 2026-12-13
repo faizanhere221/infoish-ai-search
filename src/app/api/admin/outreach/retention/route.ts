@@ -8,7 +8,7 @@ import {
   backupIsFresh, legacyRetentionDryRun, loadRetentionMode, RETENTION_BACKUP_MAX_AGE_HOURS, RETENTION_SETTING_KEYS,
   RETENTION_YOUTUBE_FIELDS, retentionDryCounts, runRetentionJob, setRetentionSetting, type RetentionOutcome,
 } from '@/lib/outreach/retention'
-import { NEEDS_YOUTUBE_REFRESH_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_HOURLY_REFRESH_MIGRATION, NEEDS_YOUTUBE_REFRESH_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { tagYouTubeFields } from '@/lib/outreach/youtube'
 
 export const dynamic = 'force-dynamic'
@@ -66,7 +66,50 @@ const postSchema = z.discriminatedUnion('action', [
     // the test leads (added by hand, list manual) have youtube_api fields.
     tag_youtube: z.boolean().default(false),
   }),
+  // outreach-check only: delete every row whose source is 'outreach-check'
+  // (leads, partners) for good, with their Database entries, rates and
+  // partner links. Real leads are never touched (checked in SQL too).
+  z.object({ action: z.literal('cleanup_test'), confirm: z.literal('outreach-check') }),
 ])
+
+// Delete outreach-check test data for good: Database entries, rates and
+// partner links first (outreach_test_cleanup_prepare(), source checked in
+// SQL), then the retention test run 31 days ahead, 100 ids at a time (its
+// delete cap), so keys, contacts and YouTube state go the usual way.
+async function cleanupTestData(supabase: ReturnType<typeof createServerSupabase>, userId: string | null) {
+  const [c, b, p] = await Promise.all([
+    supabase.from('outreach_creators').select('lead_id').eq('source', 'outreach-check').limit(5000),
+    supabase.from('outreach_brands').select('lead_id').eq('source', 'outreach-check').limit(5000),
+    supabase.from('outreach_partners').select('partner_id').eq('source', 'outreach-check').limit(5000),
+  ])
+  for (const r of [c, b, p]) {if (r.error) {throw r.error}}
+  const leadIds = [...(c.data ?? []).map((r) => r.lead_id as string), ...(b.data ?? []).map((r) => r.lead_id as string)]
+  const partnerIds = (p.data ?? []).map((r) => r.partner_id as string)
+  const all = [...leadIds, ...partnerIds]
+  const prepared = { creators: 0, brands: 0, partners: 0, database_entries_removed: 0, partner_links_removed: 0, soft_deleted: 0 }
+  for (let i = 0; i < all.length; i += 500) {
+    const { data, error } = await supabase.rpc('outreach_test_cleanup_prepare', { p_lead_ids: all.slice(i, i + 500), p_user_id: userId })
+    if (error) {throw error}
+    const d = data as typeof prepared
+    for (const k of Object.keys(prepared) as (keyof typeof prepared)[]) {prepared[k] += Number(d[k] ?? 0)}
+  }
+  const deleted = { creators: 0, brands: 0, contacts: 0, partners: 0 }
+  let kept = 0
+  for (let i = 0; i < all.length; i += 100) {
+    const chunk = all.slice(i, i + 100)
+    const outcome = await runRetentionJob(supabase, {
+      trigger: 'test', startedBy: userId, testNowOffsetDays: 31,
+      testLeads: chunk.filter((id) => !id.startsWith('P-')).map((id) => ({ lead_type: id.startsWith('C-') ? 'creator' as const : 'brand' as const, lead_id: id })),
+      testPartnerIds: chunk.filter((id) => id.startsWith('P-')),
+    })
+    if (!outcome.ok) {return { ok: false as const, outcome }}
+    const h = outcome.result.retention.hard_deleted
+    deleted.creators += h.creators; deleted.brands += h.brands; deleted.contacts += h.contacts; deleted.partners += h.partners
+    const k = outcome.result.retention.kept_needs_review
+    kept += k.creators_in_database + k.creators_partner_linked + k.brands_in_database
+  }
+  return { ok: true as const, found: { leads: leadIds.length, partners: partnerIds.length }, prepared, deleted, kept_needs_review: kept }
+}
 
 // POST (super admin): { action: 'run', confirm: 'RUN', backlog_total } runs
 // the job by hand: needs OUTREACH_RETENTION_LIVE=1, the switch on, and the
@@ -86,6 +129,17 @@ export async function POST(request: NextRequest) {
     }
     const supabase = createServerSupabase()
     if (!(await outreachFeatures(supabase)).youtubeRefresh) {return NextResponse.json(NEEDS_YOUTUBE_REFRESH_MIGRATION, { status: 409 })}
+
+    if (parsed.data.action === 'cleanup_test') {
+      if (!(await outreachFeatures(supabase)).hourlyRefresh) {return NextResponse.json(NEEDS_HOURLY_REFRESH_MIGRATION, { status: 409 })}
+      const r = await cleanupTestData(supabase, userId)
+      if (!r.ok) {return failed(r.outcome, 'POST /api/admin/outreach/retention')}
+      logAdminAction({
+        request, adminId: userId, action: 'outreach_test_data_deleted', targetType: 'outreach_retention', targetId: 'outreach-check',
+        reason: 'outreach-check cleanup', after: { found: r.found, deleted: r.deleted, kept_needs_review: r.kept_needs_review },
+      })
+      return NextResponse.json(r)
+    }
 
     if (parsed.data.action === 'test') {
       const ids = parsed.data.lead_ids

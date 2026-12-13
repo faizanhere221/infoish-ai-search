@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { displayCompany, groupAlerts, noDashes, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
+import { displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
 let passed = 0
@@ -88,6 +88,13 @@ check('alerts: one email per sender, the subjects you asked for', () => {
   assert.equal(renderAlert(groups[1], cfg.admin_base_url).subject, '[Infoishai] Opt-out: Sam')
   assert.equal(renderAlertDigest(groups, cfg.admin_base_url).subject, '[Infoishai] 1 brand reply, 1 opt-out')
   assert.equal(noDashes('a — b'), 'a, b')
+})
+
+check('refresh pace: the daily cap or the hourly runs, whichever is slower', () => {
+  // The 13 Dec dry run: 50 checked, 216 units, 413 + 38 due.
+  assert.match(refreshEta({ due_creators: 413, due_brands: 38, checked: 50, quota_used: 216, daily_cap: 2000 }) ?? '', /4\.3 units .* up to 462 leads a day; 451 due = about 10 runs, 1 day$/)
+  assert.match(refreshEta({ due_creators: 900, checked: 50, quota_used: 216 }) ?? '', /2 days$/)
+  assert.equal(refreshEta({ due_creators: 0, checked: 0 }), null)
 })
 
 console.log(`\n${passed} passed`)

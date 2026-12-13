@@ -7,11 +7,13 @@ import {
 } from '@/lib/outreach/youtube'
 export { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
 import { dueYouTubeLeads, refreshYouTube, simulateNotFound, type RefreshSummary } from '@/lib/outreach/youtube-refresh'
+import { YT_HOURLY_TIME_MS } from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
 // Outreach data retention, run daily from /api/cron/daily-summary (never a
-// second Vercel cron). Since supabase/outreach_youtube_refresh_migration.sql
+// second Vercel cron; the hourly YouTube refresh, runHourlyRefresh(), is
+// called by an external scheduler). Since supabase/outreach_youtube_refresh_migration.sql
 // and supabase/outreach_field_sources_migration.sql (schema 17) the rules are:
 // - Only fields tagged youtube_api (field_sources) are refreshed or cleared;
 //   web / browser and manual (typed) fields are kept.
@@ -315,6 +317,39 @@ export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions
       error: error instanceof Error ? error.message.slice(0, 500) : 'failed', finished_at: new Date().toISOString(),
     }).eq('id', runId)}
     return { ok: false, reason: isMissingSchema(error as { code?: string }) ? 'needs_migration' : 'failed', error }
+  }
+}
+
+// The hourly YouTube refresh (GET /api/cron/youtube-refresh, schema 19).
+// Same gate as the daily cron: live only when cron_live; otherwise it does
+// nothing (no API call, no row). Nothing due: no row either. Otherwise one
+// outreach_retention_runs row (trigger 'refresh'). The 2,000-unit daily cap
+// is shared with every other run (refreshYouTube()).
+export type HourlyRefreshOutcome =
+  | { ok: true; ran: false; reason: 'counting' | 'nothing_due'; due?: number }
+  | { ok: true; ran: true; run_id: string; youtube: RefreshSummary }
+  | { ok: false; reason: 'needs_migration' | 'failed'; error?: unknown }
+
+export async function runHourlyRefresh(supabase: Supabase): Promise<HourlyRefreshOutcome> {
+  if ((await outreachSchemaVersion(supabase)) < 19) {return { ok: false, reason: 'needs_migration' }}
+  const mode = await loadRetentionMode(supabase)
+  if (!mode.cron_live) {return { ok: true, ran: false, reason: 'counting' }}
+  const now = new Date()
+  const due = await dueYouTubeLeads(supabase, now)
+  if (due.length === 0) {return { ok: true, ran: false, reason: 'nothing_due', due: 0 }}
+
+  const runId = randomUUID()
+  const { error: insErr } = await supabase.from('outreach_retention_runs').insert({ id: runId, trigger: 'refresh', mode: 'live' })
+  if (insErr) {return { ok: false, reason: isMissingSchema(insErr) ? 'needs_migration' : 'failed', error: insErr }}
+  try {
+    const youtube = await refreshYouTube(supabase, { dryRun: false, runId, timeMs: YT_HOURLY_TIME_MS, now, due })
+    await supabase.from('outreach_retention_runs').update({ youtube, finished_at: new Date().toISOString() }).eq('id', runId)
+    return { ok: true, ran: true, run_id: runId, youtube }
+  } catch (error) {
+    await supabase.from('outreach_retention_runs').update({
+      error: error instanceof Error ? error.message.slice(0, 500) : 'failed', finished_at: new Date().toISOString(),
+    }).eq('id', runId)
+    return { ok: false, reason: 'failed', error }
   }
 }
 

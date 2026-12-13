@@ -32,6 +32,9 @@ export const YT_NOT_FOUND_DAYS_TO_CLEAR = 3
 export const YT_RECENT_VIDEOS = 15 // uploads fetched per channel
 export const YT_LONG_VIDEO_MIN_SECONDS = 181 // Shorts run up to 3 minutes
 export const YT_QUOTA_PER_RUN = 2000 // units; YouTube's default daily quota is 10,000
+export const YT_QUOTA_PER_DAY = 2000 // all runs of a Karachi day together (hourly refresh, daily job, dry runs)
+export const YT_QUOTA_MIN_TO_START = 10 // a creator costs about 4 units: below this a run doesn't start
+export const YT_HOURLY_TIME_MS = 40_000 // hourly refresh: inside the route's 60 s
 export const YT_MAX_LEADS_PER_RUN = 300
 export const RETENTION_MAX_CLEAR = 1000 // YouTube API field clears per run: oldest first, never a pause (they refill on the next refresh)
 export const RETENTION_MAX_DELETE = 100
@@ -318,4 +321,23 @@ export function stripStoredScores<T extends Record<string, unknown>>(row: T): T 
 // are Karachi days, like every other "today" in the CRM.
 export function karachiDay(now: Date = new Date()): string {
   return new Date(now.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10)
+}
+
+// Karachi midnight of the day `now` falls in, as a UTC instant.
+export function karachiDayStartUtc(now: Date = new Date()): Date {
+  return new Date(`${karachiDay(now)}T00:00:00+05:00`)
+}
+
+// Units this run may spend: the per-run cap, never past the daily cap.
+export function ytRunBudget(usedToday: number, perRun: number = YT_QUOTA_PER_RUN): number {
+  return Math.max(0, Math.min(perRun, YT_QUOTA_PER_DAY - Math.max(0, usedToday)))
+}
+
+// Hours of hourly runs and days to refresh `due` leads at the measured
+// cost per lead and leads per run (the summary's own numbers).
+export function ytRefreshEta(due: number, unitsPerLead: number, leadsPerRun: number): { runs: number; days: number } {
+  if (due <= 0) {return { runs: 0, days: 0 }}
+  const perDayByQuota = Math.max(1, Math.floor(YT_QUOTA_PER_DAY / Math.max(0.1, unitsPerLead)))
+  const perDayByTime = Math.max(1, leadsPerRun) * 24
+  return { runs: Math.ceil(due / Math.max(1, leadsPerRun)), days: Math.ceil(due / Math.min(perDayByQuota, perDayByTime)) }
 }

@@ -169,6 +169,12 @@ the next daily summary instead.
   `Authorization: Bearer $CRON_SECRET` to its own cron invocations when
   `CRON_SECRET` is set as an env var — nothing further to configure for
   that one once it's deployed.
+- **`youtube-refresh` needs an external scheduler too**: a second
+  cron-job.org job, URL `https://<your-domain>/api/cron/youtube-refresh`,
+  every hour, header `Authorization: Bearer <CRON_SECRET>`. It does nothing
+  until outreach retention is live (Team page switch, `OUTREACH_RETENTION_LIVE=1`
+  and the first manual run) and stops when nothing is due or the day's
+  2,000 YouTube quota units are used.
 - **`message-digest` needs an external scheduler** (Hobby allows only one
   Vercel cron). Set up a free job at [cron-job.org](https://cron-job.org):
   - URL: `https://<your-domain>/api/cron/message-digest`
