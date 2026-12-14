@@ -330,6 +330,14 @@ export type HourlyRefreshOutcome =
   | { ok: true; ran: true; run_id: string; youtube: RefreshSummary }
   | { ok: false; reason: 'needs_migration' | 'failed'; error?: unknown }
 
+// Time budget of one hourly run: YT_HOURLY_TIME_MS env var (ms), else the
+// default; kept between 5 s and 50 s so the run ends inside the route's 60 s.
+export function hourlyRefreshTimeMs(raw = process.env.YT_HOURLY_TIME_MS): number {
+  const n = Number(raw)
+  if (!raw || !Number.isFinite(n)) {return YT_HOURLY_TIME_MS}
+  return Math.min(50_000, Math.max(5_000, Math.round(n)))
+}
+
 export async function runHourlyRefresh(supabase: Supabase): Promise<HourlyRefreshOutcome> {
   if ((await outreachSchemaVersion(supabase)) < 19) {return { ok: false, reason: 'needs_migration' }}
   const mode = await loadRetentionMode(supabase)
@@ -342,7 +350,7 @@ export async function runHourlyRefresh(supabase: Supabase): Promise<HourlyRefres
   const { error: insErr } = await supabase.from('outreach_retention_runs').insert({ id: runId, trigger: 'refresh', mode: 'live' })
   if (insErr) {return { ok: false, reason: isMissingSchema(insErr) ? 'needs_migration' : 'failed', error: insErr }}
   try {
-    const youtube = await refreshYouTube(supabase, { dryRun: false, runId, timeMs: YT_HOURLY_TIME_MS, now, due })
+    const youtube = await refreshYouTube(supabase, { dryRun: false, runId, timeMs: hourlyRefreshTimeMs(), now, due })
     await supabase.from('outreach_retention_runs').update({ youtube, finished_at: new Date().toISOString() }).eq('id', runId)
     return { ok: true, ran: true, run_id: runId, youtube }
   } catch (error) {

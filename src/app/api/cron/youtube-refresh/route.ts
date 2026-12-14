@@ -6,7 +6,7 @@ import { runHourlyRefresh } from '@/lib/outreach/retention'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
-// The refresh stops itself at 40 s (YT_HOURLY_TIME_MS).
+// The refresh stops itself at YT_HOURLY_TIME_MS (env, ms; default 40 s, 5 to 50 s).
 export const maxDuration = 60
 
 // GET /api/cron/youtube-refresh: the hourly outreach YouTube refresh. Not
