@@ -324,9 +324,11 @@ export async function runRetentionJob(supabase: Supabase, opts: RetentionOptions
 // Same gate as the daily cron: live only when cron_live; otherwise it does
 // nothing (no API call, no row). Nothing due: no row either. Otherwise one
 // outreach_retention_runs row (trigger 'refresh'). The 2,000-unit daily cap
-// is shared with every other run (refreshYouTube()).
+// is shared with every other run (refreshYouTube()). A refresh run started
+// in the last 2 minutes and not finished yet: this call does nothing
+// ('already_running'), so a retried or doubled call can't overshoot the cap.
 export type HourlyRefreshOutcome =
-  | { ok: true; ran: false; reason: 'counting' | 'nothing_due'; due?: number }
+  | { ok: true; ran: false; reason: 'counting' | 'nothing_due' | 'already_running'; due?: number }
   | { ok: true; ran: true; run_id: string; youtube: RefreshSummary }
   | { ok: false; reason: 'needs_migration' | 'failed'; error?: unknown }
 
@@ -343,6 +345,10 @@ export async function runHourlyRefresh(supabase: Supabase): Promise<HourlyRefres
   const mode = await loadRetentionMode(supabase)
   if (!mode.cron_live) {return { ok: true, ran: false, reason: 'counting' }}
   const now = new Date()
+  const { data: running, error: runErr } = await supabase.from('outreach_retention_runs').select('id')
+    .eq('trigger', 'refresh').is('finished_at', null).gte('started_at', new Date(now.getTime() - 120_000).toISOString()).limit(1)
+  if (runErr) {return { ok: false, reason: 'failed', error: runErr }}
+  if (running && running.length > 0) {return { ok: true, ran: false, reason: 'already_running' }}
   const due = await dueYouTubeLeads(supabase, now)
   if (due.length === 0) {return { ok: true, ran: false, reason: 'nothing_due', due: 0 }}
 
