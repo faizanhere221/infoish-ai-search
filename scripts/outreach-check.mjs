@@ -4406,6 +4406,7 @@ if (args.includes('--http')) {
     console.log(`FAIL  the run stopped early\n      ${err instanceof Error ? err.message.split('\n').join('\n      ') : String(err)}`)
   } finally {
     await deleteTestData()
+    await deleteTestDnc()
   }
   if (crashed) {console.log('      (the remaining sections did not run)')}
 }
@@ -4439,6 +4440,50 @@ async function deleteTestData() {
   } catch (err) {
     failCount += 1
     console.log(`FAIL  delete the test data\n      ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+
+// DNC entries this script made: the per-section finally blocks delete the
+// ones they added, but opt-out / bounce actions on test leads add their own
+// and a killed run never reaches finally. Every test value carries a run tag
+// (`oc1797…`, `oib1797…`, …: a section prefix and Date.now()) and ends in a
+// reserved test domain (.example / .invalid), which no real address can, so
+// this sweep removes exactly those, from this run and any earlier one.
+async function deleteTestDnc() {
+  const TEST_DNC_VALUE = /(^|[@./])(oc|oa|ocl|oio|opg|orv|ofp|oib|opt|ors|obc|agentcheck)\d{13}.*\.(example|invalid)(\/.*)?$/
+  const fileEnv = { ...loadEnvFile(path.join(REPO_ROOT, '.env.local')), ...loadEnvFile(path.join(REPO_ROOT, '.env.test.local')) }
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  if (!SUPER) {console.log('Test DNC entries NOT deleted: SUPER_ADMIN_TOKEN is not set.'); return}
+  const call = async (method, urlPath, body) => {
+    const res = await fetch(`${BASE_URL}${urlPath}`, {
+      method, headers: { Cookie: `auth_token=${SUPER}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    return { status: res.status, json: await res.json().catch(() => null) }
+  }
+  try {
+    const found = new Map()
+    for (const q of ['.example', '.invalid']) {
+      for (let offset = 0; offset < 5000; offset += 200) {
+        const r = await call('GET', `/api/admin/outreach/dnc?q=${encodeURIComponent(q)}&limit=200&offset=${offset}`)
+        if (r.status !== 200) {throw new Error(`GET /dnc returned ${r.status}`)}
+        for (const e of r.json.entries) {if (TEST_DNC_VALUE.test(e.key_value)) {found.set(e.id, e.key_value)}}
+        if (r.json.entries.length < 200) {break}
+      }
+    }
+    let deleted = 0
+    for (const [id, value] of found) {
+      const d = await call('DELETE', `/api/admin/outreach/dnc/${id}`, { reason: 'outreach-check cleanup' })
+      if (d.status === 200) {deleted += 1} else {console.log(`      DNC entry ${value} not deleted (${d.status})`)}
+    }
+    console.log(`Test DNC entries deleted: ${deleted} of ${found.size}.`)
+    if (deleted < found.size) {failCount += 1; console.log('FAIL  some test DNC entries were left')}
+  } catch (err) {
+    failCount += 1
+    console.log(`FAIL  delete the test DNC entries\n      ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 
