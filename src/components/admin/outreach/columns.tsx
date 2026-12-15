@@ -1,11 +1,33 @@
 'use client'
 
 import { COUNTRIES, NICHES, PLATFORMS, platformName } from '@/utils/constants'
-import { CHANNEL_LABELS, CHANNELS, LINK_LABELS, LIST_LABELS, leadLinks, listsFor, primaryLink, viaLabel, type LeadType } from '@/lib/outreach/rules'
+import {
+  BRAND_CONTACTS_TARGET, CHANNEL_LABELS, CHANNELS, CONTACT_ROLE_TAG_LABELS, LINK_LABELS, LIST_LABELS, leadLinks, listsFor, primaryLink, viaLabel,
+  type ContactRoleTag, type LeadType,
+} from '@/lib/outreach/rules'
+import { cn } from '@/lib/utils'
 import type { OutreachLeadRow, OutreachTeamMember } from '@/lib/outreach/types'
 import { countryName } from '@/lib/outreach/database'
 import type { CellEditor } from '@/components/admin/outreach/EditableCell'
 import { ExternalLink, formatCount, LinkIcon, LinkIcons, StatusBadge } from '@/components/admin/outreach/ui'
+
+// One brand contact's role in the Contacts cell; the full label on hover.
+const ROLE_BADGES: Record<ContactRoleTag, { short: string; cls: string }> = {
+  decision_maker: { short: 'DM', cls: 'bg-violet-900/60 text-violet-200' },
+  marketing: { short: 'MKT', cls: 'bg-sky-900/60 text-sky-200' },
+  partnerships: { short: 'PART', cls: 'bg-emerald-900/60 text-emerald-200' },
+  unknown: { short: '?', cls: 'bg-slate-800 text-slate-400' },
+}
+
+function RoleBadge({ role }: { role: string }) {
+  const r = (role in ROLE_BADGES ? role : 'unknown') as ContactRoleTag
+  const label = r === 'unknown' ? 'Unknown' : CONTACT_ROLE_TAG_LABELS[r]
+  return (
+    <span title={label} aria-label={label} className={cn('rounded px-1 text-[10px] font-semibold leading-4', ROLE_BADGES[r].cls)}>
+      {ROLE_BADGES[r].short}
+    </span>
+  )
+}
 
 // Column definitions for the creator and brand tables. `field` is what a
 // cell edit PATCHes; columns without one are read-only. Extra columns
@@ -144,7 +166,22 @@ export function cellDisplay(
     case 'contacts': {
       const cs = lead.contacts
       if (!cs) {return <Empty />}
-      if (cs.count === 0) {return <span className="text-slate-500">None</span>}
+      if (cs.count === 0) {return <span className="text-slate-500">None <span className="text-xs">(0 of {BRAND_CONTACTS_TARGET})</span></span>}
+      // Role badges (schema 14): one per contact, primary first; "2 of 3".
+      if (cs.roles) {
+        return (
+          <span className="inline-flex max-w-full items-center gap-1.5">
+            <span className="inline-flex flex-shrink-0 gap-0.5">
+              {cs.roles.map((r, i) => <RoleBadge key={i} role={r} />)}
+            </span>
+            <span className={cn('flex-shrink-0 text-xs', cs.count > BRAND_CONTACTS_TARGET ? 'text-amber-300' : 'text-slate-400')}
+              title={cs.count > BRAND_CONTACTS_TARGET ? `More than ${BRAND_CONTACTS_TARGET} contacts (the plan is one per role)` : undefined}>
+              {cs.count} of {BRAND_CONTACTS_TARGET}
+            </span>
+            <span className="truncate">{cs.primary?.name}</span>
+          </span>
+        )
+      }
       return (
         <span className="inline-flex max-w-full items-center gap-1.5">
           <span className="rounded bg-slate-800 px-1.5 text-xs text-slate-300">{cs.count}</span>

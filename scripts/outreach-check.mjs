@@ -4073,6 +4073,301 @@ async function retentionSafetyHttpChecks() {
   }
 }
 
+// ─── Brand contacts export / import (schema 21) ──────────────────────────────
+
+async function brandContactsChecks() {
+  console.log('\nBrand contacts import checks\n')
+
+  await check('guessRoleTag: partnerships first, then decision maker, then marketing', () => {
+    assert.equal(rules.guessRoleTag('Influencer Marketing Manager'), 'partnerships')
+    assert.equal(rules.guessRoleTag('Head of Creator Partnerships'), 'partnerships')
+    assert.equal(rules.guessRoleTag('Affiliate Lead'), 'partnerships')
+    assert.equal(rules.guessRoleTag('CEO & Co-Founder'), 'decision_maker')
+    assert.equal(rules.guessRoleTag('Managing Director'), 'decision_maker')
+    assert.equal(rules.guessRoleTag('MD'), 'decision_maker')
+    assert.equal(rules.guessRoleTag('Chief Revenue Officer'), 'decision_maker')
+    assert.equal(rules.guessRoleTag('VP Growth'), 'marketing')
+    assert.equal(rules.guessRoleTag('Demand Gen Manager'), 'marketing')
+    assert.equal(rules.guessRoleTag('Content Lead'), 'marketing')
+    assert.equal(rules.guessRoleTag('CMO'), 'marketing')
+    assert.equal(rules.guessRoleTag('Software Engineer'), 'unknown')
+    assert.equal(rules.guessRoleTag('Mdm'), 'unknown', 'whole words only')
+    assert.equal(rules.guessRoleTag(''), 'unknown')
+    assert.equal(rules.guessRoleTag(null), 'unknown')
+  })
+
+  await check('roleTagFromCell: stored value or its label, else null', () => {
+    assert.equal(rules.roleTagFromCell('decision_maker'), 'decision_maker')
+    assert.equal(rules.roleTagFromCell('Decision maker'), 'decision_maker')
+    assert.equal(rules.roleTagFromCell(' PARTNERSHIPS '), 'partnerships')
+    assert.equal(rules.roleTagFromCell(rules.CONTACT_ROLE_TAG_LABELS.marketing), 'marketing')
+    assert.equal(rules.roleTagFromCell('unknown'), 'unknown')
+    assert.equal(rules.roleTagFromCell(''), null)
+    assert.equal(rules.roleTagFromCell('boss'), null)
+  })
+
+  await check('isBrandContactsHeaders: the export columns; never mistaken for Apollo', () => {
+    const H = [...rules.BRAND_CONTACT_COLUMNS]
+    assert.equal(rules.isBrandContactsHeaders(H), true)
+    assert.equal(rules.isBrandContactsHeaders(H.map((h) => h.toUpperCase().replace('_', ' '))), true)
+    assert.equal(rules.isApolloHeaders(H), false)
+    assert.equal(rules.isBrandContactsHeaders(['Company Name', 'Website', 'First Name', 'Last Name', 'Title', 'Email', 'Linkedin']), false)
+    assert.equal(rules.isBrandContactsHeaders(['brand_id', 'contact_id', 'email']), false, 'role_tag needed too')
+  })
+
+  await check('cleanBrandContactRow: role from the cell, else guessed; errors per row', () => {
+    const a = rules.cleanBrandContactRow({ brand_id: 'B-0001', title: 'Head of Partnerships', email: ' Bob@Example.com ', role_tag: '' }, 2)
+    assert.deepEqual(a.errors, [])
+    assert.equal(a.row.role_tag, 'partnerships')
+    assert.equal(a.row.role_guessed, true)
+    const b = rules.cleanBrandContactRow({ brand_id: 'B-0001', title: 'CEO', role_tag: 'Marketing' }, 3)
+    assert.equal(b.row.role_tag, 'marketing', 'the file wins over the title')
+    assert.equal(b.row.role_guessed, false)
+    const c = rules.cleanBrandContactRow({ brand_id: 'B-0001', title: 'CEO', role_tag: 'unknown' }, 4)
+    assert.equal(c.row.role_tag, 'decision_maker', 'unknown in the file is filled from the title')
+    assert.equal(c.row.role_guessed, true)
+    const d = rules.cleanBrandContactRow({ domain: 'https://www.Acme.io/about' }, 5)
+    assert.deepEqual(d.errors, [])
+    assert.equal(d.row.domain, 'acme.io')
+    assert.equal(d.row.role_tag, null)
+    assert.ok(rules.cleanBrandContactRow({ title: 'CEO' }, 6).errors.some((e) => e.includes('brand_id or domain')))
+    assert.ok(rules.cleanBrandContactRow({ brand_id: 'B-1', role_tag: 'boss' }, 7).errors.some((e) => e.startsWith('role_tag')))
+    assert.ok(rules.cleanBrandContactRow({ brand_id: 'B-1', email: 'not-an-email' }, 8).errors.length > 0)
+  })
+
+  await check('parseBrandContactRows: by header, blank lines skipped, row numbers from the file', () => {
+    const H = ['Brand ID', 'Company', 'domain', 'contact_id', 'first_name', 'last_name', 'title', 'email', 'linkedin', 'role_tag', 'contact_status', 'note']
+    const out = rules.parseBrandContactRows(H, [
+      ['B-0001', 'Acme', 'acme.io', '', 'Ann', 'Lee', 'CMO', 'ann@acme.io', '', '', '', 'x'],
+      ['', '', '', '', '', '', '', '', '', '', '', ''],
+      ['B-0002', '', '', '', '', '', '', 'bad', '', '', '', ''],
+    ])
+    assert.equal(out.rows.length, 1)
+    assert.equal(out.rows[0].row, 2)
+    assert.equal(out.rows[0].role_tag, 'marketing')
+    assert.deepEqual(out.invalid.map((x) => x.row), [4])
+  })
+
+  await check('groupBrandContactBatches: every row of one brand in the same batch', () => {
+    const rows = []
+    for (let i = 0; i < 450; i++) {rows.push({ row: i + 2, brand_id: `B-${String(i % 150).padStart(4, '0')}`, domain: null })}
+    rows.push({ row: 999, brand_id: null, domain: 'solo.example' }, { row: 1000, brand_id: null, domain: 'solo.example' })
+    const batches = rules.groupBrandContactBatches(rows, 200)
+    assert.ok(batches.every((b) => b.length <= 200))
+    assert.equal(batches.flat().length, rows.length)
+    const where = new Map()
+    batches.forEach((b, i) => b.forEach((r) => {
+      const k = r.brand_id ?? r.domain
+      assert.ok(!where.has(k) || where.get(k) === i, `${k} split across batches`)
+      where.set(k, i)
+    }))
+    const big = rules.groupBrandContactBatches(Array.from({ length: 250 }, (_, i) => ({ row: i, brand_id: 'B-1', domain: null })), 200)
+    assert.equal(big.length, 1, 'a brand bigger than a batch stays whole')
+  })
+
+  await check('brandContactExportRows: one row per contact, one empty row for a brand without contacts', () => {
+    const out = rules.brandContactExportRows(
+      [{ lead_id: 'B-1', company: 'Acme', domain: null, website: 'https://www.acme.io' }, { lead_id: 'B-2', company: 'Empty', domain: 'empty.io' }],
+      [
+        { id: 'c1', lead_id: 'B-1', first_name: 'Ann', last_name: null, title: 'CMO', email: 'ann@acme.io', linkedin: null, role_tag: 'marketing', status: 'found' },
+        { id: 'c2', lead_id: 'B-1', first_name: 'Bo', last_name: 'X', title: null, email: null, linkedin: 'https://linkedin.com/in/bo', status: 'contacted' },
+      ],
+    )
+    assert.equal(out.length, 3)
+    assert.deepEqual(Object.keys(out[0]), [...rules.BRAND_CONTACT_COLUMNS])
+    assert.equal(out[0].domain, 'acme.io')
+    assert.equal(out[1].role_tag, '', 'no role_tag before schema 14')
+    assert.deepEqual([out[2].brand_id, out[2].contact_id, out[2].email], ['B-2', '', ''])
+  })
+
+  await check('mergeBrandContactsReports: counts add up, lists sorted by row', () => {
+    const a = rules.emptyBrandContactsReport(false)
+    a.counts.added = 1; a.added.push({ row: 9, brand_id: 'B-1', email: 'a@x.io', name: 'A', title: null, role_tag: 'unknown', role_guessed: false })
+    a.counts.skipped = 1; a.skipped.push({ row: 7, reason: 'dnc' })
+    const b = rules.emptyBrandContactsReport(false)
+    b.counts.added = 1; b.added.push({ row: 3, brand_id: 'B-2', email: 'b@x.io', name: 'B', title: null, role_tag: 'unknown', role_guessed: false })
+    b.over_limit.push({ brand_id: 'B-2', company: null, count: 4 })
+    const m = rules.mergeBrandContactsReports([a, b], false)
+    assert.equal(m.counts.added, 2)
+    assert.equal(m.counts.skipped, 1)
+    assert.deepEqual(m.added.map((x) => x.row), [3, 9])
+    assert.equal(m.over_limit.length, 1)
+    assert.match(rules.brandContactSkipText({ reason: 'used_by', detail: 'C-0001' }), /C-0001/)
+    assert.match(rules.brandContactSkipText({ reason: 'brand_not_found', detail: 'B-9' }), /never created/)
+  })
+}
+
+async function brandContactsHttpChecks() {
+  const fileEnv = loadEnvFile(path.join(REPO_ROOT, '.env.test.local'))
+  const getEnv = (k) => process.env[k] ?? fileEnv[k] ?? ''
+  const BASE_URL = getEnv('BASE_URL') || 'http://localhost:3000'
+  console.log(`\nBrand contacts import HTTP checks against ${BASE_URL} (writes data)\n`)
+  const SUPER = getEnv('SUPER_ADMIN_TOKEN')
+  if (!SUPER) {
+    skip('brand contacts import checks', 'SUPER_ADMIN_TOKEN not set in .env.test.local')
+    return
+  }
+  const as = (token) => async (method, urlPath, body) => {
+    const res = await fetch(`${BASE_URL}${urlPath}`, {
+      method, headers: { Cookie: `auth_token=${token}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const text = await res.text()
+    let json = null
+    try { json = JSON.parse(text) } catch { /* CSV */ }
+    return { status: res.status, json, text, headers: res.headers }
+  }
+  const sup = as(SUPER)
+  const IMP = '/api/admin/outreach/import/brand-contacts'
+  const B = '/api/admin/outreach/leads/brands'
+  const probe = await sup('POST', IMP, { rows: [{ brand_id: 'B-0000000' }], commit: false }).catch(() => null)
+  if (!probe) {skip('brand contacts import checks', `no server at ${BASE_URL}; start the dev server first`); return}
+  if (probe.status === 401 || probe.status === 403) {skip('brand contacts import checks', `SUPER_ADMIN_TOKEN was refused (${probe.status})`); return}
+  if (probe.status === 409) {skip('brand contacts import checks', 'run supabase/outreach_brand_contacts_import_migration.sql first'); return}
+
+  const tag = `obc${Date.now()}`
+  const dom = (x) => `${tag}-${x}.example`
+  let dncId = null
+  const brand = {}
+  const contacts = async (id) => (await sup('GET', `${B}/${id}/contacts`)).json?.contacts ?? []
+  const makeBrand = async (call, key, extra = {}) => {
+    const r = await call('POST', B, { company: `${tag} ${key}`, domain: dom(key), source: 'outreach-check', ...extra })
+    assert.equal(r.status, 201, JSON.stringify(r.json))
+    return r.json.lead.lead_id
+  }
+
+  try {
+    brand.a = await makeBrand(sup, 'a', { contact_name: 'Ann Lee', role: 'Head of Things', email: `ann@${dom('a')}` })
+    brand.b = await makeBrand(sup, 'b')
+    brand.c = await makeBrand(sup, 'c', { contact_name: 'Cat Sun', email: `cat@${dom('c')}` })
+    brand.d = await makeBrand(sup, 'd')
+    const d = await sup('POST', '/api/admin/outreach/dnc', { key_type: 'domain', value: dom('dnc'), reason: 'other' })
+    assert.equal(d.status, 201, JSON.stringify(d.json))
+    dncId = d.json.entry.id
+    const ann = (await contacts(brand.a))[0]
+    const cat = (await contacts(brand.c))[0]
+    assert.ok(ann && cat, 'primary contacts made by the brand add')
+
+    const rows = [
+      { row: 2, brand_id: brand.a, contact_id: ann.id, first_name: 'Anne', title: 'Influencer Partnerships Lead', role_tag: '' },
+      { row: 3, domain: dom('b'), first_name: 'Bob', title: 'CEO', email: `bob@${dom('b')}` },
+      { row: 4, brand_id: brand.b, first_name: 'Bob2', email: `BOB@${dom('b')}` },
+      { row: 5, brand_id: brand.b, first_name: 'Cat', email: `cat@${dom('c')}` },
+      { row: 6, brand_id: brand.b, first_name: 'Dee', email: `dee@${dom('dnc')}` },
+      { row: 7, domain: dom('none'), first_name: 'Nobody', email: `nobody@${dom('none')}` },
+      { row: 8, brand_id: brand.b, contact_id: cat.id, title: 'CMO' },
+      { row: 9, brand_id: brand.b, first_name: 'NoKeys', title: 'CMO' },
+      { row: 10, brand_id: brand.b, first_name: 'Mia', title: 'Marketing Manager', email: `mia@${dom('b')}` },
+      { row: 11, brand_id: brand.b, first_name: 'Pat', title: 'Engineer', role_tag: 'Partnerships', linkedin: `linkedin.com/in/${tag}pat` },
+      { row: 12, brand_id: brand.b, first_name: 'Eve', title: 'Engineer', email: `eve@${dom('b')}` },
+      { row: 13, brand_id: brand.c, company: `${tag} c` },
+      { row: 14, brand_id: brand.b, email: 'not-an-email' },
+    ]
+    const reasons = (rep) => Object.fromEntries(rep.skipped.map((s) => [s.row, s.reason]))
+
+    await check('brand contacts import: preview reports every row and writes nothing', async () => {
+      const r = await sup('POST', IMP, { source: `${tag}.csv`, rows, commit: false })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      const rep = r.json.report
+      assert.equal(rep.commit, false)
+      assert.deepEqual(rep.added.map((x) => x.row), [3, 10, 11, 12])
+      assert.deepEqual(rep.added.map((x) => [x.role_tag, x.role_guessed]), [['decision_maker', true], ['marketing', true], ['partnerships', false], ['unknown', false]])
+      assert.deepEqual(rep.updated.map((x) => x.row), [2])
+      assert.deepEqual(rep.updated[0].fields, { title: 'Influencer Partnerships Lead', role_tag: 'partnerships' })
+      assert.deepEqual(rep.ignored.map((x) => [x.row, x.fields]), [[2, ['first_name']]])
+      assert.deepEqual(reasons(rep), {
+        4: 'repeated_in_file', 5: 'used_by', 6: 'dnc', 7: 'brand_not_found', 8: 'contact_other_brand', 9: 'needs_email_or_linkedin', 14: 'invalid',
+      })
+      assert.equal(rep.skipped.find((s) => s.row === 5).detail, brand.c)
+      assert.equal(rep.counts.no_contact, 1, 'a brand-only row is not a skip')
+      assert.deepEqual(rep.over_limit.map((x) => [x.brand_id, x.count]), [[brand.b, 4]])
+      assert.equal((await contacts(brand.b)).length, 0, 'preview wrote nothing')
+      assert.equal((await contacts(brand.a))[0].title, 'Head of Things')
+    })
+
+    await check('brand contacts import: commit adds, updates only title / LinkedIn / role, first contact primary', async () => {
+      const r = await sup('POST', IMP, { source: `${tag}.csv`, rows, commit: true })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      assert.deepEqual([r.json.report.counts.added, r.json.report.counts.updated], [4, 1])
+      assert.deepEqual(r.json.not_imported, [])
+      const bs = await contacts(brand.b)
+      assert.equal(bs.length, 4)
+      const bob = bs.find((c) => c.first_name === 'Bob')
+      assert.equal(bob.is_primary, true, 'the first contact on a brand becomes primary')
+      assert.equal(bob.role_tag, 'decision_maker')
+      assert.equal(bs.filter((c) => c.is_primary).length, 1)
+      const a = (await contacts(brand.a))[0]
+      assert.deepEqual([a.first_name, a.title, a.role_tag], ['Ann', 'Influencer Partnerships Lead', 'partnerships'], 'name change ignored')
+    })
+
+    await check('brand contacts import: the same file again changes nothing', async () => {
+      const r = await sup('POST', IMP, { rows, commit: false })
+      assert.equal(r.status, 200, JSON.stringify(r.json))
+      const rep = r.json.report
+      assert.equal(rep.counts.added + rep.counts.updated, 0)
+      assert.deepEqual(rep.unchanged.map((x) => x.row), [2])
+      assert.equal(reasons(rep)[3], 'already_contact')
+      assert.equal(reasons(rep)[11], 'already_contact', 'same LinkedIn on the brand')
+    })
+
+    await check('brand contacts import: a guessed role never replaces a set one; a role from the file does', async () => {
+      const g = await sup('POST', IMP, { rows: [{ row: 2, brand_id: brand.a, contact_id: ann.id, title: 'Founder' }], commit: true })
+      assert.equal(g.status, 200, JSON.stringify(g.json))
+      assert.deepEqual(g.json.report.updated[0].fields, { title: 'Founder' })
+      const f = await sup('POST', IMP, { rows: [{ row: 2, brand_id: brand.a, contact_id: ann.id, title: 'Founder', role_tag: 'marketing' }], commit: true })
+      assert.deepEqual(f.json.report.updated[0].fields, { role_tag: 'marketing' })
+      assert.equal((await contacts(brand.a))[0].role_tag, 'marketing')
+    })
+
+    await check('Export contacts: CSV columns, one row per contact, empty row for a brand without contacts, re-imports unchanged', async () => {
+      const r = await sup('GET', `${B}/export?format=contacts&q=${encodeURIComponent(tag)}`)
+      assert.equal(r.status, 200, r.text.slice(0, 200))
+      assert.match(r.headers.get('content-disposition') ?? '', /brand_contacts_\d{4}-\d{2}-\d{2}\.csv/)
+      const parsed = rules.parseCsv(r.text.replace(/^\uFEFF/, ''))
+      assert.deepEqual(parsed[0], [...rules.BRAND_CONTACT_COLUMNS])
+      const data = parsed.slice(1).filter((x) => x.some(Boolean))
+      const of = (id) => data.filter((x) => x[0] === id)
+      assert.equal(of(brand.b).length, 4)
+      assert.equal(of(brand.d).length, 1)
+      assert.equal(of(brand.d)[0][3], '', 'no contact id')
+      assert.equal(rules.isBrandContactsHeaders(parsed[0]), true)
+      const back = rules.parseBrandContactRows(parsed[0], parsed.slice(1))
+      assert.deepEqual(back.invalid, [])
+      const p = await sup('POST', IMP, { rows: back.rows, commit: false })
+      assert.equal(p.status, 200, JSON.stringify(p.json))
+      assert.equal(p.json.report.counts.added + p.json.report.counts.updated, 0, JSON.stringify(p.json.report.updated))
+      assert.equal(p.json.report.counts.skipped, 0, JSON.stringify(p.json.report.skipped))
+      assert.equal(p.json.report.counts.no_contact, 1)
+    })
+
+    const M1 = getEnv('OUTREACH_TOKEN')
+    const M2 = getEnv('TEST_OUTREACH_TOKEN_2')
+    if (M1 && M2) {
+      await check('brand contacts import: a member reaches only brands they own', async () => {
+        const m1 = as(M1)
+        const m2 = as(M2)
+        const own = await makeBrand(m1, 'm1')
+        const row = { row: 2, brand_id: own, first_name: 'Zed', email: `zed@${dom('m1')}` }
+        const a = await m1('POST', IMP, { rows: [row], commit: false })
+        assert.equal(a.status, 200, JSON.stringify(a.json))
+        assert.equal(a.json.report.counts.added, 1)
+        const b = await m2('POST', IMP, { rows: [row, { ...row, row: 3, brand_id: null, domain: dom('m1') }], commit: true })
+        assert.equal(b.status, 200, JSON.stringify(b.json))
+        assert.deepEqual(b.json.report.skipped.map((s) => s.reason), ['brand_not_found', 'brand_not_found'])
+        assert.equal((await contacts(own)).length, 0)
+        const x = await m2('GET', `${B}/export?format=contacts&q=${encodeURIComponent(tag)}`)
+        assert.equal(x.status, 200)
+        assert.ok(!x.text.includes(own), 'export scoped to the member')
+      })
+    } else {
+      skip('brand contacts import: member isolation', 'set OUTREACH_TOKEN and TEST_OUTREACH_TOKEN_2')
+    }
+  } finally {
+    // The brands have source outreach-check: deleteTestData() removes them with their contacts.
+    if (dncId) {await sup('DELETE', `/api/admin/outreach/dnc/${dncId}`, { reason: 'outreach-check cleanup' })}
+  }
+}
+
 await pureChecks()
 await databaseChecks()
 await contactsListsChecks()
@@ -4082,6 +4377,7 @@ await importBatchChecks()
 await partnerChecks()
 await agentChecks()
 await youtubeRefreshChecks()
+await brandContactsChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
@@ -4103,6 +4399,7 @@ if (args.includes('--http')) {
     await teamPromotionHttpChecks()
     await agentHttpChecks()
     await retentionSafetyHttpChecks()
+    await brandContactsHttpChecks()
   } catch (err) {
     crashed = err
     failCount += 1

@@ -81,6 +81,8 @@ export type OutreachLead = OutreachCreator | OutreachBrand
 export interface ContactSummary {
   count: number
   primary: { id: string; name: string; title: string | null; email: string | null; status: string } | null
+  // Each active contact's role_tag, primary first (schema 14; absent before it).
+  roles?: string[]
 }
 
 export type OutreachLeadRow = OutreachLead & { dnc: boolean; in_db?: boolean; contacts?: ContactSummary }

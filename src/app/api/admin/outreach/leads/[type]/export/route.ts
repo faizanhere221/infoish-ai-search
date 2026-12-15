@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
-import { karachiToday, toCsv } from '@/lib/outreach/rules'
+import { BRAND_CONTACT_COLUMNS, brandContactExportRows, karachiToday, toCsv } from '@/lib/outreach/rules'
 import {
   fetchAllRows, getOutreachCaller, leadListQuery, leadTypeFromSegment, loadTeam, parseLeadFilters, scopeToCaller,
   storedLeadDncKeys, teamNameMap, unauthorized,
 } from '@/lib/outreach/server'
-import { outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import type { OutreachLead } from '@/lib/outreach/types'
 import { applyRetentionFilters, withYouTube } from '@/lib/outreach/youtube-server'
 
@@ -29,6 +29,10 @@ const BRAND_COLUMNS = [
 
 // GET /api/admin/outreach/leads/creators|brands/export: CSV of the table
 // with the same filters as the list route (no paging, up to 50,000 rows).
+// Brands with ?format=contacts: one row per active contact (brand_id,
+// company, domain, contact_id, name, title, email, linkedin, role_tag,
+// contact_status), a brand with none one empty row: the file the Brand
+// contacts import reads back (BRAND_CONTACT_COLUMNS).
 export async function GET(request: NextRequest, { params }: { params: { type: string } }) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -49,6 +53,10 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
       (from, to) => leadListQuery(supabase, leadType, filters, false).range(from, to),
       MAX_EXPORT_ROWS,
     )
+    if (leadType === 'brand' && request.nextUrl.searchParams.get('format') === 'contacts') {
+      if (!features.contacts) {return NextResponse.json(NEEDS_MIGRATION, { status: 409 })}
+      return await contactsCsv(supabase, stored, features)
+    }
     // Stale YouTube fields are left out of the export too; Avg views / Eng %
     // come from the raw refresh data when the row has none (500 per query).
     const leads: OutreachLead[] = []
@@ -91,4 +99,40 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
     captureError(err, { route: 'GET /api/admin/outreach/leads/export' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
+}
+
+type ContactRow = Parameters<typeof brandContactExportRows>[1][number]
+
+// Active contacts of the exported brands (200 brands per query).
+async function contactsCsv(
+  supabase: ReturnType<typeof createServerSupabase>,
+  brands: OutreachLead[],
+  features: Awaited<ReturnType<typeof outreachFeatures>>,
+) {
+  const cols = `id, lead_id, first_name, last_name, title, email, linkedin, status, created_at, is_primary${features.contactRoleTag ? ', role_tag' : ''}`
+  const contacts: ContactRow[] = []
+  for (let i = 0; i < brands.length; i += 200) {
+    const ids = brands.slice(i, i + 200).map((b) => b.lead_id)
+    const rows = await fetchAllRows<ContactRow>((from, to) => {
+      let q = supabase.from('outreach_brand_contacts').select(cols).in('lead_id', ids)
+      if (features.contactRemoval) {q = q.is('deleted_at', null)}
+      return q.order('lead_id').order('is_primary', { ascending: false }).order('created_at').order('id').range(from, to)
+    }, 200_000)
+    contacts.push(...rows)
+  }
+  const rows = brandContactExportRows(
+    brands.map((b) => {
+      const r = b as unknown as Record<string, string | null>
+      return { lead_id: b.lead_id, company: r.company ?? null, domain: r.domain ?? null, website: r.website ?? null }
+    }),
+    contacts,
+  )
+  const csv = toCsv([...BRAND_CONTACT_COLUMNS], rows)
+  return new NextResponse(String.fromCharCode(0xfeff) + csv, {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="brand_contacts_${karachiToday()}.csv"`,
+      'Cache-Control': 'no-store',
+    },
+  })
 }

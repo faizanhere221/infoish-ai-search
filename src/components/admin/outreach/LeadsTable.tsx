@@ -138,6 +138,8 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   // assignment: stale filter, auto-split (outreach_assignment_migration.sql).
   const [features, setFeatures] = useState<{ lists: boolean; contacts: boolean; assignment?: boolean; retention?: boolean; youtubeRefresh?: boolean }>({ lists: false, contacts: false })
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Brands whose contacts row was opened with + (the add form opens at once).
+  const [addingFor, setAddingFor] = useState<Set<string>>(new Set())
   const [missingEmail, setMissingEmail] = useState(sp.get('missing') === 'email')
   const [showDeleted, setShowDeleted] = useState(sp.get('deleted') === '1')
   // 'due': follow-ups due today (and overdue) first.
@@ -670,6 +672,12 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
           )}
         </div>
         <a href={exportHref} className={ghostButtonClass}><Download className="h-4 w-4" /> CSV</a>
+        {leadType === 'brand' && features.contacts && !inDeletedView && (
+          <a href={`${exportHref}&format=contacts`} className={ghostButtonClass}
+            title="One row per contact (brand_id, contact_id, name, title, email, LinkedIn, role). Edit it and import it back on the Import page.">
+            <Download className="h-4 w-4" /> Export contacts
+          </a>
+        )}
         <button onClick={() => setPanel('new')} className={buttonClass}><Plus className="h-4 w-4" /> Add {leadType}</button>
       </div>
 
@@ -801,15 +809,29 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
                   if (c.kind === 'contacts') {
                     const open = expanded.has(lead.lead_id)
                     return (
-                      <td key={c.id} className="max-w-[220px] px-3 py-2">
+                      <td key={c.id} className="max-w-[260px] px-3 py-2">
+                        <div className="flex items-center">
                         <button
                           onClick={() => setExpanded((prev) => { const n = new Set(prev); if (open) {n.delete(lead.lead_id)} else {n.add(lead.lead_id)}; return n })}
-                          className="flex max-w-full items-center gap-1 text-left hover:text-white" aria-expanded={open}
+                          className="flex min-w-0 max-w-full items-center gap-1 text-left hover:text-white" aria-expanded={open}
                           title={open ? 'Hide contacts' : 'Show and edit contacts'}
                         >
                           {open ? <ChevronUp className="h-3.5 w-3.5 flex-shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 flex-shrink-0" />}
                           {cellDisplay(lead, c, ownerName, leadType, mailboxAddress)}
                         </button>
+                        {!inDeletedView && (
+                          <button
+                            onClick={() => {
+                              setExpanded((prev) => new Set(prev).add(lead.lead_id))
+                              setAddingFor((prev) => new Set(prev).add(lead.lead_id))
+                            }}
+                            className="ml-1 rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-white"
+                            title="Add contact" aria-label={`Add a contact to ${lead.lead_id}`}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        </div>
                       </td>
                     )
                   }
@@ -888,7 +910,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
               {expanded.has(lead.lead_id) && (
                 <tr className="bg-slate-950/40">
                   <td colSpan={colCount} className="px-6 py-3">
-                    <ContactsEditor lead={lead} readOnly={inDeletedView} compact />
+                    <ContactsEditor lead={lead} readOnly={inDeletedView} compact startAdding={addingFor.has(lead.lead_id)} />
                   </td>
                 </tr>
               )}

@@ -33,27 +33,33 @@ export async function loadContacts(
   return (data ?? []) as BrandContact[]
 }
 
-// Adds `contacts: {count, primary}` to brand rows of a page.
+// Adds `contacts: {count, primary, roles}` to brand rows of a page.
 export async function withContactSummaries<T extends { lead_id: string }>(
   supabase: Supabase,
   leads: T[],
   softDelete: boolean,
+  roleTag = false,
 ): Promise<(T & { contacts: ContactSummary })[]> {
   if (leads.length === 0) {return []}
+  const cols: string = `id, lead_id, first_name, last_name, title, email, status, is_primary, created_at${roleTag ? ', role_tag' : ''}`
   let query = supabase
     .from('outreach_brand_contacts')
-    .select('id, lead_id, first_name, last_name, title, email, status, is_primary, created_at')
+    .select(cols)
     .in('lead_id', leads.map((l) => l.lead_id))
   if (softDelete) {query = query.is('deleted_at', null)} // removed contacts are hidden
   const { data, error } = await query
     .order('is_primary', { ascending: false })
     .order('created_at')
   if (error) {throw error}
-  const byLead = new Map<string, typeof data>()
-  for (const c of data ?? []) {
-    const list = byLead.get(c.lead_id as string) ?? []
+  type SummaryRow = {
+    id: string; lead_id: string; first_name: string | null; last_name: string | null; title: string | null
+    email: string | null; status: string; role_tag?: string | null
+  }
+  const byLead = new Map<string, SummaryRow[]>()
+  for (const c of (data ?? []) as unknown as SummaryRow[]) {
+    const list = byLead.get(c.lead_id) ?? []
     list.push(c)
-    byLead.set(c.lead_id as string, list)
+    byLead.set(c.lead_id, list)
   }
   return leads.map((l) => {
     const list = byLead.get(l.lead_id) ?? []
@@ -63,6 +69,7 @@ export async function withContactSummaries<T extends { lead_id: string }>(
       contacts: {
         count: list.length,
         primary: p ? { id: p.id as string, name: contactName(p), title: (p.title as string) ?? null, email: (p.email as string) ?? null, status: p.status as string } : null,
+        ...(roleTag ? { roles: list.map((c) => c.role_tag ?? 'unknown') } : {}),
       },
     }
   })

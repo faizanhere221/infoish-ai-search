@@ -68,7 +68,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     const shown = await withYouTube(supabase, leadType, (data ?? []) as OutreachLead[], features)
     const flagged = await withDbFlags(supabase, leadType, await withDncFlags(supabase, shown))
-    const leads = leadType === 'brand' && features.contacts ? await withContactSummaries(supabase, flagged, features.contactRemoval) : flagged
+    const leads = leadType === 'brand' && features.contacts ? await withContactSummaries(supabase, flagged, features.contactRemoval, features.contactRoleTag) : flagged
     const meta = sp.get('meta') === '1' ? await filterValues(supabase, leadType) : undefined
 
     // "N leads without email" under the same filters, for the quick filter.

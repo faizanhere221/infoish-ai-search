@@ -1207,6 +1207,7 @@ export function apolloMapping(headers: string[]): Record<string, ApolloField | '
 
 // An Apollo export: company, email and first name, five fields in all.
 export function isApolloHeaders(headers: string[]): boolean {
+  if (isBrandContactsHeaders(headers)) {return false} // the Brand contacts export has Apollo-like columns
   const fields = new Set(Object.values(apolloMapping(headers)).filter(Boolean))
   return fields.has('company') && fields.has('email') && fields.has('first_name') && fields.size >= 5
 }
@@ -1701,4 +1702,213 @@ export function managedByNote(managers: { owned_by_me: boolean; owner_name: stri
   const other = managers.find((m) => !m.owned_by_me)
   if (!other) {return null}
   return `This creator has a manager. Check with ${other.owner_name ?? 'an admin'} before contacting.`
+}
+
+// ─── Brand contacts export → edit → re-import (schema 21) ─────────────────────
+// Up to 3 people per brand: decision maker, marketing, partnerships. The
+// export (GET .../leads/brands/export?format=contacts) writes one row per
+// active contact (a brand with none: one row with empty contact fields);
+// the "Brand contacts" import reads the same columns back
+// (outreach_import_brand_contacts() in outreach_brand_contacts_import_migration.sql).
+
+export const BRAND_CONTACTS_TARGET = 3 // a warning above it, never a block
+
+export const BRAND_CONTACT_COLUMNS = [
+  'brand_id', 'company', 'domain', 'contact_id', 'first_name', 'last_name', 'title', 'email', 'linkedin', 'role_tag', 'contact_status',
+] as const
+
+// Recognised by headers, whatever the file name: brand_id, contact_id and
+// role_tag together (headerKey(): case and punctuation ignored).
+export function isBrandContactsHeaders(headers: string[]): boolean {
+  const keys = new Set(headers.map(headerKey))
+  return keys.has('brand_id') && keys.has('contact_id') && keys.has('role_tag')
+}
+
+// The role a title suggests. Partnerships first, so "Influencer Marketing
+// Manager" is partnerships, not marketing. No match: unknown.
+export function guessRoleTag(title: string | null | undefined): ContactRoleTag {
+  const t = ` ${(title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `
+  if (!t.trim()) {return 'unknown'}
+  if (/ (influencer|influencers|creator|creators|partnership|partnerships|partner|partners|affiliate|affiliates) /.test(t)) {return 'partnerships'}
+  if (/ (ceo|founder|cofounder|co founder|owner|president|chief|managing director|md) /.test(t)) {return 'decision_maker'}
+  if (/ (marketing|growth|brand|demand gen|demand generation|content|cmo) /.test(t)) {return 'marketing'}
+  return 'unknown'
+}
+
+// A role cell: the stored value (decision_maker) or its label (Decision maker).
+export function roleTagFromCell(raw: string | null | undefined): ContactRoleTag | null {
+  const k = headerKey(raw ?? '')
+  if (!k) {return null}
+  if ((CONTACT_ROLE_TAGS as readonly string[]).includes(k)) {return k as ContactRoleTag}
+  for (const r of CONTACT_ROLE_TAGS) {if (headerKey(CONTACT_ROLE_TAG_LABELS[r]) === k) {return r}}
+  if (k === 'unknown') {return 'unknown'}
+  return null
+}
+
+export interface BrandContactImportRow {
+  row: number
+  brand_id: string | null
+  company: string | null
+  domain: string | null
+  contact_id: string | null
+  first_name: string | null
+  last_name: string | null
+  title: string | null
+  email: string | null
+  linkedin: string | null
+  role_tag: ContactRoleTag | null
+  role_guessed: boolean // role_tag came from the title, not from the file
+}
+
+// One file row → a cleaned import row, or errors (the row is skipped with
+// them). Checked in the browser and again on the server.
+export function cleanBrandContactRow(input: Partial<Record<string, unknown>>, rowNumber: number): { row: BrandContactImportRow; errors: string[] } {
+  const text = (k: string) => {
+    const v = input[k]
+    const t = typeof v === 'string' ? v.trim() : v === null || v === undefined ? '' : String(v).trim()
+    return t || null
+  }
+  const errors: string[] = []
+  const contact = validateContactFields({
+    first_name: text('first_name'), last_name: text('last_name'), title: text('title'),
+    ...(text('email') ? { email: text('email') } : {}), ...(text('linkedin') ? { linkedin: text('linkedin') } : {}),
+  }, true)
+  for (const [k, e] of Object.entries(contact.errors)) {errors.push(`${k.replace('_', ' ')}: ${e}`)}
+  const roleCell = text('role_tag')
+  let role = roleTagFromCell(roleCell)
+  if (roleCell && !role) {errors.push(`role_tag: "${roleCell}" is not a role (decision_maker, marketing, partnerships, unknown)`)}
+  let guessed = false
+  const title = (contact.values.title as string | null) ?? null
+  if ((!role || role === 'unknown') && title) {
+    const g = guessRoleTag(title)
+    if (g !== 'unknown') {role = g; guessed = true}
+  }
+  const brandId = text('brand_id')
+  const domainRaw = text('domain')
+  if (!brandId && !domainRaw) {errors.push('brand_id or domain: add one so the row matches a brand')}
+  return {
+    row: {
+      row: rowNumber, brand_id: brandId, company: text('company'), domain: domainRaw ? normalizeDomain(domainRaw) ?? domainRaw : null,
+      contact_id: text('contact_id'),
+      first_name: (contact.values.first_name as string | null) ?? null, last_name: (contact.values.last_name as string | null) ?? null,
+      title, email: (contact.values.email as string | null) ?? null, linkedin: (contact.values.linkedin as string | null) ?? null,
+      role_tag: role, role_guessed: guessed,
+    },
+    errors,
+  }
+}
+
+// File cells → rows, by header name (headerKey()). Unknown columns are ignored.
+export function parseBrandContactRows(headers: string[], rows: string[][]): { rows: BrandContactImportRow[]; invalid: { row: number; errors: string[] }[] } {
+  const keys = headers.map(headerKey)
+  const out: BrandContactImportRow[] = []
+  const invalid: { row: number; errors: string[] }[] = []
+  rows.forEach((cells, i) => {
+    if (cells.every((c) => !c || !c.trim())) {return}
+    const input: Record<string, string> = {}
+    keys.forEach((k, j) => {if ((BRAND_CONTACT_COLUMNS as readonly string[]).includes(k)) {input[k] = cells[j] ?? ''}})
+    const { row, errors } = cleanBrandContactRow(input, i + 2)
+    if (errors.length) {invalid.push({ row: i + 2, errors })}
+    else {out.push(row)}
+  })
+  return { rows: out, invalid }
+}
+
+// Batches of up to `size` rows; every row of one brand (same brand_id, else
+// same domain) lands in the same batch, so "more than 3 contacts" and
+// "repeated in the file" are counted per brand correctly. A brand with more
+// rows than `size` gets a batch of its own.
+export function groupBrandContactBatches<T extends { brand_id: string | null; domain: string | null }>(rows: T[], size: number = IMPORT_BATCH_SIZE): T[][] {
+  const groups = new Map<string, T[]>()
+  for (const r of rows) {
+    const key = r.brand_id ? `id:${r.brand_id.toUpperCase()}` : `d:${r.domain ?? ''}`
+    const g = groups.get(key) ?? []
+    g.push(r)
+    groups.set(key, g)
+  }
+  const batches: T[][] = []
+  let cur: T[] = []
+  for (const g of groups.values()) {
+    if (cur.length && cur.length + g.length > size) {batches.push(cur); cur = []}
+    cur = cur.concat(g)
+  }
+  if (cur.length) {batches.push(cur)}
+  return batches
+}
+
+// Export rows: one per active contact, brands with none get one empty row.
+export function brandContactExportRows(
+  brands: { lead_id: string; company: string | null; domain: string | null; website?: string | null }[],
+  contacts: { id: string; lead_id: string; first_name: string | null; last_name: string | null; title: string | null; email: string | null; linkedin: string | null; role_tag?: string | null; status: string | null }[],
+): Record<(typeof BRAND_CONTACT_COLUMNS)[number], string>[] {
+  const byBrand = new Map<string, typeof contacts>()
+  for (const c of contacts) {
+    const l = byBrand.get(c.lead_id) ?? []
+    l.push(c)
+    byBrand.set(c.lead_id, l)
+  }
+  const out: Record<(typeof BRAND_CONTACT_COLUMNS)[number], string>[] = []
+  for (const b of brands) {
+    const base = { brand_id: b.lead_id, company: b.company ?? '', domain: b.domain ?? normalizeDomain(b.website ?? null) ?? '' }
+    const list = byBrand.get(b.lead_id) ?? []
+    if (list.length === 0) {
+      out.push({ ...base, contact_id: '', first_name: '', last_name: '', title: '', email: '', linkedin: '', role_tag: '', contact_status: '' })
+    }
+    for (const c of list) {
+      out.push({
+        ...base, contact_id: c.id, first_name: c.first_name ?? '', last_name: c.last_name ?? '', title: c.title ?? '',
+        email: c.email ?? '', linkedin: c.linkedin ?? '', role_tag: c.role_tag ?? '', contact_status: c.status ?? '',
+      })
+    }
+  }
+  return out
+}
+
+export interface BrandContactsReport {
+  commit: boolean
+  counts: { rows: number; brands_matched: number; added: number; updated: number; unchanged: number; skipped: number; no_contact: number }
+  added: { row: number; brand_id: string; email: string | null; name: string; title: string | null; role_tag: string; role_guessed: boolean }[]
+  updated: { row: number; brand_id: string; contact_id: string; fields: Record<string, string>; role_guessed: boolean }[]
+  unchanged: { row: number; brand_id: string; contact_id: string }[]
+  skipped: { row: number; reason: string; brand_id?: string; email?: string | null; detail?: string | null; sqlstate?: string }[]
+  ignored: { row: number; brand_id: string; contact_id: string; fields: string[] }[]
+  over_limit: { brand_id: string; company: string | null; count: number }[]
+}
+
+export function emptyBrandContactsReport(commit: boolean): BrandContactsReport {
+  return {
+    commit, counts: { rows: 0, brands_matched: 0, added: 0, updated: 0, unchanged: 0, skipped: 0, no_contact: 0 },
+    added: [], updated: [], unchanged: [], skipped: [], ignored: [], over_limit: [],
+  }
+}
+
+// Batch reports → one (brands never span batches, so counts add up).
+export function mergeBrandContactsReports(reports: BrandContactsReport[], commit: boolean): BrandContactsReport {
+  const out = emptyBrandContactsReport(commit)
+  for (const r of reports) {
+    for (const k of Object.keys(out.counts) as (keyof BrandContactsReport['counts'])[]) {out.counts[k] += r.counts[k] ?? 0}
+    out.added.push(...r.added); out.updated.push(...r.updated); out.unchanged.push(...r.unchanged)
+    out.skipped.push(...r.skipped); out.ignored.push(...r.ignored); out.over_limit.push(...r.over_limit)
+  }
+  for (const k of ['added', 'updated', 'unchanged', 'skipped', 'ignored'] as const) {out[k].sort((a, b) => a.row - b.row)}
+  return out
+}
+
+// A skip reason in plain words, for the preview and the result.
+export function brandContactSkipText(s: { reason: string; detail?: string | null; brand_id?: string }): string {
+  switch (s.reason) {
+    case 'brand_not_found': return `No brand matches ${s.detail ?? 'this row'} (or it is not yours). Brands are never created here.`
+    case 'brand_deleted': return `Brand ${s.brand_id} is deleted. Restore it first.`
+    case 'contact_not_found': return `Contact ${s.detail} was not found (removed?). Leave contact_id empty to add the person again.`
+    case 'contact_other_brand': return `This contact belongs to ${s.detail}, not ${s.brand_id}.`
+    case 'needs_email_or_linkedin': return 'A new contact needs an email or a LinkedIn URL.'
+    case 'repeated_in_file': return `Same email as row ${s.detail}.`
+    case 'already_contact': return `Already a contact of ${s.brand_id}.`
+    case 'used_by': return `Email already used by ${s.detail}.`
+    case 'removed_contact': return `Email of a removed contact of ${s.detail}.`
+    case 'dnc': return 'On the do-not-contact list.'
+    case 'previously_contacted': return 'Previously contacted, removed from the CRM.'
+    case 'invalid': return s.detail ?? 'Invalid row.'
+    default: return `Not imported: ${s.detail ?? s.reason}`
+  }
 }

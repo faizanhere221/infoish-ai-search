@@ -7,13 +7,14 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { PLATFORMS } from '@/utils/constants'
 import {
   BRAND_IMPORT_FIELDS, CREATOR_IMPORT_FIELDS, defaultMapping, detectFileType, EXTRA, headerKey, IGNORED_COLUMNS,
-  IMPORT_BATCH_SIZE, IMPORT_FILE_TYPES, IMPORT_MAX_ROWS, isApolloHeaders, isSpreadsheetFile, mapRow, parseCsv, ruleOwner, runInBatches,
+  IMPORT_BATCH_SIZE, IMPORT_FILE_TYPES, IMPORT_MAX_ROWS, isApolloHeaders, isBrandContactsHeaders, isSpreadsheetFile, mapRow, parseCsv, ruleOwner, runInBatches,
   type ImportFileType, type ImportLead, type ImportMapping,
 } from '@/lib/outreach/rules'
 import type { DuplicateMatch } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, Card, ghostButtonClass, selectClass } from '@/components/admin/outreach/ui'
 import { ApolloImport } from '@/components/admin/outreach/ApolloImport'
+import { BrandContactsImport } from '@/components/admin/outreach/BrandContactsImport'
 
 type RowStatus = 'new' | 'duplicate' | 'dnc' | 'error'
 
@@ -93,6 +94,8 @@ export default function OutreachImportPage() {
   const [fileError, setFileError] = useState('')
   // Apollo contacts exports are recognised by their headers, whatever the file name.
   const [apollo, setApollo] = useState<{ headers: string[]; rows: string[][] } | null>(null)
+  // The "Export contacts" file (brand_id + contact_id + role_tag columns).
+  const [contactsFile, setContactsFile] = useState<{ headers: string[]; rows: string[][] } | null>(null)
 
   const leadType = fileType ? IMPORT_FILE_TYPES[fileType].leadType : null
   const fields: readonly string[] = leadType === 'brand' ? BRAND_IMPORT_FIELDS : CREATOR_IMPORT_FIELDS
@@ -116,6 +119,7 @@ export default function OutreachImportPage() {
     resetPreview()
     setFileError('')
     setApollo(null)
+    setContactsFile(null)
     if (isSpreadsheetFile(file.name)) {
       setFileName('')
       setHeaders([])
@@ -130,6 +134,15 @@ export default function OutreachImportPage() {
       return
     }
     const hdrs = rows[0].map((h) => h.trim())
+    if (isBrandContactsHeaders(hdrs)) {
+      setFileName(file.name)
+      setFileType('')
+      setHeaders([])
+      setDataRows(rows.slice(1))
+      setContactsFile({ headers: hdrs, rows: rows.slice(1) })
+      if (rows.length - 1 > IMPORT_MAX_ROWS) {toast('error', `This file has ${(rows.length - 1).toLocaleString()} rows. Import up to ${IMPORT_MAX_ROWS.toLocaleString()} at a time.`)}
+      return
+    }
     if (isApolloHeaders(hdrs)) {
       setFileName(file.name)
       setFileType('')
@@ -273,10 +286,14 @@ export default function OutreachImportPage() {
         )}
         <p className="mt-2 text-xs text-slate-500">
           File names set the type: creators_new_*.csv, creators_review_new_*.csv, sponsor_brands_new_*.csv, yc_brands_new_*.csv.
-          Apollo contact exports are recognised by their columns.
+          Apollo contact exports and Brand contacts files (Export contacts on the Brands tab) are recognised by their columns.
           Up to {IMPORT_MAX_ROWS.toLocaleString()} rows per import. CSV only: save .xlsx files as CSV first.
         </p>
       </Card>
+
+      {contactsFile && (
+        <BrandContactsImport key={fileName} fileName={fileName} headers={contactsFile.headers} rows={contactsFile.rows} />
+      )}
 
       {apollo && (
         <ApolloImport key={fileName} fileName={fileName} headers={apollo.headers} rows={apollo.rows}

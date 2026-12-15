@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Crown, Loader2, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { CONTACT_ACTIONS, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, contactName, STATUS_LABELS, viaLabel } from '@/lib/outreach/rules'
+import { BRAND_CONTACTS_TARGET, CONTACT_ACTIONS, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, contactName, STATUS_LABELS, viaLabel } from '@/lib/outreach/rules'
 import type { BrandContact, OutreachLeadRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ActionDialog } from '@/components/admin/outreach/LeadActions'
@@ -32,9 +32,10 @@ interface ContactsEditorProps {
   lead: OutreachLeadRow
   readOnly?: boolean // deleted leads
   compact?: boolean // inside a table row
+  startAdding?: boolean // open the add form once loaded (the + in the Contacts cell)
 }
 
-export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps) {
+export function ContactsEditor({ lead, readOnly, compact, startAdding }: ContactsEditorProps) {
   const { me, mailboxes, toast, bump, version } = useOutreach()
   // The contact's latest send: mailbox address, or the DM platform.
   const viaOf = (c: BrandContact) => viaLabel(c.channel, mailboxes.find((m) => m.id === c.mailbox_id)?.address ?? null)
@@ -74,6 +75,15 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
 
   useEffect(() => { void load() }, [load, version])
 
+  // The + in the table's Contacts cell opens the add form once.
+  const opened = useRef(false)
+  useEffect(() => {
+    if (startAdding && !readOnly && contacts && !opened.current) {
+      opened.current = true
+      setEditId('new'); setDraft(empty()); setErrors({})
+    }
+  }, [startAdding, readOnly, contacts])
+
   const send = async (url: string, method: 'POST' | 'PATCH' | 'DELETE', body?: Record<string, unknown>) => {
     setBusy(true)
     setErrors({})
@@ -108,8 +118,16 @@ export function ContactsEditor({ lead, readOnly, compact }: ContactsEditorProps)
   }
   if (!contacts) {return <p className="text-xs text-slate-500">Loading contacts…</p>}
 
+  // Up to 3 people per brand (decision maker, marketing, partnerships): a
+  // warning above it, never a block.
+  const overTarget = editId === 'new' && (contacts?.length ?? 0) >= BRAND_CONTACTS_TARGET
   const inputs = (
     <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      {overTarget && (
+        <p className="text-xs text-amber-300 sm:col-span-3 lg:col-span-6">
+          This brand already has {contacts?.length} contacts. The plan is {BRAND_CONTACTS_TARGET}: decision maker, marketing, partnerships. You can still add this one.
+        </p>
+      )}
       {FIELDS.map((f) => (
         <div key={f.key}>
           <input className={cn(inputClass, 'py-1.5', errors[f.key] && 'border-red-600')} placeholder={f.label} aria-label={f.label}
