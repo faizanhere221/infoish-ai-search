@@ -18,6 +18,7 @@ interface Mode {
 interface Counts {
   paused: boolean
   pause_reasons: string[]
+  caps: { clear: number; delete: number }
   cleared: { creators: number; brands: number; not_found: number; stale_30_days: number }
   clear_total: number
   soft_deleted: { creators: number; brands: number }
@@ -57,6 +58,7 @@ interface RunResult {
   before?: Record<string, number>
   after?: Record<string, number>
   error?: string
+  carry_over?: boolean // schema 20: hard deletes 100 a run, carried over; a pause holds back only 12-month soft deletes
 }
 
 const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0)
@@ -168,11 +170,18 @@ export function RetentionCard() {
               {' '}{c.cleared.stale_30_days} fetched 30+ days ago; typed and web values are kept). Soft-deleted at 12 months: {sum(c.soft_deleted)}.
             </li>
             <li>
-              Hard-deleted (soft-deleted 30+ days): {c.hard_delete_total} ({c.hard_deleted.creators} creators, {c.hard_deleted.brands} brands,
+              Hard-deleted (soft-deleted 30+ days): {sum(c.hard_deleted)} ({c.hard_deleted.creators} creators, {c.hard_deleted.brands} brands,
               {' '}{c.hard_deleted.contacts} contacts, {c.hard_deleted.partners} partners).
+              {dry.carry_over && c.hard_delete_total > sum(c.hard_deleted) && ` ${c.hard_delete_total - sum(c.hard_deleted)} more wait for the next runs (${c.caps.delete} a day, oldest first).`}
               {' '}Kept for review: {c.kept_needs_review.creators_in_database + c.kept_needs_review.creators_partner_linked + c.kept_needs_review.brands_in_database}.
             </li>
-            {c.paused && <li className="text-amber-300">The daily cron would pause and change nothing: {c.pause_reasons.join('; ')}.</li>}
+            {c.paused && (
+              <li className="text-amber-300">
+                {dry.carry_over
+                  ? `The daily cron would hold back the 12-month soft deletes for review: ${c.pause_reasons.join('; ')}. YouTube clears and hard deletes still apply.`
+                  : `The daily cron would pause and change nothing: ${c.pause_reasons.join('; ')}.`}
+              </li>
+            )}
             {c.backlog && c.hard_delete_total > 0 && (
               <li>
                 Backlog: creators {c.backlog.creators.total} (never contacted {c.backlog.creators.never_contacted}; lists {list(c.backlog.creators_by_list)}; statuses {list(c.backlog.creators_by_status)}),

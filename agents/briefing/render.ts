@@ -93,7 +93,9 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   if (f.learnings_new > 0) {need.push(`- ${plural(f.learnings_new, 'lesson')} from your decisions waiting for a yes or no.`)}
   const ret = f.retention
   if (ret?.last_run?.paused) {
-    need.push(`- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. Nothing was changed. ${base}/admin/outreach/team`)
+    need.push(ret.carry_over
+      ? `- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. The 12-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual. ${base}/admin/outreach/team`
+      : `- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. Nothing was changed. ${base}/admin/outreach/team`)
   }
   if (ret && ret.youtube.failing_creators + ret.youtube.failing_brands > 0) {
     const yh = ret.youtube
@@ -176,6 +178,8 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
       ? ` Last run ${pktShort(lr.started_at)}: refreshed ${lr.refreshed ?? 0}, cleared ${lr.cleared}, soft-deleted ${lr.soft_deleted}, hard-deleted ${lr.hard_deleted}, YouTube quota ${lr.quota_used ?? 0} units${lr.live ? '' : ' (counted, not applied)'}.`
       : ' No run yet.'
     out.push('', `Retention: ${ret.mode}.${last}`)
+    const dl = deletedBacklogLine(ret)
+    if (dl) {out.push(dl)}
   }
   const c = f.cost
   out.push('', `API cost this month: $${c.spent_usd.toFixed(2)} of $${c.budget_usd} (${c.pct}%)${c.paused_non_urgent ? '. Non-urgent agent work is paused.' : '.'}`)
@@ -288,6 +292,19 @@ const listText = (o: Record<string, number> | undefined) =>
 // Expected time to refresh everything due now, from this run's own numbers:
 // units per lead and leads per run (an hourly run gets about the same time
 // as this dry run). The daily cap or the hourly runs, whichever is slower.
+// "Deleted leads backlog: N waiting, X removed today." (schema 20): rows
+// soft-deleted 30+ days ago go 100 a run, oldest first; the rest wait.
+// Nothing waiting and nothing removed today: no line.
+export function deletedBacklogLine(ret: NonNullable<BriefingFacts['retention']>): string | null {
+  const b = ret.deleted_backlog
+  if (!ret.carry_over || !b || (b.waiting === 0 && b.removed_today === 0)) {return null}
+  return `Deleted leads backlog: ${b.waiting} waiting, ${b.removed_today} removed today.`
+}
+
+export function sumValues(o: Record<string, number | undefined> | undefined): number {
+  return Object.values(o ?? {}).reduce<number>((a, v) => a + (Number(v) || 0), 0)
+}
+
 export function refreshEta(y: NonNullable<RetentionPreview['youtube']>): string | null {
   const due = (y.due_creators ?? 0) + (y.due_brands ?? 0)
   const checked = y.checked ?? 0
@@ -334,12 +351,17 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
     out.push(`Reaching 12 months without contact within ${ret.due_soon.days} days: ${ret.due_soon.creators} creators, ${ret.due_soon.brands} brands, ${ret.due_soon.partners ?? 0} partners.`)
   }
   out.push(
-    `If the job ran now (up to ${c.caps.clear} YouTube field clears per run, oldest first, never paused; ${c.caps.delete} soft deletes and ${c.caps.delete} hard deletes per run, over either the cron pauses):`,
+    ret?.carry_over
+      ? `If the job ran now (up to ${c.caps.clear} YouTube field clears and ${c.caps.delete} hard deletes per run, oldest first, the rest the next day, never paused; over ${c.caps.delete} 12-month soft deletes the cron holds those back for review):`
+      : `If the job ran now (up to ${c.caps.clear} YouTube field clears per run, oldest first, never paused; ${c.caps.delete} soft deletes and ${c.caps.delete} hard deletes per run, over either the cron pauses):`,
     `  YouTube API fields cleared: ${c.cleared.creators} creators, ${c.cleared.brands} brands (3 not-found days ${c.cleared.not_found ?? 0}, fetched 30+ days ago ${c.cleared.stale_30_days ?? 0})`,
     `  Soft-deleted at 12 months without contact: ${c.soft_deleted.creators} creators, ${c.soft_deleted.brands} brands, ${c.soft_deleted.partners ?? 0} partners (not active / paused)`,
     `  Hard-deleted (soft-deleted 30+ days ago): ${c.hard_deleted.creators} creators, ${c.hard_deleted.brands} brands, ${c.hard_deleted.contacts} removed contacts, ${c.hard_deleted.partners} partners (total ${c.hard_delete_total})`,
     `  Kept for review (soft-deleted 30+ days, but has manual data): ${c.kept_needs_review.creators_in_database} creators in the Creator Database, ${c.kept_needs_review.creators_partner_linked} creators linked to a partner, ${c.kept_needs_review.brands_in_database} brands in the Client Database`,
-    `  ${c.paused ? `The daily cron would PAUSE and change nothing: ${c.pause_reasons.join('; ')}.` : 'Within the caps: the daily cron would apply it.'}`,
+    ...(ret?.carry_over && c.hard_delete_total > sumValues(c.hard_deleted) ? [`  Deleted leads backlog: ${c.hard_delete_total - sumValues(c.hard_deleted)} more wait for the next runs (${c.caps.delete} a day).`] : []),
+    `  ${!c.paused ? 'Within the caps: the daily cron would apply it.' : ret?.carry_over
+      ? `The daily cron would hold back the 12-month soft deletes for review: ${c.pause_reasons.join('; ')}. YouTube clears and hard deletes still apply.`
+      : `The daily cron would PAUSE and change nothing: ${c.pause_reasons.join('; ')}.`}`,
     `  Key hashes expired: ${c.key_hashes_expired}. Do-not-contact entries kept: ${c.dnc_entries_kept}.`,
   )
   const b = c.backlog

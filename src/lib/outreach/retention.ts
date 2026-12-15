@@ -30,10 +30,13 @@ type Supabase = ReturnType<typeof createServerSupabase>
 //   soft-deleted 30+ days ago.
 // - 12 months without contact: partners too (except active / paused).
 // - Caps: up to 1,000 YouTube field clears per run, oldest first, never a
-//   pause (clears only empty API fields, which refill). 100 soft deletes and
-//   100 hard deletes per run: over either, the cron run writes nothing and
-//   reports "paused, needs review"; the manual run works through them in
-//   steps of 100.
+//   pause (clears only empty API fields, which refill). Hard deletes: the
+//   oldest 100 per run, the rest the next day, never a pause (schema 20,
+//   outreach_retention_backlog_migration.sql). 12-month soft deletes: over
+//   100, the cron soft-deletes nothing and reports "paused, needs review";
+//   that pause holds back only the soft deletes (clears and hard deletes
+//   still run; the hourly refresh is separate). The manual run works
+//   through all three in steps.
 // - Every change is a row in outreach_retention_log; every run a row in
 //   outreach_retention_runs.
 // - Live only when OUTREACH_RETENTION_LIVE=1 AND the switch on the Team page

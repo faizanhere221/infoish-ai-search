@@ -3788,6 +3788,18 @@ async function youtubeRefreshChecks() {
     assert.equal(yt.karachiDay(new Date('2026-12-13T19:00:00Z')), '2026-12-14')
   })
 
+  await check('schema 20: hard deletes carry over (oldest 100 a run, no pause); only 12-month soft deletes pause, and a pause holds back only those', () => {
+    const sql = readFileSync(path.join(REPO_ROOT, 'supabase', 'outreach_retention_backlog_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+    assert.ok(sql.includes('SELECT 20 $fn$'), 'schema version 20')
+    assert.match(sql, /CREATE TEMP TABLE _ret_hard ON COMMIT DROP AS\n  SELECT \* FROM _ret_hard_all WHERE NOT protected\n  ORDER BY deleted_at, id\n  LIMIT p_max_delete;/, 'oldest 100 hard deletes in every mode')
+    assert.ok(!/hard deletes \(limit/.test(sql), 'no pause reason for hard deletes')
+    assert.ok(sql.includes("format('%s soft deletes at 12 months (limit %s)'"), 'the 12-month soft delete pause stays')
+    assert.match(sql, /IF v_paused THEN\n    DELETE FROM _ret_soft;\n  END IF;/, 'a pause empties the soft deletes only')
+    assert.ok(!/IF v_paused THEN\s+RETURN/.test(sql), 'no early return: clears and hard deletes run during a pause')
+    assert.match(sql, /CREATE TEMP TABLE _ret_clear ON COMMIT DROP AS[\s\S]*?LIMIT p_max_clear;/, 'clears: up to 1,000, oldest first')
+    assert.ok(!sql.includes('$$'), 'function bodies use $fn$ quotes')
+  })
+
   await check('caps and thresholds match the safety rules', () => {
     assert.equal(yt.RETENTION_MAX_CLEAR, 1000, 'clears never pause: oldest first, up to 1,000 a run')
     assert.equal(yt.YT_QUOTA_PER_DAY, 2000, 'all runs of a day share 2,000 units')

@@ -123,6 +123,12 @@ export interface RetentionFacts {
     unresolvable: number // URL / example video the refresh can't check
   }
   due_soon: { days: number; creators: number; brands: number; partners: number } // reach 12 months without contact
+  // Schema 20: hard deletes carry over (oldest 100 a run) and a pause holds
+  // back the 12-month soft deletes only.
+  carry_over: boolean
+  // Rows soft-deleted 30+ days ago still waiting after the latest run, and
+  // those deleted for good by live runs this Karachi day. null: no run yet.
+  deleted_backlog: { waiting: number; removed_today: number } | null
 }
 
 export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionFacts | undefined> {
@@ -132,7 +138,8 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
   const failingCount = (table: 'outreach_creators' | 'outreach_brands') => failCut
     ? headCount(supabase.from(table).select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).lt('yt_refreshed_at', failCut.toISOString()))
     : Promise.resolve(0)
-  const [mode, run, failC, failB, notFound, apiErrors, unresolvable, due] = await Promise.all([
+  const dayStart = karachiDayStart(karachiToday()).toISOString()
+  const [mode, run, failC, failB, notFound, apiErrors, unresolvable, due, features, todayRuns] = await Promise.all([
     Promise.resolve(mode0),
     supabase.from('outreach_retention_runs').select('id, trigger, mode, paused, pause_reasons, counts, youtube, error, started_at')
       .in('trigger', ['cron', 'manual']).order('started_at', { ascending: false }).limit(1).maybeSingle(),
@@ -142,14 +149,23 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
     headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).not('last_error', 'is', null).not('last_error', 'in', '(unresolvable_url,no_example_video)')),
     headCount(supabase.from('outreach_yt_state').select('lead_id', { count: 'exact', head: true }).in('last_error', ['unresolvable_url', 'no_example_video'])),
     supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS }),
+    outreachFeatures(supabase),
+    supabase.from('outreach_retention_runs').select('counts').in('trigger', ['cron', 'manual']).eq('mode', 'live').gte('started_at', dayStart).limit(100),
   ])
   if (run.error) {throw run.error}
   if (due.error) {throw due.error}
+  if (todayRuns.error) {throw todayRuns.error}
   const r = run.data
-  const c = (r?.counts ?? {}) as { cleared?: Record<string, number>; soft_deleted?: Record<string, number>; hard_deleted?: Record<string, number> }
+  const c = (r?.counts ?? {}) as {
+    cleared?: Record<string, number>; soft_deleted?: Record<string, number>; hard_deleted?: Record<string, number>
+    hard_delete_total?: number; hard_delete_remaining?: number
+  }
   const y = (r?.youtube ?? {}) as { refreshed?: number; quota_used?: number; stopped?: string; skipped?: string }
   const sum = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + (Number(b) || 0), 0)
   const d = due.data as { creators: { count: number }; brands: { count: number }; partners?: { count: number } }
+  const removedToday = (todayRuns.data ?? []).reduce((n, x) => n + sum((x.counts as { hard_deleted?: Record<string, number> } | null)?.hard_deleted), 0)
+  // A counting-only run deletes nothing, so everything counted still waits.
+  const waiting = r ? Number((r.mode === 'live' ? c.hard_delete_remaining : c.hard_delete_total) ?? 0) : 0
   return {
     mode: mode.label,
     last_run: r ? {
@@ -161,6 +177,8 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
     } : null,
     youtube: { failing_days: YT_FAILING_AFTER_DAYS, failing_creators: failC, failing_brands: failB, not_found_pending: notFound, refresh_failing: apiErrors, unresolvable },
     due_soon: { days: RETENTION_DUE_SOON_DAYS, creators: d.creators.count, brands: d.brands.count, partners: d.partners?.count ?? 0 },
+    carry_over: features.retentionCarryOver,
+    deleted_backlog: r ? { waiting, removed_today: removedToday } : null,
   }
 }
 

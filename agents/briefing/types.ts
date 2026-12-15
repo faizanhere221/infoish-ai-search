@@ -57,6 +57,9 @@ export interface BriefingFacts {
     } | null
     youtube: { failing_days: number; failing_creators: number; failing_brands: number; not_found_pending: number; refresh_failing: number; unresolvable: number }
     due_soon: { days: number; creators: number; brands: number; partners?: number }
+    // Schema 20; absent before this app version.
+    carry_over?: boolean
+    deleted_backlog?: { waiting: number; removed_today: number } | null
   }
 }
 

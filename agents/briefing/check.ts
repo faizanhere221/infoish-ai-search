@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
+import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
 let passed = 0
@@ -95,6 +95,26 @@ check('refresh pace: the daily cap or the hourly runs, whichever is slower', () 
   assert.match(refreshEta({ due_creators: 413, due_brands: 38, checked: 50, quota_used: 216, daily_cap: 2000 }) ?? '', /4\.3 units .* up to 462 leads a day; 451 due = about 10 runs, 1 day$/)
   assert.match(refreshEta({ due_creators: 900, checked: 50, quota_used: 216 }) ?? '', /2 days$/)
   assert.equal(refreshEta({ due_creators: 0, checked: 0 }), null)
+})
+
+check('deleted leads backlog: one line with waiting and removed today; a pause holds back only the 12-month soft deletes', () => {
+  const base = {
+    mode: 'live' as const, youtube: { failing_days: 25, failing_creators: 0, failing_brands: 0, not_found_pending: 0, refresh_failing: 0, unresolvable: 0 },
+    due_soon: { days: 30, creators: 0, brands: 0, partners: 0 },
+  }
+  const run = { id: 'r1', trigger: 'cron', started_at: '2026-12-21T13:00:00Z', live: true, error: null, refreshed: 0, quota_used: 0,
+    youtube_stopped: null, youtube_skipped: null, cleared: 3, soft_deleted: 0, hard_deleted: 100 }
+  const carry = { ...base, carry_over: true, last_run: { ...run, paused: false, pause_reasons: [] }, deleted_backlog: { waiting: 105, removed_today: 100 } }
+  assert.equal(deletedBacklogLine(carry), 'Deleted leads backlog: 105 waiting, 100 removed today.')
+  assert.equal(deletedBacklogLine({ ...carry, deleted_backlog: { waiting: 0, removed_today: 0 } }), null, 'nothing to say')
+  assert.equal(deletedBacklogLine({ ...carry, carry_over: false }), null, 'before the schema 20 migration')
+  const { text } = renderBriefing({ ...facts, retention: carry }, cfg, { headline: 'x', notable: [] }, new Date('2026-12-21T16:00:00Z'))
+  assert.ok(text.includes('Deleted leads backlog: 105 waiting, 100 removed today.'))
+  assert.ok(!text.includes('Retention paused'), 'a hard-delete backlog never pauses')
+  const paused = { ...carry, last_run: { ...run, paused: true, pause_reasons: ['130 soft deletes at 12 months (limit 100)'] } }
+  const t2 = renderBriefing({ ...facts, retention: paused }, cfg, { headline: 'x', notable: [] }, new Date('2026-12-21T16:00:00Z')).text
+  assert.ok(t2.includes('Retention paused, needs review: 130 soft deletes at 12 months (limit 100). The 12-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual.'))
+  assert.ok(!/[—–]/.test(t2), 'no dashes')
 })
 
 console.log(`\n${passed} passed`)

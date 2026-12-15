@@ -31,7 +31,8 @@ export async function GET(request: NextRequest) {
   if (denied) {return denied}
   try {
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).youtubeRefresh) {
+    const features = await outreachFeatures(supabase)
+    if (!features.youtubeRefresh) {
       const legacy = await legacyRetentionDryRun(supabase)
       if (!legacy.ok) {
         captureError(legacy.error, { route: 'GET /api/admin/outreach/retention' })
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
     const { data: runs } = await supabase.from('outreach_retention_runs')
       .select('id, trigger, mode, paused, pause_reasons, counts, youtube, before_counts, after_counts, error, started_at, finished_at')
       .order('started_at', { ascending: false }).limit(10)
-    return NextResponse.json({ ...outcome.result, youtube_fields: RETENTION_YOUTUBE_FIELDS, runs: runs ?? [] })
+    return NextResponse.json({ ...outcome.result, youtube_fields: RETENTION_YOUTUBE_FIELDS, runs: runs ?? [], carry_over: features.retentionCarryOver })
   } catch (error) {
     captureError(error, { route: 'GET /api/admin/outreach/retention' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
