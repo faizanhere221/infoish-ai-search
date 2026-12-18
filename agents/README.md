@@ -33,9 +33,23 @@ Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages), `--start
 
 Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`). The system prompt, playbook and admin map are cached. Token use and the estimated cost go in `agent_runs.counts` / `cost_usd`; the Approvals page shows month to date against `budget.monthly_usd` ($50). At 90% the agent skips non-urgent work; reading, brand alerts and opt-outs never pause.
 
-### Railway (prepared, not deployed)
+### Railway
 
-`Dockerfile` and `railway.json` are ready. Create a Railway service from this repo with the root directory as build context and `agents/railway.json` as the config file; set the env vars from `.env.example` in Railway (never in the image). Cron `0 1,7,13,19 * * *` (UTC) runs it every 6 hours, starting 06:00 PKT. The start command is `npm run outreach`. Point `INFOISHAI_API_URL` at production only after the dry run and a few manual live runs look right.
+Two services from this repo, both built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md` and `src/lib/outreach/database.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
+
+| Service | Config file | Start command | Cron (UTC) |
+|---|---|---|---|
+| agent-outreach | `agents/railway.json` | `sh -c "npm run outreach; npm run briefing:alerts"` | `0 1,7,13,19 * * *` (06:00, 12:00, 18:00, 00:00 PKT) |
+| agent-briefing | `agents/railway.briefing.json` | `npm run briefing` | `0 16 * * *` (21:00 PKT) |
+
+The alerts run straight after each Agent 5 run, in the same job; `;` runs them even when Agent 5 fails. Each script reads only its own key.
+
+Env vars (set in Railway, never in the image; names from `.env.example`):
+
+- agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM`, optional `SMTP_HOST` / `SMTP_PORT`.
+- agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM`, optional `SMTP_HOST` / `SMTP_PORT`.
+
+Agent 5 stays draft-only: `draft_only: true` lives in `outreach/config.yaml` inside the image, no env var changes it, and its key has no send or lead-write scope. A mailbox switched on later needs its password added to agent-outreach, else it is skipped with "no password" in the run's counts.
 
 ## Agent 7: Daily briefing and alerts
 

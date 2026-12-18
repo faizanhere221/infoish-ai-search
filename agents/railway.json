@@ -3,10 +3,10 @@
   "build": {
     "builder": "DOCKERFILE",
     "dockerfilePath": "agents/Dockerfile",
-    "watchPatterns": ["agents/**", "docs/playbook.md", "docs/agent-admin-map.md"]
+    "watchPatterns": ["agents/**", "docs/playbook.md", "docs/agent-admin-map.md", "src/lib/outreach/database.ts"]
   },
   "deploy": {
-    "startCommand": "npm run outreach",
+    "startCommand": "sh -c \"npm run outreach; npm run briefing:alerts\"",
     "cronSchedule": "0 1,7,13,19 * * *",
     "restartPolicyType": "NEVER"
   }

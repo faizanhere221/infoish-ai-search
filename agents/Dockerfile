@@ -1,4 +1,4 @@
-# Agent runner image for Railway (prepared, not deployed in Phase 1).
+# Agent runner image for Railway (two services: agents/railway.json, agents/railway.briefing.json).
 # Build context: the repo root, so docs/playbook.md and docs/agent-admin-map.md
 # are inside the image (every run reads them).
 FROM node:22-alpine
@@ -10,5 +10,5 @@ COPY docs/playbook.md docs/agent-admin-map.md ./docs/
 # Pure rules shared with the app (rate formats, country merge): no imports.
 COPY src/lib/outreach/database.ts ./src/lib/outreach/database.ts
 WORKDIR /app/agents
-# Railway cron: 0 1,7,13,19 * * * (UTC) = every 6 hours, 06:00 PKT first.
+# Default command (Agent 5). Each Railway service sets its own start command and cron.
 CMD ["npm", "run", "outreach"]
