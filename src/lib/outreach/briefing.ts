@@ -4,7 +4,8 @@ import { loadRetentionMode } from '@/lib/outreach/retention'
 import { addDays, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { RETENTION_DUE_SOON_DAYS, YT_FAILING_AFTER_DAYS, ytFailingCutoff } from '@/lib/outreach/youtube'
-import { fetchAllRows, loadTeam } from '@/lib/outreach/server'
+import { fetchAllRows, loadTeam, postgrestList } from '@/lib/outreach/server'
+import { ytNothingToLookUpBrandIds } from '@/lib/outreach/youtube-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -117,7 +118,7 @@ export interface RetentionFacts {
   youtube: {
     failing_days: number // YT_FAILING_AFTER_DAYS
     failing_creators: number // YouTube data with no good refresh for 25+ days (cleared at 30)
-    failing_brands: number
+    failing_brands: number // brands with nothing to look up (no example video) left out: they count in unresolvable
     not_found_pending: number // 1-2 not-found days so far (cleared at 3)
     refresh_failing: number // last check was an API error
     unresolvable: number // URL / example video the refresh can't check
@@ -135,9 +136,15 @@ export async function loadRetentionFacts(supabase: Supabase): Promise<RetentionF
   if (!(await outreachFeatures(supabase)).youtubeRefresh) {return undefined}
   const mode0 = await loadRetentionMode(supabase)
   const failCut = ytFailingCutoff(new Date(), mode0.rules_started_at ? new Date(mode0.rules_started_at) : null)
-  const failingCount = (table: 'outreach_creators' | 'outreach_brands') => failCut
-    ? headCount(supabase.from(table).select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).lt('yt_refreshed_at', failCut.toISOString()))
-    : Promise.resolve(0)
+  // Brands with nothing to look up (no example video) are never "failing":
+  // they are counted under "can't check" (unresolvable) instead.
+  const nothingToLookUp = failCut ? await ytNothingToLookUpBrandIds(supabase) : []
+  const failingCount = (table: 'outreach_creators' | 'outreach_brands') => {
+    if (!failCut) {return Promise.resolve(0)}
+    let q = supabase.from(table).select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).lt('yt_refreshed_at', failCut.toISOString())
+    if (table === 'outreach_brands' && nothingToLookUp.length) {q = q.not('lead_id', 'in', postgrestList(nothingToLookUp))}
+    return headCount(q)
+  }
   const dayStart = karachiDayStart(karachiToday()).toISOString()
   const [mode, run, failC, failB, notFound, apiErrors, unresolvable, due, features, todayRuns] = await Promise.all([
     Promise.resolve(mode0),

@@ -3765,6 +3765,29 @@ async function youtubeRefreshChecks() {
     assert.ok(yt.ytFailingCutoff(now, new Date(now.getTime() - 26 * 86_400_000)) instanceof Date)
   })
 
+  await check('a brand with nothing to look up is not due again until its example video link is added or changed', () => {
+    const yesterday = yt.karachiDay(new Date(now.getTime() - 86_400_000))
+    const st = (o = {}) => ({ target_id: null, last_ok_at: null, last_checked_on: yesterday, not_found_days: 0, last_error: null, cleared_reason: null, ...o })
+    const old = new Date(now.getTime() - 40 * 86_400_000).toISOString()
+    const brand = (url, state) => ({ lead_type: 'brand', url, yt_refreshed_at: old, state })
+    const none = st({ last_error: yt.YT_NOTHING_TO_LOOK_UP })
+    assert.equal(yt.ytIsDue(brand(null, none), now), false, 'no link: not due')
+    assert.equal(yt.ytIsDue(brand('https://example.com/not-a-video', none), now), false, 'a link with no video id: not due')
+    assert.equal(yt.ytIsDue(brand('https://youtu.be/dQw4w9WgXcQ', none), now), true, 'a video link added: due')
+    assert.equal(yt.ytIsDue(brand(null, undefined), now), true, 'never checked: due (once, to record it)')
+    assert.equal(yt.ytIsDue(brand(null, st({ last_error: 'videos_failed' })), now), true, 'an API error is retried')
+    assert.equal(yt.ytIsDue(brand(null, { ...none, last_checked_on: yt.karachiDay(now) }), now), false, 'checked today: tomorrow')
+    assert.equal(yt.ytNothingToLookUp('brand', null, { ...none, target_id: 'dQw4w9WgXcQ' }), false, 'a stored video id is looked up')
+    // Creators: unchanged. An unresolvable channel URL is still retried daily.
+    const creator = (url, state) => ({ lead_type: 'creator', url, yt_refreshed_at: old, state })
+    assert.equal(yt.ytNothingToLookUp('creator', null, none), false)
+    assert.equal(yt.ytIsDue(creator('https://www.youtube.com/c/someone', st({ last_error: 'unresolvable_url' })), now), true)
+    const recent = new Date(now.getTime() - 3 * 86_400_000).toISOString()
+    assert.equal(yt.ytIsDue({ ...creator('https://www.youtube.com/@x', st({ last_ok_at: recent })), yt_refreshed_at: recent }, now), false, 'good refresh, under 14 days: not due')
+    assert.equal(yt.ytIsDue(creator('https://www.youtube.com/@x', st({ last_ok_at: old })), now), true, 'last good refresh 14+ days ago: due')
+    assert.equal(yt.ytIsDue(creator('https://www.youtube.com/@x', st({ not_found_days: 3, cleared_reason: 'not_found' })), now), false, 'cleared after 3 not-found days')
+  })
+
   await check('sponsor mention in a description re-derives does_sponsorships', () => {
     assert.equal(yt.hasSponsorSignal('This video is sponsored by Acme. Get 10% off.'), true)
     assert.equal(yt.hasSponsorSignal('Thanks to Notion for sponsoring today\'s video'), true)
@@ -4435,7 +4458,7 @@ async function deleteTestData() {
       return
     }
     const d = json.deleted
-    console.log(`\nTest data deleted for good: ${d.creators} creators, ${d.brands} brands, ${d.contacts} contacts, ${d.partners} partners (${json.prepared.database_entries_removed} Database entries with ${json.found.rates ?? '?'} rates, ${json.prepared.partner_links_removed} partner links)${json.kept_needs_review ? `; ${json.kept_needs_review} kept` : ''}.`)
+    console.log(`\nTest data deleted for good: ${d.creators} creators, ${d.brands} brands, ${d.contacts} contacts, ${d.partners} partners, ${d.mailboxes ?? 0} mailboxes (${json.prepared.database_entries_removed} Database entries with ${json.found.rates ?? '?'} rates, ${json.prepared.partner_links_removed} partner links)${json.kept_needs_review ? `; ${json.kept_needs_review} kept` : ''}.`)
     if (json.kept_needs_review) {failCount += 1; console.log('FAIL  some test data was kept (Database entry or partner link left)')}
   } catch (err) {
     failCount += 1

@@ -2,8 +2,8 @@ import { createServerSupabase } from '@/lib/db'
 import type { OutreachFeatures } from '@/lib/outreach/schema'
 import type { LeadFilters } from '@/lib/outreach/server'
 import {
-  RETENTION_DUE_SOON_DAYS, resolveFieldSources, ytFailingCutoff, ytMetrics,
-  type FieldSource, type FieldSources, type YtChannelRaw, type YtMetrics,
+  RETENTION_DUE_SOON_DAYS, resolveFieldSources, ytFailingCutoff, ytMetrics, ytNothingToLookUp, YT_NOTHING_TO_LOOK_UP,
+  type FieldSource, type FieldSources, type YtChannelRaw, type YtDueState, type YtMetrics,
 } from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -16,8 +16,31 @@ export async function youtubeRulesStart(supabase: Supabase): Promise<Date | null
   return typeof v === 'string' && Number.isFinite(Date.parse(v)) ? new Date(v) : null
 }
 
+// Brands recorded as "nothing to look up" (no example video) whose link still
+// gives no video id: left out of "YouTube refresh failing" (count and
+// filter). The briefing lists them under "can't check" instead.
+export async function ytNothingToLookUpBrandIds(supabase: Supabase): Promise<string[]> {
+  const { data, error } = await supabase.from('outreach_yt_state').select('lead_id, target_id, last_ok_at, last_checked_on, not_found_days, last_error, cleared_reason')
+    .eq('lead_type', 'brand').eq('last_error', YT_NOTHING_TO_LOOK_UP).is('target_id', null).limit(5000)
+  if (error) {throw error}
+  const states = new Map((data ?? []).map((s) => [s.lead_id as string, s as YtDueState]))
+  if (states.size === 0) {return []}
+  const out: string[] = []
+  const ids = [...states.keys()]
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data: brands, error: bErr } = await supabase.from('outreach_brands').select('lead_id, extra').in('lead_id', ids.slice(i, i + 200))
+    if (bErr) {throw bErr}
+    for (const b of brands ?? []) {
+      const v = (b.extra as Record<string, unknown> | null)?.example_video_url
+      if (ytNothingToLookUp('brand', typeof v === 'string' ? v : null, states.get(b.lead_id as string))) {out.push(b.lead_id as string)}
+    }
+  }
+  return out.sort()
+}
+
 // Filters and the source table that need schema 17: yt_failing=1 (no good
-// refresh for 25+ days), retention_due=1 (ids from
+// refresh for 25+ days, brands with nothing to look up left out),
+// retention_due=1 (ids from
 // outreach_retention_due_soon()) and the creators view with the calculated
 // metrics (sorting on Avg views / Eng % / views-to-subs).
 export async function applyRetentionFilters(supabase: Supabase, leadType: 'creator' | 'brand', f: LeadFilters, features: OutreachFeatures): Promise<void> {
@@ -31,6 +54,7 @@ export async function applyRetentionFilters(supabase: Supabase, leadType: 'creat
   if (f.ytFailing) {
     const cutoff = ytFailingCutoff(new Date(), await youtubeRulesStart(supabase))
     f.ytFailingBefore = cutoff ? cutoff.toISOString() : null
+    if (cutoff && leadType === 'brand') {f.ytFailingExclude = await ytNothingToLookUpBrandIds(supabase)}
   }
   if (f.retentionDue) {
     const { data, error } = await supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS })

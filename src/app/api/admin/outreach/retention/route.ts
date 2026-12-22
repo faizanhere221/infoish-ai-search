@@ -69,14 +69,16 @@ const postSchema = z.discriminatedUnion('action', [
   }),
   // outreach-check only: delete every row whose source is 'outreach-check'
   // (leads, partners) for good, with their Database entries, rates and
-  // partner links. Real leads are never touched (checked in SQL too).
+  // partner links, and every @outreach-check.invalid mailbox. Real leads
+  // are never touched (checked in SQL too).
   z.object({ action: z.literal('cleanup_test'), confirm: z.literal('outreach-check') }),
 ])
 
 // Delete outreach-check test data for good: Database entries, rates and
 // partner links first (outreach_test_cleanup_prepare(), source checked in
 // SQL), then the retention test run 31 days ahead, 100 ids at a time (its
-// delete cap), so keys, contacts and YouTube state go the usual way.
+// delete cap), so keys, contacts and YouTube state go the usual way, then
+// the test mailboxes (@outreach-check.invalid).
 async function cleanupTestData(supabase: ReturnType<typeof createServerSupabase>, userId: string | null) {
   const [c, b, p] = await Promise.all([
     supabase.from('outreach_creators').select('lead_id').eq('source', 'outreach-check').limit(5000),
@@ -125,7 +127,15 @@ async function cleanupTestData(supabase: ReturnType<typeof createServerSupabase>
   }
   // Brand contacts: the ones removed on their own plus the ones deleted with their brand.
   if (deleted.brands === brandIds.length) {deleted.contacts = Math.max(deleted.contacts, brandContacts)}
-  return { ok: true as const, found: { leads: leadIds.length, partners: partnerIds.length, rates, brand_contacts: brandContacts }, prepared, deleted, kept_needs_review: kept }
+  // The test mailboxes outreach-check makes (<tag>@outreach-check.invalid; .invalid
+  // is a reserved name, so no real mailbox has it). Every reference to a
+  // mailbox is ON DELETE SET NULL, so whatever a test lead left keeps its row.
+  const mb = await supabase.from('outreach_mailboxes').delete().like('address', '%@outreach-check.invalid').select('id')
+  if (mb.error) {throw mb.error}
+  return {
+    ok: true as const, found: { leads: leadIds.length, partners: partnerIds.length, rates, brand_contacts: brandContacts }, prepared,
+    deleted: { ...deleted, mailboxes: (mb.data ?? []).length }, kept_needs_review: kept,
+  }
 }
 
 // POST (super admin): { action: 'run', confirm: 'RUN', backlog_total } runs

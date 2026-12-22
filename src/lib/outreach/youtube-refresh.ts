@@ -1,8 +1,8 @@
 import { createServerSupabase } from '@/lib/db'
 import { fetchAllRows } from '@/lib/outreach/server'
 import {
-  countryFromCode, hasSponsorSignal, karachiDay, karachiDayStartUtc, parseYouTubeChannel, parseYouTubeVideoId, ytRefreshCutoff,
-  ytRunBudget, YT_MAX_LEADS_PER_RUN, YT_QUOTA_MIN_TO_START, YT_QUOTA_PER_DAY, YT_QUOTA_PER_RUN, type YtTarget,
+  countryFromCode, hasSponsorSignal, karachiDay, karachiDayStartUtc, parseYouTubeChannel, parseYouTubeVideoId, ytIsDue,
+  ytRunBudget, YT_NOTHING_TO_LOOK_UP, YT_MAX_LEADS_PER_RUN, YT_QUOTA_MIN_TO_START, YT_QUOTA_PER_DAY, YT_QUOTA_PER_RUN, type YtTarget,
 } from '@/lib/outreach/youtube'
 import { lookupChannels, lookupVideos, recentUploads, toChannelRaw, toVideo, YtStop, type YtCtx } from '@/lib/outreach/youtube-api'
 
@@ -77,12 +77,13 @@ export interface Candidate {
   state: StateRow | undefined
 }
 
-// Leads due today: leads with YouTube data (yt_refreshed_at set), never
-// refreshed, a not-found streak or an error to retry, or the last good
-// refresh older than YT_REFRESH_AFTER_DAYS. A lead already checked today
-// waits for tomorrow ("separate days"). A lead cleared after 3 not-found
-// days is not checked again; one cleared at 30 days is (its fields fill
-// again on the next good refresh).
+// Leads due today: leads with YouTube data (yt_refreshed_at set) that
+// ytIsDue() picks: never refreshed, a not-found streak or an error to retry,
+// or the last good refresh older than YT_REFRESH_AFTER_DAYS. A lead already
+// checked today waits for tomorrow ("separate days"). A lead cleared after 3
+// not-found days is not checked again, nor a brand with nothing to look up
+// (ytNothingToLookUp()) until its example video link changes; one cleared at
+// 30 days is (its fields fill again on the next good refresh).
 export async function dueYouTubeLeads(supabase: Supabase, now: Date = new Date()): Promise<Candidate[]> {
   const [creators, brands, states] = await Promise.all([
     fetchAllRows<{ lead_id: string; profile_url: string | null; yt_refreshed_at: string }>(
@@ -102,8 +103,6 @@ export async function dueYouTubeLeads(supabase: Supabase, now: Date = new Date()
     ),
   ])
   const stateMap = new Map(states.map((s) => [`${s.lead_type}:${s.lead_id}`, s]))
-  const today = karachiDay(now)
-  const cutoff = ytRefreshCutoff(now).getTime()
   const all: Candidate[] = [
     ...creators.map((c) => ({ lead_type: 'creator' as const, lead_id: c.lead_id, url: c.profile_url, yt_refreshed_at: c.yt_refreshed_at, state: stateMap.get(`creator:${c.lead_id}`) })),
     ...brands.map((b) => {
@@ -111,11 +110,7 @@ export async function dueYouTubeLeads(supabase: Supabase, now: Date = new Date()
       return { lead_type: 'brand' as const, lead_id: b.lead_id, url: typeof v === 'string' ? v : null, yt_refreshed_at: b.yt_refreshed_at, state: stateMap.get(`brand:${b.lead_id}`) }
     }),
   ]
-  const due = all.filter((c) => {
-    const s = c.state
-    if (s?.last_checked_on === today || s?.cleared_reason === 'not_found') {return false}
-    return !s?.last_ok_at || s.not_found_days > 0 || !!s.last_error || Date.parse(c.yt_refreshed_at) < cutoff
-  })
+  const due = all.filter((c) => ytIsDue(c, now))
   const rank = (c: Candidate) => ((c.state?.not_found_days ?? 0) > 0 ? 0 : !c.state?.last_ok_at ? 1 : 2)
   return due.sort((a, b) => rank(a) - rank(b) || Date.parse(a.yt_refreshed_at) - Date.parse(b.yt_refreshed_at) || a.lead_id.localeCompare(b.lead_id))
 }
@@ -218,7 +213,7 @@ async function checkBrands(ctx: YtCtx, leads: Candidate[], today: string): Promi
   for (const b of leads) {
     const id = b.state?.target_id ?? parseYouTubeVideoId(b.url)
     if (id) {ids.set(b.lead_id, id)}
-    else {items.push({ lead_type: 'brand', lead_id: b.lead_id, result: 'error', checked_on: today, error: 'no_example_video' })}
+    else {items.push({ lead_type: 'brand', lead_id: b.lead_id, result: 'error', checked_on: today, error: YT_NOTHING_TO_LOOK_UP })}
   }
   const { videos, failed } = await lookupVideos(ctx, [...ids.values()])
   for (const [lead_id, vid] of ids) {

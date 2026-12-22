@@ -347,6 +347,7 @@ export interface LeadFilters {
   ytDue: boolean // YouTube API data not cleared and reaching 28 days within 2 days (ytDueCutoff)
   ytFailing: boolean // YouTube refresh failing: no good refresh for 25+ days (schema 17; routes clear it before then)
   ytFailingBefore: string | null // set by the route (applyRetentionFilters): the 25-day cutoff, null = nothing failing yet
+  ytFailingExclude?: string[] // set by the route: brands with nothing to look up (ytNothingToLookUpBrandIds), never "failing"
   retentionDue: boolean // reaching 12 months without contact within 30 days (schema 17)
   onlyIds: string[] | null // set by the route for retentionDue (outreach_retention_due_soon ids)
   useView: boolean // set by the route (schema 17): creators read from outreach_creators_v (calculated metrics, sortable)
@@ -395,6 +396,12 @@ export function parseLeadFilters(leadType: LeadType, params: URLSearchParams, ca
   }
 }
 
+// A PostgREST "in" list literal for `.not(col, 'in', <this>)`, each value
+// quoted.
+export function postgrestList(values: string[]): string {
+  return `(${values.map((v) => `"${v.replace(/["\\]/g, '')}"`).join(',')})`
+}
+
 export function leadListQuery(
   supabase: Supabase,
   leadType: LeadType,
@@ -427,7 +434,10 @@ export function leadListQuery(
   query = f.deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
   if (f.stale) {query = query.in('status', [...STALE_STATUSES]).lt('last_activity_at', staleCutoff().toISOString())}
   if (f.ytDue) {query = query.is('yt_cleared_at', null).lte('yt_fetched_at', ytDueCutoff().toISOString())}
-  if (f.ytFailing) {query = f.ytFailingBefore ? query.lt('yt_refreshed_at', f.ytFailingBefore) : query.in('lead_id', ['__none__'])}
+  if (f.ytFailing) {
+    query = f.ytFailingBefore ? query.lt('yt_refreshed_at', f.ytFailingBefore) : query.in('lead_id', ['__none__'])
+    if (f.ytFailingBefore && f.ytFailingExclude?.length) {query = query.not('lead_id', 'in', postgrestList(f.ytFailingExclude))}
+  }
   if (f.onlyIds) {query = query.in('lead_id', f.onlyIds.length ? f.onlyIds : ['__none__'])}
   if (f.q) {
     const term = f.q

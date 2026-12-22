@@ -304,6 +304,43 @@ export function ytRefreshCutoff(now: Date = new Date()): Date {
   return new Date(now.getTime() - YT_REFRESH_AFTER_DAYS * DAY_MS)
 }
 
+// The refresh state of one lead, as the due rule reads it.
+export interface YtDueState {
+  target_id: string | null
+  last_ok_at: string | null
+  last_checked_on: string | null
+  not_found_days: number
+  last_error: string | null
+  cleared_reason: string | null
+}
+
+// The error a brand gets when its extra.example_video_url is empty or not a
+// video link: nothing to look up.
+export const YT_NOTHING_TO_LOOK_UP = 'no_example_video'
+
+// A brand recorded as "nothing to look up" whose link still gives no video
+// id. It stays out of the due list until its example video link is added or
+// changed to a video, and out of "YouTube refresh failing" (the briefing
+// lists it under "can't check"). Its YouTube API fields still clear at 30
+// days (outreach_retention() reads field_sources only).
+export function ytNothingToLookUp(leadType: 'creator' | 'brand', url: string | null | undefined, state: YtDueState | null | undefined): boolean {
+  return leadType === 'brand' && state?.last_error === YT_NOTHING_TO_LOOK_UP && !state.target_id && !parseYouTubeVideoId(url)
+}
+
+// Due today: never refreshed, a not-found streak or an error to retry, or the
+// last good refresh older than YT_REFRESH_AFTER_DAYS. Checked once a Karachi
+// day ("separate days"). A lead cleared after 3 not-found days is not
+// checked again, nor a brand with nothing to look up.
+export function ytIsDue(
+  c: { lead_type: 'creator' | 'brand'; url: string | null; yt_refreshed_at: string; state?: YtDueState | null },
+  now: Date = new Date(),
+): boolean {
+  const s = c.state
+  if (s?.last_checked_on === karachiDay(now) || s?.cleared_reason === 'not_found') {return false}
+  if (ytNothingToLookUp(c.lead_type, c.url, s)) {return false}
+  return !s?.last_ok_at || s.not_found_days > 0 || !!s.last_error || Date.parse(c.yt_refreshed_at) < ytRefreshCutoff(now).getTime()
+}
+
 // Rows the stored-score rule strips from a YouTube finder import before it is
 // written (lists creators_new / creators_review): the raw counts stay.
 export function stripStoredScores<T extends Record<string, unknown>>(row: T): T {
