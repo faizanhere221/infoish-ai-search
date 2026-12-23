@@ -60,7 +60,11 @@ export function createOwnerMailer(o: OwnerMailerOptions): OwnerMailer {
     recipient: o.recipient,
     from: o.from,
     async sendToOwner(subject: string, text: string) {
-      const signal = AbortSignal.timeout(timeoutMs)
+      // A normal (ref'd) timer, cleared after the send: it always fires, even when
+      // nothing else keeps the process alive.
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+      const signal = ctrl.signal
       let res: Response
       let body: unknown
       try {
@@ -74,6 +78,8 @@ export function createOwnerMailer(o: OwnerMailerOptions): OwnerMailer {
       } catch (err) {
         if (signal.aborted) {throw new Error(`Email send timed out after ${Math.round(timeoutMs / 1000)} s (Resend)`)}
         throw new Error(`Email send failed (Resend): ${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        clearTimeout(timer)
       }
       if (!res.ok) {
         const msg = body && typeof body === 'object' && 'message' in body ? String((body as { message: unknown }).message) : ''
