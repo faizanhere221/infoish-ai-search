@@ -50,11 +50,11 @@ export const briefingConfigSchema = z.object({
   model: modelSchema,
   prices_per_mtok: z.record(z.string(), priceSchema),
   budget: z.object({ monthly_usd: z.number().min(1) }),
-  smtp: z.object({
+  // Sent through the Resend HTTPS API (RESEND_API_KEY); from must be on a domain verified in Resend.
+  email: z.object({
     from: z.string().email(),
-    host: z.string().min(1),
-    port: z.number().int().min(1).max(65535),
     max_emails_per_day: z.number().int().min(1).max(50),
+    send_timeout_ms: z.number().int().min(1000).max(60000).default(15000),
   }),
   own_domains: z.array(z.string().min(3)).min(1),
   admin_base_url: z.string().url(),

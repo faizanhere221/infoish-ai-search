@@ -1,6 +1,6 @@
 // Agent 7 pure checks: npm run briefing:check (no network, no email).
 import assert from 'node:assert/strict'
-import { checkRecipient, cleanSubject } from '../lib/mailer.ts'
+import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
 import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
@@ -32,9 +32,56 @@ check('subjects are one header-safe line', () => {
   assert.ok(!/[\r\n]/.test(cleanSubject('a\nb\rc')))
 })
 
+// Resend sends: one request shape, fake fetch only (no network).
+type Captured = { url: string; init: RequestInit }
+function fakeFetch(status: number, body: unknown, seen: Captured[]): typeof fetch {
+  return (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), init: init ?? {} })
+    return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof fetch
+}
+const asyncChecks: [string, () => Promise<void>][] = []
+const checkAsync = (name: string, fn: () => Promise<void>) => { asyncChecks.push([name, fn]) }
+
+checkAsync('Resend: one POST over HTTPS, only from/to/subject/text, to = BRIEFING_RECIPIENT alone', async () => {
+  const seen: Captured[] = []
+  const m = createOwnerMailer({ from: 'alerts@getinfoishai.com', apiKey: 're_test', recipient: 'me@example.com', fetchImpl: fakeFetch(200, { id: 'msg_1' }, seen) })
+  assert.deepEqual(await m.sendToOwner('Hi\r\nBcc: evil@x.com', 'body'), { messageId: 'msg_1' })
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].url, RESEND_API_URL)
+  assert.ok(RESEND_API_URL.startsWith('https://'))
+  assert.equal(seen[0].init.method, 'POST')
+  assert.equal((seen[0].init.headers as Record<string, string>).Authorization, 'Bearer re_test')
+  const body = JSON.parse(String(seen[0].init.body))
+  assert.deepEqual(Object.keys(body).sort(), ['from', 'subject', 'text', 'to'])
+  assert.deepEqual(body.to, ['me@example.com'])
+  assert.equal(body.from, 'Infoishai agents <alerts@getinfoishai.com>')
+  assert.equal(body.subject, 'Hi Bcc: evil@x.com')
+  assert.deepEqual(resendBody('a@getinfoishai.com', 'me@example.com', 's', 't').to, ['me@example.com'])
+})
+
+checkAsync('Resend: a refusal fails the run with the status and never prints the key', async () => {
+  const m = createOwnerMailer({ from: 'alerts@getinfoishai.com', apiKey: 're_secret_value', recipient: 'me@example.com', fetchImpl: fakeFetch(403, { message: 'The getinfoishai.com domain is not verified.' }, []) })
+  await assert.rejects(m.sendToOwner('s', 't'), (e: Error) => e.message.includes('HTTP 403') && e.message.includes('not verified') && !e.message.includes('re_secret_value'))
+  const noId = createOwnerMailer({ from: 'alerts@getinfoishai.com', apiKey: 'k', recipient: 'me@example.com', fetchImpl: fakeFetch(200, {}, []) })
+  await assert.rejects(noId.sendToOwner('s', 't'), /without a message id/)
+})
+
+checkAsync('Resend: a stuck send times out instead of hanging (default 15 s)', async () => {
+  assert.equal(SEND_TIMEOUT_MS, 15_000)
+  const hang = ((_u: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+  })) as typeof fetch
+  const m = createOwnerMailer({ from: 'alerts@getinfoishai.com', apiKey: 'k', recipient: 'me@example.com', timeoutMs: 50, fetchImpl: hang })
+  const t0 = Date.now()
+  await assert.rejects(m.sendToOwner('s', 't'), /timed out/)
+  assert.ok(Date.now() - t0 < 2000)
+})
+
 const cfg = loadBriefingConfig()
 check('config: sends only from alerts@getinfoishai.com, an own domain', () => {
-  assert.equal(cfg.smtp.from, 'alerts@getinfoishai.com')
+  assert.equal(cfg.email.from, 'alerts@getinfoishai.com')
+  assert.equal(cfg.email.send_timeout_ms, 15_000)
   assert.ok(cfg.own_domains.includes('getinfoishai.com'))
 })
 
@@ -116,5 +163,11 @@ check('deleted leads backlog: one line with waiting and removed today; a pause h
   assert.ok(t2.includes('Retention paused, needs review: 130 soft deletes at 12 months (limit 100). The 12-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual.'))
   assert.ok(!/[—–]/.test(t2), 'no dashes')
 })
+
+for (const [name, fn] of asyncChecks) {
+  await fn()
+  passed++
+  console.log(`PASS  ${name}`)
+}
 
 console.log(`\n${passed} passed`)

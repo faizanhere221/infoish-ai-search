@@ -14,7 +14,7 @@ import { z } from 'zod'
 import { AdminApi } from '../lib/api.ts'
 import { Claude } from '../lib/claude.ts'
 import { loadBriefingConfig, type BriefingConfig } from '../lib/config.ts'
-import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
+import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mailer.ts'
 import { fallbackNotable, groupAlerts, renderRetention, type RetentionPreview, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
@@ -57,17 +57,13 @@ function readDoc(rel: string): string {
 
 // Refuse to start when the recipient or the sending mailbox is not safe.
 function makeMailer(cfg: BriefingConfig): OwnerMailer {
-  const from = cfg.smtp.from.toLowerCase()
-  if (!cfg.own_domains.includes(from.slice(from.indexOf('@') + 1))) {throw new Error(`smtp.from ${from} is not one of our domains`)}
+  const from = cfg.email.from.toLowerCase()
+  if (!cfg.own_domains.includes(from.slice(from.indexOf('@') + 1))) {throw new Error(`email.from ${from} is not one of our domains`)}
   const check = checkRecipient(process.env.BRIEFING_RECIPIENT, cfg.own_domains, [from])
   if (!check.ok) {throw new Error(`Refusing to start: ${check.error}`)}
-  const password = process.env[imapPasswordVar(from)]
-  if (!password) {throw new Error(`Refusing to start: set ${imapPasswordVar(from)} in agents/.env.local`)}
-  return createOwnerMailer({
-    from, password, recipient: check.address,
-    host: process.env.SMTP_HOST || cfg.smtp.host,
-    port: Number(process.env.SMTP_PORT || cfg.smtp.port),
-  })
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  if (!apiKey) {throw new Error('Refusing to start: set RESEND_API_KEY in agents/.env.local')}
+  return createOwnerMailer({ from, apiKey, recipient: check.address, timeoutMs: cfg.email.send_timeout_ms })
 }
 
 async function main() {
@@ -87,9 +83,9 @@ async function main() {
   // A dry run sends nothing; it still says when sending would be refused.
   let mailer: OwnerMailer | null = null
   if (args.dryRun) {
-    const check = checkRecipient(process.env.BRIEFING_RECIPIENT, cfg.own_domains, [cfg.smtp.from])
+    const check = checkRecipient(process.env.BRIEFING_RECIPIENT, cfg.own_domains, [cfg.email.from])
     if (!check.ok) {console.warn(`Note: a live run would refuse to start: ${check.error}`)}
-    else if (!process.env[imapPasswordVar(cfg.smtp.from)]) {console.warn(`Note: a live run would refuse to start: set ${imapPasswordVar(cfg.smtp.from)}`)}
+    else if (!process.env.RESEND_API_KEY?.trim()) {console.warn('Note: a live run would refuse to start: set RESEND_API_KEY')}
   } else {
     mailer = makeMailer(cfg)
   }
@@ -126,10 +122,10 @@ async function main() {
       }
       const { subject, text } = renderBriefing(facts, cfg, lines)
       if (args.dryRun || !mailer) {
-        console.log(`To: ${process.env.BRIEFING_RECIPIENT || '(BRIEFING_RECIPIENT not set)'}\nFrom: ${cfg.smtp.from}\nSubject: ${subject}\n\n${text}`)
+        console.log(`To: ${process.env.BRIEFING_RECIPIENT || '(BRIEFING_RECIPIENT not set)'}\nFrom: ${cfg.email.from}\nSubject: ${subject}\n\n${text}`)
         if (args.retention) {console.log(renderRetention(facts, got.retention))}
       } else {
-        if (facts.briefing_emails_today >= cfg.smtp.max_emails_per_day) {throw new Error(`${cfg.smtp.from} reached its limit of ${cfg.smtp.max_emails_per_day} emails today`)}
+        if (facts.briefing_emails_today >= cfg.email.max_emails_per_day) {throw new Error(`${cfg.email.from} reached its limit of ${cfg.email.max_emails_per_day} emails today`)}
         await mailer.sendToOwner(subject, text)
         counts.emails_sent = 1
         console.log(`Briefing sent to ${mailer.recipient}.`)
@@ -185,11 +181,11 @@ async function alerts(api: AdminApi, cfg: BriefingConfig, mailer: OwnerMailer | 
   }
   const base = cfg.admin_base_url
   // Keep one email of today's limit for the 21:00 briefing.
-  const room = cfg.smtp.max_emails_per_day - 1 - sentToday
+  const room = cfg.email.max_emails_per_day - 1 - sentToday
   const emails = groups.length > cfg.max_alerts_per_run || groups.length > room
     ? [renderAlertDigest(groups, base)]
     : groups.map((g) => renderAlert(g, base))
-  if (room < 1 && !dry) {throw new Error(`${cfg.smtp.from} is at its daily limit (${sentToday} sent); alerts wait for tomorrow`)}
+  if (room < 1 && !dry) {throw new Error(`${cfg.email.from} is at its daily limit (${sentToday} sent); alerts wait for tomorrow`)}
   for (const e of emails) {
     if (dry || !mailer) {console.log(`\nSubject: ${e.subject}\n${e.text}`); continue}
     await mailer.sendToOwner(e.subject, e.text)

@@ -46,14 +46,16 @@ The alerts run straight after each Agent 5 run, in the same job; `;` runs them e
 
 Env vars (set in Railway, never in the image; names from `.env.example`):
 
-- agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM`, optional `SMTP_HOST` / `SMTP_PORT`.
-- agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM`, optional `SMTP_HOST` / `SMTP_PORT`.
+- agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
+- agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
+
+Email goes through the Resend HTTPS API, never SMTP: Railway Hobby blocks outbound SMTP (ports 25, 465, 587). Each send times out after 15 s (`email.send_timeout_ms`), so a stuck send fails the run instead of hanging the job.
 
 Agent 5 stays draft-only: `draft_only: true` lives in `outreach/config.yaml` inside the image, no env var changes it, and its key has no send or lead-write scope. A mailbox switched on later needs its password added to agent-outreach, else it is skipped with "no password" in the run's counts.
 
 ## Agent 7: Daily briefing and alerts
 
-Read-only: its key has `briefing:read` and `runs:write` only. It reads one summary route (`/api/admin/outreach/briefing`) and never writes CRM data or approvals. It emails Faizan only: `BRIEFING_RECIPIENT`, from alerts@getinfoishai.com (`briefing/config.yaml` `smtp`), through `lib/mailer.ts`, which takes no recipient argument and refuses to start without exactly one valid personal address.
+Read-only: its key has `briefing:read` and `runs:write` only. It reads one summary route (`/api/admin/outreach/briefing`) and never writes CRM data or approvals. It emails Faizan only: `BRIEFING_RECIPIENT`, from alerts@getinfoishai.com (`briefing/config.yaml` `email`, sent through Resend with `RESEND_API_KEY`; getinfoishai.com must be verified in Resend), through `lib/mailer.ts`, which takes no recipient argument and refuses to start without exactly one valid personal address.
 
 ```bash
 npm run briefing:dry                       # print today's briefing (PKT), send nothing, record nothing
@@ -69,4 +71,4 @@ Dry runs that call the model are recorded in agent_runs (`counts.dry_run`), so m
 
 Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
 
-Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The mailbox's own limit is `smtp.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.
+Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The sender's own limit is `email.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.

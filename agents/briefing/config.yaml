@@ -24,12 +24,12 @@ budget:
   monthly_usd: 50
 
 # Briefings and alerts only, to BRIEFING_RECIPIENT only (agents/.env.local).
-# Password: IMAP_PASSWORD_ALERTS_GETINFOISHAI_COM. Never used for outreach:
-# Agent 5 skips it (outreach/config.yaml reserved_mailboxes).
-smtp:
+# Sent through the Resend HTTPS API (RESEND_API_KEY; Railway Hobby blocks
+# SMTP), from a domain verified in Resend. Never used for outreach: Agent 5
+# skips this mailbox (outreach/config.yaml reserved_mailboxes).
+email:
   from: alerts@getinfoishai.com
-  host: smtp.hostinger.com
-  port: 465
+  send_timeout_ms: 15000       # a stuck send fails the run instead of hanging the cron job
   max_emails_per_day: 20       # its own limit; alerts collapse into one email when near it
 
 # BRIEFING_RECIPIENT may never be an address at these domains.
