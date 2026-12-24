@@ -95,6 +95,8 @@ export interface ApprovalContext {
   attachments?: { filename: string; content_type: string; size: number }[]
   redo_of?: string | null
   match_via?: string | null
+  // Who wrote, as Agent 5 classified the sender: creator, brand, agency_or_manager, service, unknown.
+  sender_kind?: string | null
 }
 
 const text = (max: number) => z.string().max(max).nullable().optional()
@@ -110,6 +112,7 @@ const contextSchema = z.object({
   redo_of: text(255),
   // How the reply was matched: email, domain, thread (in_reply_to) or thread (subject).
   match_via: text(255),
+  sender_kind: text(50),
 }).strict()
 
 export const approvalCreateSchema = z.object({

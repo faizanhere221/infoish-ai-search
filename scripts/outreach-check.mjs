@@ -3442,6 +3442,21 @@ async function agentChecks() {
     assert.ok(!ak.isAgentKeyFormat('eyJhbGciOiJIUzI1NiJ9.x.y'))
   })
 
+  await check('approval tag: from the CRM lead type and sender role, never "Brand reply" on a creator', () => {
+    const t = rules.approvalTagLabel
+    assert.equal(t('urgent', 'creator', 'creator'), 'Creator reply · needs you', 'a creator with rates (C-2272)')
+    assert.equal(t('urgent', 'creator', 'brand'), 'Creator reply · needs you', 'CRM lead type wins over the classifier')
+    assert.equal(t('urgent', 'creator', 'agency_or_manager'), "Creator's manager · needs you")
+    assert.equal(t('urgent', 'creator', undefined), 'Creator reply · needs you', 'old items without sender_kind')
+    assert.equal(t('urgent', 'brand', 'creator'), 'Brand reply · urgent')
+    assert.equal(t('normal', 'partner', null), 'Agency reply')
+    assert.equal(t('urgent', null, 'brand'), 'Brand inbound · urgent')
+    assert.equal(t('normal', null, 'agency_or_manager'), 'Agency inbound')
+    assert.equal(t('normal', null, 'unknown'), 'Unmatched sender')
+    assert.equal(t('opt_out', 'creator', 'creator'), 'Opt-out')
+    assert.equal(t('normal', 'creator', 'creator'), 'Creator reply')
+  })
+
   await check('scopes: reads, approvals and runs allowed; every lead / partner / team write refused', () => {
     const all = ak.DEFAULT_AGENT_SCOPES.outreach
     const yes = [

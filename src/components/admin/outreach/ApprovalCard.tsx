@@ -8,7 +8,7 @@ import {
   AGENT_STATUS_ACTIONS, APPLY_TYPES, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
-import { CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
+import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 
@@ -30,7 +30,6 @@ const PRIORITY_STYLE: Record<string, string> = {
   urgent: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
   normal: 'bg-slate-800 text-slate-400 border-slate-700',
 }
-const PRIORITY_LABEL: Record<string, string> = { opt_out: 'Opt-out', urgent: 'Brand reply · urgent', normal: 'Normal' }
 
 const listText = (v: unknown): string => (Array.isArray(v) ? v.join(', ') : v === null || v === undefined ? '' : String(v))
 const fromListText = (s: string): string[] => s.split(',').map((x) => x.trim()).filter(Boolean)
@@ -222,7 +221,7 @@ export function ApprovalCard({ item, onDecide }: {
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{PRIORITY_LABEL[item.priority]}</span>
+            <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{approvalTagLabel(item.priority, item.lead_type, ctx.sender_kind)}</span>
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{APPROVAL_TYPE_LABELS[item.type]}</span>
             <span className="text-slate-500">{item.agent} agent · {new Date(item.created_at).toLocaleString()}</span>
             {ctx.category && <span className="text-slate-500">· {ctx.category.replace(/_/g, ' ')}</span>}

@@ -1098,6 +1098,24 @@ export const CONTACT_ROLE_TAG_LABELS: Record<ContactRoleTag, string> = {
   decision_maker: 'Decision maker', marketing: 'Marketing', partnerships: 'Partnerships', unknown: 'Role unknown',
 }
 
+// The tag on an Approvals card. Who it is comes from the CRM lead type
+// (creator / brand / partner), then the sender role Agent 5 recorded
+// (context.sender_kind: someone writing for a creator, or an unmatched
+// sender); never from the email text. Priority only adds "urgent" / "needs you".
+export function approvalTagLabel(priority: string, leadType: string | null | undefined, senderKind?: string | null): string {
+  if (priority === 'opt_out') {return 'Opt-out'}
+  const manager = senderKind === 'agency_or_manager'
+  const who = leadType === 'brand' ? 'Brand reply'
+    : leadType === 'partner' ? 'Agency reply'
+      : leadType === 'creator' ? (manager ? "Creator's manager" : 'Creator reply')
+        : senderKind === 'brand' ? 'Brand inbound'
+          : manager ? 'Agency inbound'
+            : senderKind === 'creator' ? 'Creator inbound'
+              : 'Unmatched sender'
+  if (priority !== 'urgent') {return who}
+  return leadType === 'brand' || (!leadType && senderKind === 'brand') ? `${who} · urgent` : `${who} · needs you`
+}
+
 // One contact as typed in the table or the edit panel. partial = an edit.
 // Status and dates move through actions, never here.
 export function validateContactFields(body: Record<string, unknown>, partial: boolean): { values: Record<string, unknown>; errors: Record<string, string> } {
