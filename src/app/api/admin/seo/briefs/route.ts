@@ -5,7 +5,9 @@ import { captureError } from '@/lib/error-tracking'
 import { BRIEFS_PER_RUN } from '@/lib/seo/limits'
 import { staticBlogSlugs } from '@/lib/seo/static-pages'
 import { isInternalPath, textProblems } from '@/lib/seo/values'
-import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, WRITABLE_BRIEF_STATUSES, seoAgentOnly, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, WRITABLE_BRIEF_STATUSES, seoAgentOnly, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { BRIEF_EXPIRY_DAYS, expiresAt } from '@/lib/seo/shadow'
+import { loadSeoModeState } from '@/lib/seo/shadow-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -104,12 +106,23 @@ export async function POST(request: NextRequest) {
     if (staticBlogSlugs().includes(b.slug)) {return NextResponse.json({ error: `/blog/${b.slug} already exists` }, { status: 409 })}
 
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    // Shadow mode (schema 4): saved with shadow = true, no Approvals item,
+    // limits counted among shadow briefs; the writer never sees it.
+    const hasShadow = version >= SEO_SCHEMA.shadow
+    const shadow = hasShadow && (await loadSeoModeState(supabase, version)).mode === 'shadow'
+    let openQ = supabase.from('seo_briefs').select('id, status, approval_id').eq('slug', b.slug).neq('status', 'rejected')
+    let weekQ = supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).gte('created_at', new Date(Date.now() - 7 * DAY).toISOString()).neq('status', 'rejected')
+    if (hasShadow) {
+      openQ = openQ.eq('shadow', shadow)
+      weekQ = weekQ.eq('shadow', shadow)
+    }
 
     const [post, open, week] = await Promise.all([
       supabase.from('blog_posts').select('id').eq('slug', b.slug).maybeSingle(),
-      supabase.from('seo_briefs').select('id, status, approval_id').eq('slug', b.slug).neq('status', 'rejected').maybeSingle(),
-      supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).gte('created_at', new Date(Date.now() - 7 * DAY).toISOString()).neq('status', 'rejected'),
+      openQ.limit(1).maybeSingle(),
+      weekQ,
     ])
     for (const r of [post, open, week]) {if (r.error) {throw r.error}}
     if (open.data) {return NextResponse.json({ message: 'Already proposed', brief: open.data, duplicate: true })}
@@ -122,10 +135,14 @@ export async function POST(request: NextRequest) {
       slug: b.slug, title: b.title, keyword: b.keyword, audience: b.audience, country: b.country ?? null,
       angle: b.angle, outline: b.outline, sources: b.sources, facts: b.facts, internal_links: b.internal_links,
       run_id: b.run_id ?? null,
+      ...(hasShadow ? { shadow, expires_at: expiresAt(new Date(), BRIEF_EXPIRY_DAYS) } : {}),
     }).select('id').single()
     if (briefError) {
       if (briefError.code === '23505') {return NextResponse.json({ message: 'Already proposed', duplicate: true })}
       throw briefError
+    }
+    if (shadow) {
+      return NextResponse.json({ message: 'Saved in shadow mode (nothing reaches Approvals)', brief: { id: brief.id }, shadow: true }, { status: 201 })
     }
 
     const text = briefText(b)

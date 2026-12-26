@@ -8,7 +8,9 @@ import {
 } from '@/lib/seo/limits'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
 import { checkTier1Values, isOverridePath } from '@/lib/seo/values'
-import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, seoAgentOnly, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoAgentOnly, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { expiresAt, PROPOSAL_EXPIRY_DAYS } from '@/lib/seo/shadow'
+import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { NICHES } from '@/utils/constants'
 
 export const dynamic = 'force-dynamic'
@@ -57,7 +59,15 @@ const bodySchema = z.object({
   niche: z.string().max(100).nullable().optional(),
   run_id: z.string().max(255).nullable().optional(),
   dedupe_key: z.string().min(1).max(255),
+  // Evidence and provenance ids (seo_sources, from the seed validation step).
+  source_ids: z.array(z.string().max(255)).max(50).optional(),
 })
+
+// Limits count shadow rows and live rows apart, so the shadow week shows
+// the real volume and live counting starts fresh at the switch.
+function sameLane<Q>(q: Q, hasShadow: boolean, shadow: boolean): Q {
+  return hasShadow ? (q as unknown as { eq: (column: string, value: boolean) => Q }).eq('shadow', shadow) : q
+}
 
 const approvalTypeFor = (tier: number) => (tier === 4 ? 'task' : tier === 0 ? 'report' : 'seo_proposal')
 
@@ -73,6 +83,10 @@ const approvalTypeFor = (tier: number) => (tier === 4 ? 'task' : tier === 0 ? 'r
 //     niche (propose a Tier 4 "recruit creators" task instead), more than 3
 //     page proposals in 7 days
 // Approving never happens here; approving in Approvals applies Tier 1 only.
+// Shadow mode (schema 4, outreach_settings.seo_mode = 'shadow'): every
+// Tier 1-4 proposal is saved with shadow = true and no Approvals item, under
+// the same limits counted among shadow rows only, and is scored on
+// /admin/seo/shadow. Tier 0 reports still go to Approvals.
 export async function POST(request: NextRequest) {
   const caller = getSeoCaller(request)
   if (!caller) {return seoUnauthorized()}
@@ -88,7 +102,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Tier ${input.tier} takes ${KINDS_BY_TIER[input.tier].join(', ')}` }, { status: 400 })
     }
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const modeState = await loadSeoModeState(supabase, version)
+    const hasShadow = version >= SEO_SCHEMA.shadow
+    const shadow = hasShadow && modeState.mode === 'shadow' && input.tier >= 1
 
     const { data: existing, error: existingError } = await supabase.from('seo_proposals').select('id, status, approval_id').eq('dedupe_key', input.dedupe_key).maybeSingle()
     if (existingError) {throw existingError}
@@ -120,8 +138,8 @@ export async function POST(request: NextRequest) {
 
       const [last, pendingSame, week] = await Promise.all([
         supabase.from('seo_changes_log').select('applied_at').eq('path', path).order('applied_at', { ascending: false }).limit(1).maybeSingle(),
-        supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('path', path).eq('tier', 1).eq('status', 'pending'),
-        supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('tier', 1).gte('created_at', weekAgo).neq('status', 'rejected'),
+        sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('path', path).eq('tier', 1).eq('status', 'pending'), hasShadow, shadow),
+        sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('tier', 1).gte('created_at', weekAgo).neq('status', 'rejected'), hasShadow, shadow),
       ])
       for (const r of [last, pendingSame, week]) {if (r.error) {throw r.error}}
       if (last.data && new Date(last.data.applied_at).getTime() > now - PAGE_COOLDOWN_DAYS * DAY) {
@@ -139,8 +157,8 @@ export async function POST(request: NextRequest) {
       if (input.niche && !(NICHES as readonly string[]).includes(input.niche)) {
         return NextResponse.json({ error: 'niche: one of the marketplace niches' }, { status: 400 })
       }
-      const { count, error } = await supabase.from('seo_proposals').select('id', { count: 'exact', head: true })
-        .eq('kind', 'page').gte('created_at', weekAgo).neq('status', 'rejected')
+      const { count, error } = await sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true })
+        .eq('kind', 'page').gte('created_at', weekAgo).neq('status', 'rejected'), hasShadow, shadow)
       if (error) {throw error}
       if ((count ?? 0) >= NEW_PAGES_PER_WEEK) {
         return NextResponse.json({ error: `${NEW_PAGES_PER_WEEK} page candidates in the last 7 days already`, code: 'seo_page_limit' }, { status: 409 })
@@ -162,11 +180,20 @@ export async function POST(request: NextRequest) {
       tier: input.tier, kind: input.kind, path: input.path ?? null, query: input.query ?? null,
       title: input.title, rationale: input.rationale ?? null, evidence: input.evidence,
       before: input.before ?? null, after, run_id: input.run_id ?? null, dedupe_key: input.dedupe_key,
+      ...(hasShadow ? {
+        shadow,
+        source_ids: input.source_ids ?? [],
+        expires_at: input.tier === 1 ? expiresAt(new Date(now), PROPOSAL_EXPIRY_DAYS) : null,
+      } : {}),
     }).select('id').single()
     if (propError) {
       if (propError.code === '23505') {return NextResponse.json({ message: 'Already proposed', duplicate: true })}
       if (propError.code === '23503') {return NextResponse.json({ error: 'Unknown run' }, { status: 400 })}
       throw propError
+    }
+
+    if (shadow) {
+      return NextResponse.json({ message: 'Saved in shadow mode (scored on SEO, Shadow; nothing reaches Approvals)', proposal: { id: prop.id }, shadow: true }, { status: 201 })
     }
 
     const { data: approval, error: approvalError } = await supabase.from('approvals').insert({

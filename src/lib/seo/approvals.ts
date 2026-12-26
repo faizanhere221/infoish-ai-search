@@ -2,7 +2,8 @@ import { revalidatePath } from 'next/cache'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { checkTier1Values } from '@/lib/seo/values'
-import { activateSeed, type SeedRow } from '@/lib/seo/server'
+import { activateSeed, seoSchemaVersion, type SeedRow } from '@/lib/seo/server'
+import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { PAGE_COOLDOWN_DAYS, TIER1_PER_WEEK } from '@/lib/seo/limits'
 import { isSeedRuleChange } from '@/lib/seo/approval-rules'
 
@@ -32,6 +33,9 @@ function limitMessage(error: { message?: string; details?: string }): SeoApplyEr
   }
   if (m.includes('seo_page_cooldown')) {
     return new SeoApplyError(409, `This page changed less than ${PAGE_COOLDOWN_DAYS} days ago. It can change again from ${error.details ?? 'later'}.`)
+  }
+  if (m.includes('seo_shadow')) {
+    return new SeoApplyError(409, 'SEO is in shadow mode: nothing is applied until a super admin switches it to live on SEO, Shadow.')
   }
   if (m.includes('only a pending Tier 1 proposal')) {
     return new SeoApplyError(409, 'This proposal was already decided.')
@@ -64,7 +68,13 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
   if (propError) {throw propError}
   if (!prop) {throw new SeoApplyError(404, 'This proposal no longer exists.')}
 
+  if (prop.shadow) {throw new SeoApplyError(409, 'A shadow proposal is scored on SEO, Shadow, never applied.')}
+
   if (item.type === 'seo_proposal' && prop.tier === 1) {
+    // Checked here and again in seo_apply_change(): nothing applies outside live mode.
+    if ((await loadSeoModeState(supabase, await seoSchemaVersion(supabase))).mode !== 'live') {
+      throw new SeoApplyError(409, 'SEO is in shadow mode: nothing is applied until a super admin switches it to live on SEO, Shadow.')
+    }
     // The values come from the approval (an admin may have edited them),
     // checked again here, right before they go live.
     const check = checkTier1Values(String(prop.kind), item.payload.after ?? prop.after)

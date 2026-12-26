@@ -11,6 +11,8 @@ export interface CreatorCounts {
 export interface GscTotals { clicks: number; impressions: number; ctr?: number; position?: number | null }
 
 export interface SeoContext {
+  /** From schema 4 (seo_shadow_migration.sql); absent before it = live. */
+  mode?: 'shadow' | 'live'
   seed: { id: string; version: number; activated_at: string; stale: boolean } | null
   limits: {
     tier1_per_week: number

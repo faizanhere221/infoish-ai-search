@@ -60,7 +60,7 @@ export const needsSeoFile = (file: string) => ({
 })
 
 /** Schema version each SEO migration file sets. */
-export const SEO_SCHEMA = { base: 1, research: 2, measurement: 3 } as const
+export const SEO_SCHEMA = { base: 1, research: 2, measurement: 3, shadow: 4 } as const
 
 export const NEEDS_SEO_MIGRATION = {
   error: 'Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.',

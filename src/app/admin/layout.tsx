@@ -10,8 +10,7 @@ import {
   LayoutDashboard, Users, UserSquare, Building2, Handshake,
   FileText, Mail, LogOut, Menu, X,
   Activity, BarChart2, Search, ChevronDown, Settings, UserCog, Share2,
-  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History,
-} from 'lucide-react'
+  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History, FlaskConical } from 'lucide-react'
 
 // ─── Nav structure ────────────────────────────────────────────────────────────
 const NAV = [
@@ -35,6 +34,7 @@ const NAV = [
   {
     // Agent 2 (SEO): proposals and briefs are decided in Outreach, Approvals.
     label: 'SEO', icon: TrendingUp, children: [
+      { label: 'Shadow',   href: '/admin/seo/shadow',   icon: FlaskConical },
       { label: 'Research', href: '/admin/seo/research', icon: TrendingUp },
       { label: 'Changes',  href: '/admin/seo/changes',  icon: History },
       { label: 'Drafts',   href: '/admin/seo/drafts',   icon: FileText },
@@ -201,7 +201,7 @@ const ROUTE_NAMES: Record<string, string> = {
   'campaign-creators': 'Workflow Tracker', contracts: 'Contracts', email: 'Email',
   reports: 'Reports', outreach: 'Outreach', today: 'Today', import: 'Import',
   dnc: 'Do not contact', mailboxes: 'Mailboxes', team: 'Team',
-  seo: 'SEO', research: 'Research', changes: 'Changes', drafts: 'Drafts',
+  seo: 'SEO', shadow: 'Shadow', research: 'Research', changes: 'Changes', drafts: 'Drafts',
 }
 
 const ADMIN_HOME = '/admin'

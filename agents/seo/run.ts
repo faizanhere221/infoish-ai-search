@@ -75,6 +75,7 @@ interface Counts extends Record<string, unknown> {
   ga4_user_type_missing: boolean
   candidates: number
   proposals: number
+  shadow: number
   refused: number
   briefs: number
   measured: number
@@ -116,7 +117,7 @@ class Run {
     this.cursor = { ...cursor }
     this.counts = {
       mode, budget_usd: cfg.budget.shared_monthly_usd, seo_budget_usd: cfg.budget.own_monthly_usd,
-      gsc_days: 0, gsc_rows: 0, ga4_days: 0, ga4_rows: 0, ga4_user_type_missing: false, candidates: 0, proposals: 0, refused: 0,
+      gsc_days: 0, gsc_rows: 0, ga4_days: 0, ga4_rows: 0, ga4_user_type_missing: false, candidates: 0, proposals: 0, shadow: 0, refused: 0,
       briefs: 0, measured: 0, competitors_checked: 0, competitor_errors: 0, web_searches: 0, google_requests: 0, learnings: 0,
       skipped_budget: null, batch: null,
     }
@@ -158,7 +159,8 @@ class Run {
     const r = await this.seo.propose({ ...p, run_id: this.runId })
     if (r.ok) {
       if (!r.duplicate) {this.counts.proposals++}
-      this.log(`  ${r.duplicate ? 'already proposed' : 'proposed'}: tier ${p.tier} ${p.kind} ${p.path ?? ''} ${p.title}`)
+      if (r.shadow && !r.duplicate) {this.counts.shadow++}
+      this.log(`  ${r.duplicate ? 'already proposed' : r.shadow ? 'shadow' : 'proposed'}: tier ${p.tier} ${p.kind} ${p.path ?? ''} ${p.title}`)
       return true
     }
     this.counts.refused++
@@ -511,6 +513,7 @@ class Run {
       ...ga4Lines,
       '',
       `Findings: ${byType('striking')} striking distance, ${byType('low_ctr')} low CTR, ${byType('cannibal')} split queries, ${byType('decay')} decaying pages.`,
+      ...(this.ctx.mode === 'shadow' ? [`Shadow mode: proposals and briefs are saved on SEO, Shadow for scoring (${this.counts.shadow} this run); nothing reaches Approvals or the site.`] : []),
       `This run: ${this.counts.proposals} proposal(s) added, ${this.counts.refused} refused or dropped, ${this.counts.measured} change(s) measured.`,
       `Waiting in Approvals: ${this.ctx.pending.length + this.counts.proposals}.`,
       `Spend: SEO agent $${(this.ctx.used.seo_spent_usd + (this.model?.cost() ?? 0)).toFixed(2)} of $${this.cfg.budget.own_monthly_usd} this month; all agents ${Math.round(this.ctx.used.shared.pct)}% of $${this.ctx.used.shared.budget_usd}.`,

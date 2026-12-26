@@ -275,5 +275,27 @@ await check('measurement: first landing page paths and the v4.1 verdicts', async
   assert.equal(m.measureDueAfterDays(2), 59)
 })
 
+await check('shadow mode: the go-live gate (1 week, Monday + Thursday run, 5 scored, 80% good, no pricing / invented fact, rollback test)', async () => {
+  const sh = await import(tsUrl('src/lib/seo/shadow.ts'))
+  const now = new Date('2027-01-10T12:00:00Z')
+  const startedAt = '2027-01-02T00:00:00Z'
+  const runs = [{ mode: 'measure', status: 'success', started_at: '2027-01-04T01:00:00Z' }, { mode: 'plan', status: 'partial', started_at: '2027-01-07T01:00:00Z' }]
+  const good = (n) => Array.from({ length: n }, () => ({ verdict: 'good', flags: [] }))
+  const ok = { startedAt, now, runs, scores: [...good(4), { verdict: 'bad', flags: ['weak_value'] }], rollbackTestPassedAt: '2027-01-09T10:00:00Z' }
+  assert.equal(sh.shadowGate(ok).ok, true)
+  const failing = (over) => sh.shadowGate({ ...ok, ...over }).checks.filter((x) => !x.ok).map((x) => x.key)
+  assert.deepEqual(failing({ now: new Date('2027-01-08T00:00:00Z') }), ['week'])
+  assert.deepEqual(failing({ runs: runs.slice(0, 1) }), ['thursday'])
+  assert.deepEqual(failing({ runs: [{ ...runs[0], status: 'failed' }, runs[1]] }), ['monday'])
+  assert.deepEqual(failing({ scores: good(4) }), ['scored'])
+  assert.deepEqual(failing({ scores: [...good(3), { verdict: 'bad', flags: [] }, { verdict: 'bad', flags: [] }] }), ['good_share'])
+  assert.deepEqual(failing({ scores: [...good(9), { verdict: 'bad', flags: ['invented_fact'] }] }), ['blocking'])
+  assert.deepEqual(failing({ rollbackTestPassedAt: null }), ['rollback_test'])
+  assert.deepEqual(failing({ runs: [{ ...runs[0], started_at: '2026-12-30T00:00:00Z' }, runs[1]] }), ['monday']) // before shadow started
+  assert.equal(sh.parseSeoMode('live'), 'live')
+  assert.equal(sh.parseSeoMode('anything'), 'shadow')
+  assert.equal(sh.parseSeoMode(null), 'shadow')
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

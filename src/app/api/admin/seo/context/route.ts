@@ -6,6 +6,7 @@ import { monthToDateCost, utcMonthStart } from '@/lib/outreach/agent-runs'
 import { loadCreatorCounts } from '@/lib/seo/creator-counts'
 import { scoredDownKinds } from '@/lib/seo/measure'
 import { loadKindScores, signupsByLanding } from '@/lib/seo/measure-server'
+import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import * as limits from '@/lib/seo/limits'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
 import { getSeoCaller, isSeoAgent, loadActiveSeed, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest) {
     const cooldownStart = new Date(now.getTime() - limits.PAGE_COOLDOWN_DAYS * DAY)
 
     const seed = await loadActiveSeed(supabase)
+    const modeState = await loadSeoModeState(supabase, version)
     const [keywords, competitors, posts, overrides, recentChanges, proposals7d, pending, rejected, briefs7d, runs, gscLast] = await Promise.all([
       supabase.from('seo_keywords').select('id, keyword, cluster, audience, country, priority, gsc_position, gsc_impressions, gsc_clicks, gsc_page').eq('active', true).order('priority').limit(1000),
       supabase.from('seo_competitors').select('id, name, domain, why, watch, sitemap_url, rss_url, last_checked_at, last_error').eq('active', true).limit(100),
@@ -105,6 +107,8 @@ export async function GET(request: NextRequest) {
     const webSearches = runs.reduce((s, r) => s + (Number(r.counts?.web_searches) || 0), 0)
 
     return NextResponse.json({
+      // shadow (schema 4): proposals and briefs are saved for scoring, never sent to Approvals.
+      mode: modeState.mode,
       seed: seed ? { id: seed.id, version: seed.version, activated_at: seed.activated_at ?? seed.created_at, stale: limits.seedIsStale(seed.activated_at ?? seed.created_at, now) } : null,
       limits: {
         tier1_per_week: limits.TIER1_PER_WEEK,

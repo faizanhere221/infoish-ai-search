@@ -5,7 +5,7 @@ import type { BriefInput, DueChange, DueMeasurement, ProposalInput, SeedResponse
 // seo:ingest, seo:propose). Runs, approvals and learnings go through the
 // outreach section with the same key (AdminApi).
 
-export type PostResult = { ok: true; duplicate: boolean; id: string | null } | { ok: false; status: number; error: string; code: string | null }
+export type PostResult = { ok: true; duplicate: boolean; shadow: boolean; id: string | null } | { ok: false; status: number; error: string; code: string | null }
 
 export class SeoApi {
   private api: AdminApi
@@ -46,8 +46,8 @@ export class SeoApi {
 
   private async post(path: string, body: unknown, id: (r: unknown) => string | null): Promise<PostResult> {
     try {
-      const r = await this.api.request<{ duplicate?: boolean }>('POST', path, body)
-      return { ok: true, duplicate: !!r.duplicate, id: id(r) }
+      const r = await this.api.request<{ duplicate?: boolean; shadow?: boolean }>('POST', path, body)
+      return { ok: true, duplicate: !!r.duplicate, shadow: !!r.shadow, id: id(r) }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 400 || err.status === 409)) {
         const b = (err.body ?? {}) as { error?: string; code?: string }
