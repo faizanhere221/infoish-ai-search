@@ -113,8 +113,14 @@ export interface Usage {
 export class AdminApi {
   private base: string
 
-  constructor(baseUrl: string, private key: string) {
-    this.base = baseUrl.replace(/\/+$/, '') + '/api/admin/outreach'
+  constructor(baseUrl: string, private key: string, section: 'outreach' | 'seo' = 'outreach') {
+    this.base = baseUrl.replace(/\/+$/, '') + `/api/admin/${section}`
+  }
+
+  // Any route of the section (Agent 2 builds one with section 'seo' for
+  // /api/admin/seo/*; agents/seo/api.ts types its routes). Same key, same checks.
+  request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+    return this.call<T>(method, path, body)
   }
 
   private async call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {

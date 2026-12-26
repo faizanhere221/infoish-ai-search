@@ -1,4 +1,5 @@
-# Agent runner image for Railway (two services: agents/railway.json, agents/railway.briefing.json).
+# Agent runner image for Railway (three services: agents/railway.json,
+# agents/railway.briefing.json, agents/railway.seo.json).
 # Build context: the repo root, so docs/playbook.md and docs/agent-admin-map.md
 # are inside the image (every run reads them).
 FROM node:22-alpine
@@ -7,8 +8,10 @@ COPY agents/package.json agents/package-lock.json ./agents/
 RUN cd agents && npm ci
 COPY agents ./agents
 COPY docs/playbook.md docs/agent-admin-map.md ./docs/
-# Pure rules shared with the app (rate formats, country merge): no imports.
+# Pure rules shared with the app (rate formats, country merge; SEO limits,
+# Tier 1 value rules, measurement): no imports beyond each other.
 COPY src/lib/outreach/database.ts ./src/lib/outreach/database.ts
+COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts ./src/lib/seo/
 WORKDIR /app/agents
 # Default command (Agent 5). Each Railway service sets its own start command and cron.
 CMD ["npm", "run", "outreach"]

@@ -1,0 +1,171 @@
+// Agent 2 pure checks: npm run seo:check (no network, no model, no writes).
+import assert from 'node:assert/strict'
+import { checkTier1Values } from '../../src/lib/seo/values.ts'
+import { measureOutcome, measureWindows } from '../../src/lib/seo/measure.ts'
+import { seoConfigSchema } from '../lib/config.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parse } from 'yaml'
+import { AGENTS_DIR } from '../lib/env.ts'
+import {
+  budgetGate, contentLikeUrl, daysToPull, detectCandidates, expectedCtr, extractMeta, isTechTrend, isoWeek, karachiWeekday,
+  parseFeed, parseSitemap, parseTrends, pathFromUrl, pickMode, robotsAllows, robotsSitemaps, tier1KindsFor, totals, webSearchesLeft,
+  type GscRow,
+} from './rules.ts'
+import { verifiedFor } from './types.ts'
+
+let passed = 0
+function check(name: string, fn: () => void) {
+  fn()
+  passed++
+  console.log(`PASS  ${name}`)
+}
+
+const SITE = 'https://infoishai.com'
+
+check('config.yaml parses and stays inside the hard limits', () => {
+  const cfg = seoConfigSchema.parse(parse(readFileSync(join(AGENTS_DIR, 'seo', 'config.yaml'), 'utf8')))
+  assert.ok(cfg.budget.own_monthly_usd <= 8)
+  assert.ok(cfg.budget.pause_at_pct <= 90)
+  assert.ok(cfg.web_search.per_run <= 20)
+  // A config asking for more is refused, not clamped silently.
+  assert.equal(seoConfigSchema.safeParse({ ...cfg, budget: { ...cfg.budget, own_monthly_usd: 20 } }).success, false)
+  assert.equal(seoConfigSchema.safeParse({ ...cfg, web_search: { per_run: 50 } }).success, false)
+})
+
+check('schedule: Monday measure, Thursday plan, Karachi time', () => {
+  assert.equal(karachiWeekday(new Date('2026-12-27T20:00:00Z')), 1) // Sunday 20:00 UTC = Monday 01:00 PKT
+  assert.equal(pickMode(new Date('2026-12-28T01:00:00Z'), {}), 'measure')
+  assert.equal(pickMode(new Date('2026-12-31T01:00:00Z'), {}), 'plan')
+  assert.equal(pickMode(new Date('2026-12-29T01:00:00Z'), {}), null)
+  assert.equal(pickMode(new Date('2026-12-29T01:00:00Z'), { plan: true }), 'plan')
+  assert.equal(isoWeek(new Date('2026-12-28T00:00:00Z')), '2026-W53')
+  assert.equal(isoWeek(new Date('2027-01-04T00:00:00Z')), '2027-W01')
+})
+
+check('days to pull: backfill, then from the last day minus repull, never past the lag', () => {
+  const now = new Date('2026-12-26T06:00:00Z')
+  const first = daysToPull(null, now, { lagDays: 3, firstRunDays: 90, repullDays: 2, maxDays: 95 })
+  assert.equal(first.length, 90)
+  assert.equal(first[first.length - 1], '2026-12-23')
+  const next = daysToPull('2026-12-20', now, { lagDays: 3, firstRunDays: 90, repullDays: 2, maxDays: 95 })
+  assert.deepEqual(next, ['2026-12-19', '2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23'])
+  assert.deepEqual(daysToPull('2026-12-23', now, { lagDays: 3, firstRunDays: 90, repullDays: 0, maxDays: 95 }), [])
+})
+
+check('budget: shared pause at 90%, own cap $8, web searches never past 20 a month', () => {
+  assert.equal(budgetGate({ sharedPct: 89, pauseAtPct: 90, seoSpentUsd: 1, runCostUsd: 0.5, ownCapUsd: 8 }).ok, true)
+  assert.equal(budgetGate({ sharedPct: 90, pauseAtPct: 90, seoSpentUsd: 0, runCostUsd: 0, ownCapUsd: 8 }).ok, false)
+  assert.equal(budgetGate({ sharedPct: 10, pauseAtPct: 90, seoSpentUsd: 7.6, runCostUsd: 0.4, ownCapUsd: 8 }).ok, false)
+  assert.equal(webSearchesLeft(0, 20, 5), 5)
+  assert.equal(webSearchesLeft(18, 20, 5), 2)
+  assert.equal(webSearchesLeft(25, 20, 5), 0)
+})
+
+check('paths from GSC URLs', () => {
+  assert.equal(pathFromUrl('https://infoishai.com/', SITE), '/')
+  assert.equal(pathFromUrl('https://www.infoishai.com/blog/x/?utm=1#a', SITE), '/blog/x')
+  assert.equal(pathFromUrl('https://other.com/blog/x', SITE), null)
+})
+
+const row = (query: string, page: string, clicks: number, impressions: number, position: number): GscRow =>
+  ({ query, page: `${SITE}${page}`, clicks, impressions, ctr: impressions ? clicks / impressions : 0, position })
+
+check('detection: striking distance, low CTR, split queries, decay; only allowed paths', () => {
+  const cur = [
+    row('tech influencers usa', '/influencers/usa', 4, 400, 8.2),
+    row('b2b influencer marketing', '/blog/a', 1, 600, 3.1),
+    row('saas creators', '/blog/a', 5, 100, 4),
+    row('saas creators', '/blog/b', 3, 80, 6),
+    row('not ours', '/admin/x', 0, 900, 9),
+  ]
+  const prev = [row('old', '/blog/c', 60, 900, 5)]
+  const allowed = (p: string) => p.startsWith('/blog/') || p.startsWith('/influencers/')
+  const c = detectCandidates(cur, prev, { siteUrl: SITE, minImpressions: 30, decayShare: 0.3, decayMinClicks: 20, maxCandidates: 40, allowed })
+  const types = (t: string) => c.filter((x) => x.type === t).map((x) => x.path)
+  assert.ok(types('striking').includes('/influencers/usa'))
+  assert.ok(types('low_ctr').includes('/blog/a'))
+  assert.deepEqual(types('cannibal'), ['/blog/b'])
+  assert.deepEqual(types('decay'), ['/blog/c'])
+  assert.ok(!c.some((x) => x.path === '/admin/x'))
+  assert.deepEqual(c.map((x) => x.id), c.map((_, i) => i + 1))
+  assert.ok(expectedCtr(1) > expectedCtr(10))
+})
+
+check('Tier 1 kinds: FAQ and links only on blog posts', () => {
+  assert.deepEqual(tier1KindsFor('/pricing'), ['title', 'description'])
+  assert.ok(tier1KindsFor('/blog/x').includes('faq'))
+})
+
+check('totals weight position by impressions', () => {
+  assert.deepEqual(totals([{ clicks: 1, impressions: 100, position: 2 }, { clicks: 3, impressions: 300, position: 10 }]), { clicks: 4, impressions: 400, ctr: 0.01, position: 8 })
+})
+
+check('measurement: windows and outcome', () => {
+  const w = measureWindows('2026-11-01T10:00:00Z')
+  assert.deepEqual(w.before, { from: '2026-10-04', to: '2026-10-31' })
+  assert.deepEqual(w.after, { from: '2026-11-02', to: '2026-11-29' })
+  const t = (clicks: number, impressions: number) => ({ clicks, impressions, ctr: impressions ? clicks / impressions : 0, position: 8 })
+  assert.equal(measureOutcome(t(20, 1000), t(30, 1000)).outcome, 'win')
+  assert.equal(measureOutcome(t(30, 1000), t(20, 1000)).outcome, 'loss')
+  assert.equal(measureOutcome(t(20, 1000), t(21, 1000)).outcome, 'neutral')
+  assert.equal(measureOutcome(t(1, 20), t(4, 30)).outcome, 'neutral')
+  assert.equal(measureOutcome(t(3, 1000), t(4, 400)).outcome, 'win') // CTR 0.3% to 1%
+})
+
+check('robots.txt: own group first, longest rule wins, Allow on a tie, wildcards', () => {
+  const txt = [
+    'User-agent: *', 'Disallow: /private', 'Allow: /private/ok', 'Disallow: /*.pdf$',
+    '', 'User-agent: InfoishaiSEOBot', 'Disallow: /blog/drafts', '',
+    'Sitemap: https://x.com/sitemap_index.xml',
+  ].join('\n')
+  const ua = 'InfoishaiSEOBot/1.0 (+https://infoishai.com)'
+  assert.equal(robotsAllows(txt, ua, '/private/x'), true) // our group has no /private rule
+  assert.equal(robotsAllows(txt, ua, '/blog/drafts/a'), false)
+  assert.equal(robotsAllows(txt, 'OtherBot', '/private/x'), false)
+  assert.equal(robotsAllows(txt, 'OtherBot', '/private/ok/y'), true)
+  assert.equal(robotsAllows(txt, 'OtherBot', '/a/file.pdf'), false)
+  assert.equal(robotsAllows(txt, 'OtherBot', '/a/file.pdf?x'), true)
+  assert.equal(robotsAllows(null, ua, '/anything'), true)
+  assert.equal(robotsAllows('User-agent: *\nDisallow: /', ua, '/sitemap.xml'), false)
+  assert.deepEqual(robotsSitemaps(txt), ['https://x.com/sitemap_index.xml'])
+})
+
+check('sitemaps, feeds, trends', () => {
+  const idx = parseSitemap('<sitemapindex><sitemap><loc>https://x.com/post-sitemap.xml</loc></sitemap></sitemapindex>')
+  assert.equal(idx.kind, 'index')
+  const set = parseSitemap('<urlset><url><loc>https://x.com/a</loc><lastmod>2026-12-01</lastmod></url><url><loc>/bad</loc></url></urlset>')
+  assert.deepEqual(set.entries, [{ loc: 'https://x.com/a', lastmod: '2026-12-01' }])
+  assert.equal(parseFeed('<rss><item><title><![CDATA[A &amp; B]]></title><link>https://x.com/p</link></item></rss>')[0].title, 'A & B')
+  assert.equal(parseFeed('<feed><entry><title>T</title><link href="https://x.com/e"/></entry></feed>')[0].url, 'https://x.com/e')
+  const trends = parseTrends('<rss><item><title>openai gpt-6</title><ht:approx_traffic>200K+</ht:approx_traffic></item><item><title>football final</title></item></rss>')
+  const words = ['ai', 'openai', 'gpt']
+  assert.equal(trends.length, 2)
+  assert.equal(isTechTrend(trends[0], words), true)
+  assert.equal(isTechTrend(trends[1], words), false)
+  assert.equal(isTechTrend({ title: 'maine weather', news: [] }, words), false) // "ai" inside a word is not AI
+  assert.equal(contentLikeUrl('https://x.com/blog/tech-creators'), true)
+  assert.equal(contentLikeUrl('https://x.com/tag/ai'), false)
+  assert.equal(contentLikeUrl('https://x.com/'), false)
+})
+
+check('our page meta', () => {
+  const m = extractMeta('<html><head><title>Tech Influencers in the USA | Infoishai</title><meta content="Find &amp; hire" name="description"></head></html>')
+  assert.deepEqual(m, { title: 'Tech Influencers in the USA | Infoishai', description: 'Find & hire' })
+})
+
+check('Tier 1 values the agent sends are checked before the API sees them', () => {
+  assert.equal(checkTier1Values('title', { title: 'Tech influencers in the USA for B2B brands | Infoishai' }).ok, true)
+  assert.equal(checkTier1Values('title', { title: 'You can find tech influencers here | Infoishai' }).ok, false) // banned word
+  assert.equal(checkTier1Values('description', { description: 'Free marketplace for brands and creators, no fees at all, ever.' }).ok, false) // pricing = Tier 3
+})
+
+check('verified creators for a page candidate', () => {
+  const c = { public: 30, verified: 12, by_country: { US: { public: 20, verified: 11 } }, by_niche: { AI: { public: 5, verified: 3 } }, by_country_niche: [{ country: 'US', niche: 'AI', public: 4, verified: 2 }] }
+  assert.equal(verifiedFor(c, 'US', null), 11)
+  assert.equal(verifiedFor(c, 'US', 'AI'), 2)
+  assert.equal(verifiedFor(c, null, 'AI'), 3)
+  assert.equal(verifiedFor(c, 'GB', null), 0)
+})
+
+console.log(`\n${passed} passed`)

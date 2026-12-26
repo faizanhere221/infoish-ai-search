@@ -21,6 +21,7 @@
   "include": [
     "lib/**/*.ts",
     "outreach/**/*.ts",
-    "briefing/**/*.ts"
+    "briefing/**/*.ts",
+    "seo/**/*.ts"
   ]
 }

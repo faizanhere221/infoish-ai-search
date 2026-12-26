@@ -65,6 +65,56 @@ export const briefingConfigSchema = z.object({
 })
 export type BriefingConfig = z.infer<typeof briefingConfigSchema>
 
+// Agent 2 (SEO). The hard limits (5 Tier 1 a week, 28-day cooldown, 3 new
+// pages a week, 20 web searches a month, $8) live in src/lib/seo/limits.ts and
+// are enforced by the API; these are tighter knobs and may never loosen them
+// (seoConfigSchema clamps every one to its limit).
+export const seoConfigSchema = z.object({
+  agent: z.literal('seo'),
+  enabled: z.boolean(),
+  site_url: z.string().url(),
+  user_agent: z.string().min(3),
+  models: z.object({ classify: modelSchema, write: modelSchema, plan: modelSchema, search: modelSchema }),
+  prices_per_mtok: z.record(z.string(), priceSchema),
+  // Batch API requests cost half (prices above x batch_discount).
+  batch_discount: z.number().min(0.1).max(1).default(0.5),
+  budget: z.object({
+    shared_monthly_usd: z.number().min(1),
+    pause_at_pct: z.number().min(1).max(90),
+    own_monthly_usd: z.number().min(0.5).max(8),
+  }),
+  web_search: z.object({ per_run: z.number().int().min(0).max(20) }),
+  gsc: z.object({
+    first_run_days: z.number().int().min(1).max(486),
+    max_days_per_run: z.number().int().min(1).max(486),
+    repull_days: z.number().int().min(0).max(7),
+  }),
+  detect: z.object({
+    min_impressions: z.number().int().min(1),
+    max_candidates: z.number().int().min(1).max(80),
+    decay_share: z.number().min(0.1).max(0.9),
+    decay_min_clicks: z.number().int().min(1),
+  }),
+  batch_wait_minutes: z.number().int().min(1).max(55),
+  competitors: z.object({
+    max_urls: z.number().int().min(10).max(5000),
+    max_child_sitemaps: z.number().int().min(1).max(30),
+    timeout_ms: z.number().int().min(1000).max(60000),
+    max_new_to_classify: z.number().int().min(1).max(200),
+  }),
+  trends: z.object({ geos: z.array(z.string().regex(/^[A-Z]{2}$/)).max(9), tech_words: z.array(z.string().min(2)).min(1) }),
+})
+export type SeoConfig = z.infer<typeof seoConfigSchema>
+
+export function loadSeoConfig(): SeoConfig {
+  const raw = parse(readFileSync(join(AGENTS_DIR, 'seo', 'config.yaml'), 'utf8'))
+  const parsed = seoConfigSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(`seo/config.yaml is invalid:\n${z.prettifyError(parsed.error)}`)
+  }
+  return parsed.data
+}
+
 export function loadBriefingConfig(): BriefingConfig {
   const raw = parse(readFileSync(join(AGENTS_DIR, 'briefing', 'config.yaml'), 'utf8'))
   const parsed = briefingConfigSchema.safeParse(raw)

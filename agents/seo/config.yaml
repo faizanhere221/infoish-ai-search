@@ -1,0 +1,78 @@
+# Agent 2: SEO. It reads Search Console, GA4 and competitors' public
+# sitemaps / RSS, and proposes. It never changes the site: Tier 1 values go
+# live only when an admin approves them in Approvals, and nothing publishes
+# a blog post but Faizan. Hard limits live in src/lib/seo/limits.ts and the
+# API; nothing here can loosen them.
+agent: seo
+enabled: true
+
+# Railway cron (UTC): 0 1 * * 1,4 = Monday and Thursday 06:00 PKT.
+# Monday = measure (npm run seo -- --measure), Thursday = plan (--plan);
+# with neither flag the run picks by the Karachi weekday.
+
+site_url: https://infoishai.com
+# Sent with every competitor / trends fetch; robots.txt rules for this name
+# and for * are both obeyed.
+user_agent: InfoishaiSEOBot/1.0 (+https://infoishai.com)
+
+models:
+  classify:                    # Monday triage and Thursday relevance, Haiku
+    model: claude-haiku-5-5
+    effort: low
+    max_tokens: 6000
+  write:                       # Tier 1 / refresh proposals, Batch API
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 3000
+  plan:                        # Thursday briefs, page candidates, tasks
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 12000
+  search:                      # web search on flagged competitor pages
+    model: claude-sonnet-5-5
+    effort: low
+    max_tokens: 2000
+
+prices_per_mtok:
+  claude-haiku-5-5:
+    input: 0.10
+    output: 0.50
+    cache_write: 0.125
+    cache_read: 0.01
+  claude-sonnet-5-5:
+    input: 2.00
+    output: 10.00
+    cache_write: 2.50
+    cache_read: 0.10
+batch_discount: 0.5
+
+budget:
+  shared_monthly_usd: 50       # the whole agent system (Approvals page)
+  pause_at_pct: 90             # shared spend at or above this: no model calls
+  own_monthly_usd: 8           # this agent's cap (max 8)
+
+web_search:
+  per_run: 5                   # and never past 20 a month in total
+
+gsc:
+  first_run_days: 90           # backfill on the first run
+  max_days_per_run: 95
+  repull_days: 2               # Search Console revises the last days
+
+detect:
+  min_impressions: 30          # positions 5-20 with at least this many (28 days)
+  max_candidates: 40           # sent to Haiku for triage
+  decay_share: 0.3             # clicks down 30% or more, 28 days vs the 28 before
+  decay_min_clicks: 20         # and at least this many clicks before
+
+batch_wait_minutes: 45         # then the next run collects the results
+
+competitors:
+  max_urls: 5000
+  max_child_sitemaps: 10
+  timeout_ms: 15000
+  max_new_to_classify: 80
+
+trends:
+  geos: [US, GB, IN, PK]
+  tech_words: [ai, artificial intelligence, gpt, chatgpt, openai, anthropic, claude, gemini, llm, apple, iphone, google, microsoft, nvidia, samsung, android, windows, tesla, meta, software, app, cyber, hack, crypto, startup, tech, robot, chip, cloud, saas, youtube, tiktok, instagram, linkedin]
