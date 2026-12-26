@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
 import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine } from './render.ts'
+import { decideBriefing, fallbackSubject, slotFromClock } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
 let passed = 0
@@ -183,6 +184,36 @@ check('SEO: one line with clicks and impressions week over week, items waiting, 
   assert.equal(numbers.split('\n').filter((l) => l.startsWith('- SEO')).length, 1)
   assert.ok(!renderBriefing(facts, cfg, { headline: null, notable: [] }).text.includes('- SEO'))
   assert.ok(!/[\u2014\u2013]/.test(text))
+})
+
+
+check('slot: 21:00 main run, 21:15 check from the clock', () => {
+  assert.equal(slotFromClock(new Date('2026-12-12T16:00:30Z')), 'main')
+  assert.equal(slotFromClock(new Date('2026-12-12T16:15:05Z')), 'fallback')
+  assert.equal(slotFromClock(new Date('2026-12-12T09:20:00Z')), 'main')
+})
+
+check('slot: before the handover 21:00 sends, 21:15 only retries a missed send', () => {
+  const off = { handover_on: false, fetch_today: null, briefing_sent_today: false }
+  assert.deepEqual(decideBriefing('main', off), { send: true, fallback: false, reason: 'Daily briefing' })
+  assert.equal(decideBriefing('main', undefined).send, true)
+  assert.equal(decideBriefing('fallback', off).send, true)
+  assert.equal(decideBriefing('fallback', off).fallback, false)
+  assert.equal(decideBriefing('fallback', { ...off, briefing_sent_today: true }).send, false)
+  assert.equal(decideBriefing('fallback', undefined).send, false)
+})
+
+check('slot: after the handover 21:00 is silent, 21:15 sends the fallback unless Cuto fetched', () => {
+  const on = { handover_on: true, fetch_today: null, briefing_sent_today: false }
+  assert.equal(decideBriefing('main', on).send, false)
+  const missed = decideBriefing('fallback', on)
+  assert.ok(missed.send && missed.fallback && missed.reason.includes('not fetched'))
+  const failed = decideBriefing('fallback', { ...on, fetch_today: { at: '2026-12-12T15:50:00Z', ok: false } })
+  assert.ok(failed.send && failed.fallback && failed.reason.includes('failed'))
+  assert.equal(decideBriefing('fallback', { ...on, fetch_today: { at: '2026-12-12T15:50:00Z', ok: true } }).send, false)
+  assert.equal(decideBriefing('fallback', { ...on, briefing_sent_today: true }).send, false)
+  assert.equal(fallbackSubject('[Infoishai] Briefing 12 Dec: 2 replies'), '[Infoishai] Fallback briefing 12 Dec: 2 replies')
+  assert.ok(!/[\u2014\u2013]/.test(missed.reason))
 })
 
 console.log(`\n${passed} passed`)

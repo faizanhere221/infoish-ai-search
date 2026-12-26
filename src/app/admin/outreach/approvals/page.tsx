@@ -48,6 +48,12 @@ export default function ApprovalsPage() {
   }, [status, type, agent, offset, toast])
 
   useEffect(() => { if (me?.is_admin) {void load()} }, [load, me])
+  // Links from Cuto's briefing end in #approval-<id>: scroll to that card once it is on the page.
+  useEffect(() => {
+    const hash = window.location.hash
+    if (!data || !hash.startsWith('#approval-')) {return}
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [data])
 
   if (me && !me.is_admin) {return <p className="text-sm text-slate-400">Only admins review agent work.</p>}
 
@@ -135,7 +141,11 @@ export default function ApprovalsPage() {
         </p>
       ) : (
         <div className="space-y-3">
-          {(data?.approvals ?? []).map((a) => <ApprovalCard key={`${a.id}-${a.status}-${a.apply_error ?? ''}`} item={a} onDecide={decide} />)}
+          {(data?.approvals ?? []).map((a) => (
+            <div key={`${a.id}-${a.status}-${a.apply_error ?? ''}`} id={`approval-${a.id}`} className="scroll-mt-20">
+              <ApprovalCard item={a} onDecide={decide} />
+            </div>
+          ))}
         </div>
       )}
 

@@ -153,9 +153,10 @@ await check('approval rules: only Tier 1, briefs and seeds apply; edits only the
 
 const access = await import(tsUrl('src/lib/agent-access.ts'))
 
-await check('scopes: the writer reads briefs and saves drafts, nothing else', () => {
+await check('scopes: the writer reads briefs, saves drafts and records its runs, nothing else', () => {
   const s = access.DEFAULT_AGENT_SCOPES.writer
-  assert.deepEqual([...s].sort(), ['briefs:draft', 'briefs:read'])
+  assert.deepEqual([...s].sort(), ['briefs:draft', 'briefs:read', 'runs:write'])
+  assert.equal(access.scopeAllows(s, 'POST', '/api/admin/outreach/agent-runs'), true)
   assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/briefs'), true)
   assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/briefs/abc-123'), true)
   assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/briefs/abc-123/draft'), true)
@@ -179,14 +180,15 @@ await check('scopes: the SEO agent proposes and ingests, never applies, publishe
   assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
 })
 
-await check('scopes: the research key reads the active seed and proposes one, nothing else', () => {
+await check('scopes: the research key reads the active seed, proposes one and records its runs, nothing else', () => {
   const s = access.DEFAULT_AGENT_SCOPES.seo_research
-  assert.deepEqual([...s].sort(), ['seo:seed:propose', 'seo:seed:read'])
+  assert.deepEqual([...s].sort(), ['runs:write', 'seo:seed:propose', 'seo:seed:read'])
+  assert.equal(access.scopeAllows(s, 'POST', '/api/admin/outreach/agent-runs'), true)
   assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/seed/active'), true)
   assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/seed/propose'), true)
   for (const [m, p] of [['POST', '/api/admin/seo/seed/active'], ['GET', '/api/admin/seo/seed/propose'], ['GET', '/api/admin/seo/seed'],
     ['GET', '/api/admin/seo/seeds'], ['POST', '/api/admin/seo/seeds'], ['GET', '/api/admin/seo/context'], ['POST', '/api/admin/seo/proposals'],
-    ['PATCH', '/api/admin/outreach/approvals/x'], ['POST', '/api/admin/outreach/approvals'], ['POST', '/api/admin/outreach/agent-runs'],
+    ['PATCH', '/api/admin/outreach/approvals/x'], ['POST', '/api/admin/outreach/approvals'],
     ['POST', '/api/admin/seo/seed/propose/x'], ['GET', '/api/admin/outreach/leads/creators']]) {
     assert.equal(access.scopeAllows(s, m, p), false, `${m} ${p}`)
   }

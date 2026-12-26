@@ -41,7 +41,7 @@ Three services from this repo, all built from `agents/Dockerfile`. **Leave Root 
 | Service | Config file | Start command | Cron (UTC) |
 |---|---|---|---|
 | agent-outreach | `agents/railway.json` | `sh -c "npm run outreach; npm run briefing:alerts"` | `0 1,7,13,19 * * *` (06:00, 12:00, 18:00, 00:00 PKT) |
-| agent-briefing | `agents/railway.briefing.json` | `npm run briefing` | `0 16 * * *` (21:00 PKT) |
+| agent-briefing | `agents/railway.briefing.json` | `npm run briefing` | `0,15 16 * * *` (21:00 and 21:15 PKT, see Cuto handover below) |
 | agent-seo | `agents/railway.seo.json` | `npm run seo` | `0 1 * * 1,4` (Monday and Thursday 06:00 PKT) |
 
 The alerts run straight after each Agent 5 run, in the same job; `;` runs them even when Agent 5 fails. Each script reads only its own key.
@@ -65,7 +65,8 @@ npm run briefing:dry                       # print today's briefing (PKT), send 
 npm run briefing:dry -- --date 2026-12-11  # another day
 npm run briefing:dry -- --no-llm           # no model call ($0)
 npm run briefing:dry -- --retention        # also print the retention job dry run (never emailed)
-npm run briefing                           # send it (Railway cron 0 16 * * * UTC = 21:00 PKT)
+npm run briefing                           # send it (Railway cron 0,15 16 * * * UTC = 21:00 and 21:15 PKT)
+npm run briefing -- --slot fallback        # the 21:15 check instead of the clock (main = 21:00)
 npm run briefing:alerts                    # email new brand replies / opt-outs since the last alerts run
 npm run briefing:check                     # pure tests: recipient lock, section order, alert subjects
 ```
@@ -73,6 +74,8 @@ npm run briefing:check                     # pure tests: recipient lock, section
 Dry runs that call the model are recorded in agent_runs (`counts.dry_run`), so month-to-date cost includes them; they never save a cursor.
 
 Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
+
+Cuto handover: Cuto (agent `cuto`, its own key) fetches its briefing from `/api/admin/outreach/briefing/cuto`, and every fetch is logged. A super admin hands the briefing over on `/admin/outreach/cuto` after 5 matching days in a row; it is never automatic. Before the handover the 21:00 run sends the briefing and the 21:15 run sends it only when 21:00 did not. After it the 21:00 run sends nothing, and the 21:15 run sends the full briefing as a "Fallback briefing" when Cuto has not fetched today's briefing or its fetch failed. That fallback stays for good, and alerts never move (`briefing/slot.ts`, tested by `briefing:check`).
 
 Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The sender's own limit is `email.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.
 

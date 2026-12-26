@@ -2,10 +2,13 @@
 // reads one summary route and records its own runs. It sends email only to
 // BRIEFING_RECIPIENT, from the alerts mailbox, through lib/mailer.ts.
 //
-//   npm run briefing                 send today's briefing (Railway cron 0 16 * * * UTC = 21:00 PKT)
+//   npm run briefing                 today's briefing (Railway cron 0,15 16 * * * UTC = 21:00 and 21:15 PKT;
+//                                    the slot comes from the clock, see slot.ts: after the Cuto handover
+//                                    21:00 sends nothing and 21:15 sends the fallback when Cuto did not fetch)
 //   npm run briefing:dry             print today's briefing, send nothing, record nothing
 //   npm run briefing:alerts          email new brand replies / opt-outs since the last alerts run
 // Options: --date 2026-12-12 (briefing for that PKT day)  --no-llm (no model call)
+//          --slot main|fallback (instead of the clock)
 //          --dry-run with --alerts prints the alerts and keeps the cursor.
 
 import { readFileSync } from 'node:fs'
@@ -17,12 +20,13 @@ import { loadBriefingConfig, type BriefingConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mailer.ts'
 import { fallbackNotable, groupAlerts, renderRetention, type RetentionPreview, noDashes, renderAlert, renderAlertDigest, renderBriefing, type ModelLines } from './render.ts'
+import { decideBriefing, FALLBACK_NOTE, fallbackSubject, slotFromClock, type BriefingSlot } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
-interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null; retention: boolean; youtube: boolean }
+interface Args { dryRun: boolean; alerts: boolean; noLlm: boolean; date: string | null; retention: boolean; youtube: boolean; slot: BriefingSlot | null }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null, retention: false, youtube: false }
+  const a: Args = { dryRun: false, alerts: false, noLlm: false, date: null, retention: false, youtube: false, slot: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     if (k === '--dry-run') {a.dryRun = true}
@@ -30,12 +34,17 @@ function parseArgs(argv: string[]): Args {
     else if (k === '--no-llm') {a.noLlm = true}
     else if (k === '--retention') {a.retention = true}
     else if (k === '--youtube') {a.youtube = true}
-    else if (k === '--date') {
+    else if (k === '--slot') {
+      const v = argv[++i] ?? ''
+      if (v !== 'main' && v !== 'fallback') {throw new Error('--slot is main or fallback')}
+      a.slot = v
+    } else if (k === '--date') {
       const v = argv[++i] ?? ''
       if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) {throw new Error('--date needs a date like 2026-12-12')}
       a.date = v
     } else {throw new Error(`Unknown option ${k}`)}
   }
+  if (a.slot && a.alerts) {throw new Error('--slot is for the briefing, not --alerts')}
   if (a.date && a.alerts) {throw new Error('--date is for the briefing, not --alerts')}
   if (a.retention && !a.dryRun) {throw new Error('--retention is for dry runs (it prints the retention job dry run)')}
   if (a.youtube && !a.retention) {throw new Error('--youtube goes with --retention (the dry run asks the YouTube API, writes nothing)')}
@@ -50,6 +59,9 @@ const linesSchema = z.object({
 })
 
 type Cursor = { alerts_since?: string }
+
+// Thrown when this slot sends nothing: the run still finishes ok and keeps the cursor.
+class SkipBriefing extends Error {}
 
 function readDoc(rel: string): string {
   return readFileSync(join(REPO_DIR, rel), 'utf8')
@@ -106,6 +118,16 @@ async function main() {
     } else {
       const got = await api.briefing<BriefingFacts, RetentionPreview>(args.date ?? karachiToday(), args.retention, args.youtube)
       const facts = got.briefing
+      const slot = args.slot ?? slotFromClock(new Date())
+      const decision = decideBriefing(slot, facts.cuto)
+      counts.slot = slot
+      counts.fallback = decision.fallback
+      console.log(`Slot ${slot}: ${decision.reason}`)
+      if (!decision.send && !args.dryRun) {
+        counts.skipped = decision.reason
+        counts.pending_approvals = facts.approvals.pending
+        throw new SkipBriefing()
+      }
       let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
       if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {
         claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model }, prices_per_mtok: cfg.prices_per_mtok }, system, requireEnv('ANTHROPIC_API_KEY'))
@@ -120,7 +142,11 @@ async function main() {
           console.warn(`Model lines failed, using plain lines: ${err instanceof Error ? err.message : err}`)
         }
       }
-      const { subject, text } = renderBriefing(facts, cfg, lines)
+      const rendered = renderBriefing(facts, cfg, lines)
+      const subject = decision.fallback ? fallbackSubject(rendered.subject) : rendered.subject
+      const text = decision.fallback ? `${FALLBACK_NOTE}
+
+${rendered.text}` : rendered.text
       if (args.dryRun || !mailer) {
         console.log(`To: ${process.env.BRIEFING_RECIPIENT || '(BRIEFING_RECIPIENT not set)'}\nFrom: ${cfg.email.from}\nSubject: ${subject}\n\n${text}`)
         if (args.retention) {console.log(renderRetention(facts, got.retention))}
@@ -133,7 +159,7 @@ async function main() {
       counts.pending_approvals = facts.approvals.pending
     }
   } catch (err) {
-    fatal = err instanceof Error ? err.message : String(err)
+    if (!(err instanceof SkipBriefing)) {fatal = err instanceof Error ? err.message : String(err)}
   } finally {
     mailer?.close()
   }

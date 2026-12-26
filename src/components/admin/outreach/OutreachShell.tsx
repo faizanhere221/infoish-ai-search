@@ -17,6 +17,7 @@ const TABS = [
   { href: '/admin/outreach/mailboxes', label: 'Mailboxes' },
   { href: '/admin/outreach/dnc', label: 'Do not contact' },
   { href: '/admin/outreach/approvals', label: 'Approvals', adminOnly: true },
+  { href: '/admin/outreach/cuto', label: 'Cuto', adminOnly: true },
   { href: '/admin/outreach/team', label: 'Team', adminOnly: true },
 ]
 

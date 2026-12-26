@@ -100,6 +100,14 @@ export interface BriefingFacts {
   retention?: RetentionFacts
   // Agent 2 (seo_agent_migration.sql); absent before it.
   seo?: SeoBriefingFacts
+  // Cuto's briefing handover; absent when it could not be read.
+  cuto?: CutoFacts
+}
+
+export interface CutoFacts {
+  handover_on: boolean // a super admin handed the daily briefing to Cuto
+  fetch_today: { at: string; ok: boolean } | null // Cuto's fetch of this day's briefing (a good one wins)
+  briefing_sent_today: boolean // the Railway briefing already emailed a full briefing this day
 }
 
 // The SEO line: Search Console clicks / impressions for the 7 days ending
@@ -261,9 +269,9 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).gte('created_at', s).lt('created_at', e)),
     headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).gte('created_at', s).lt('created_at', e)),
     supabase.from('outreach_creator_db').select('lead_id').is('removed_at', null).gte('added_at', s).lt('added_at', e).limit(1000),
-    supabase.from('agent_runs').select('agent, started_at, finished_at, status, error, counts, cost_usd')
+    supabase.from('agent_runs').select('agent, started_at, finished_at, status, error, counts, cost_usd').neq('agent', 'cuto')
       .gte('started_at', new Date(now.getTime() - 24 * 3_600_000).toISOString()).order('started_at', { ascending: false }).limit(200),
-    supabase.from('agent_runs').select('agent, started_at').is('counts->>dry_run', null).order('started_at', { ascending: false }).limit(500),
+    supabase.from('agent_runs').select('agent, started_at').is('counts->>dry_run', null).neq('agent', 'cuto').order('started_at', { ascending: false }).limit(500),
     headCount(supabase.from('outreach_creators').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).eq('follow_up_date', addDays(date, 1))),
     headCount(supabase.from('outreach_brands').select('lead_id', { count: 'exact', head: true }).is('deleted_at', null).eq('follow_up_date', addDays(date, 1))),
     monthToDateCost(supabase, now),
@@ -338,7 +346,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
-  const seo = await loadSeoFacts(supabase, now)
+  const [seo, cuto] = await Promise.all([loadSeoFacts(supabase, now), loadCutoFacts(supabase, date)])
 
   return {
     date,
@@ -387,6 +395,39 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     briefing_emails_today: briefingEmailsToday,
     ...(retention ? { retention } : {}),
     ...(seo ? { seo } : {}),
+    ...(cuto ? { cuto } : {}),
+  }
+}
+
+// Cuto's fetch of this day's briefing (agent_runs, counts.kind briefing_fetch)
+// and the handover switch: the Railway briefing's 21:15 fallback reads them.
+// Never breaks the briefing: on any error it is left out, and the runner then
+// sends the full briefing as before the handover.
+async function loadCutoFacts(supabase: Supabase, date: string): Promise<CutoFacts | undefined> {
+  try {
+    const from = karachiDayStart(date).toISOString()
+    const to = karachiDayStart(addDays(date, 1)).toISOString()
+    const [handover, fetches, sent] = await Promise.all([
+      supabase.from('outreach_settings').select('value').eq('key', 'briefing_handover').maybeSingle(),
+      supabase.from('agent_runs').select('status, started_at').eq('agent', 'cuto').eq('counts->>kind', 'briefing_fetch')
+        .eq('counts->>briefing_date', date).order('started_at', { ascending: false }).limit(50),
+      supabase.from('agent_runs').select('counts').eq('agent', 'briefing').eq('counts->>mode', 'briefing')
+        .gte('started_at', from).lt('started_at', to).limit(100),
+    ])
+    if (handover.error) {throw handover.error}
+    if (fetches.error) {throw fetches.error}
+    if (sent.error) {throw sent.error}
+    const rows = fetches.data ?? []
+    const ok = rows.find((r) => r.status === 'ok')
+    const last = ok ?? rows[0]
+    return {
+      handover_on: (handover.data?.value as { on?: unknown } | null)?.on === true,
+      fetch_today: last ? { at: last.started_at as string, ok: last.status === 'ok' } : null,
+      briefing_sent_today: (sent.data ?? []).some((r) => (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0) > 0),
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadCutoFacts' })
+    return undefined
   }
 }
 

@@ -7,7 +7,7 @@
   },
   "deploy": {
     "startCommand": "npm run briefing",
-    "cronSchedule": "0 16 * * *",
+    "cronSchedule": "0,15 16 * * *",
     "restartPolicyType": "NEVER"
   }
 }

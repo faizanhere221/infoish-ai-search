@@ -3421,6 +3421,111 @@ async function teamPromotionHttpChecks() {
   }
 }
 
+// ─── Cuto: the daily briefing it takes over from Agent 7 (pure) ──────────────
+
+async function cutoChecks() {
+  console.log('\nCuto briefing checks (pure)\n')
+  const c = await import(tsUrl('src/lib/outreach/cuto-rules.ts'))
+  const ak = await import(tsUrl('src/lib/agent-access.ts'))
+  const O = '/api/admin/outreach'
+
+  await check('cuto scopes: its briefing and report only; the briefing key never reaches them', () => {
+    const cuto = ak.DEFAULT_AGENT_SCOPES.cuto
+    for (const [m, p] of [['GET', O + '/briefing/cuto'], ['POST', O + '/briefing/cuto/report'], ['POST', O + '/agent-runs']]) {
+      assert.ok(ak.scopeAllows(cuto, m, p), m + ' ' + p)
+    }
+    for (const [m, p] of [['GET', O + '/briefing'], ['GET', O + '/briefing/alerts'], ['GET', O + '/briefing/cuto/status'],
+      ['POST', O + '/briefing/handover'], ['POST', O + '/briefing/cuto'], ['GET', O + '/leads/creators'], ['POST', O + '/approvals'],
+      ['GET', O + '/briefing/cuto/../../team']]) {
+      assert.ok(!ak.scopeAllows(cuto, m, p), m + ' ' + p)
+    }
+    const briefing = ak.DEFAULT_AGENT_SCOPES.briefing
+    assert.ok(!ak.scopeAllows(briefing, 'GET', O + '/briefing/cuto'))
+    assert.ok(!ak.scopeAllows(briefing, 'POST', O + '/briefing/cuto/report'))
+    assert.ok(ak.DEFAULT_AGENT_SCOPES.writer.includes('runs:write'))
+    assert.ok(ak.DEFAULT_AGENT_SCOPES.seo_research.includes('runs:write'))
+  })
+
+  await check('cuto: no email addresses or phone numbers; dates and amounts stay', () => {
+    assert.equal(c.scrubPersonal('Write to sara@brand.io or +44 20 7946 0958 today'), 'Write to [email] or [phone] today')
+    assert.equal(c.scrubPersonal('Call 03001234567'), 'Call [phone]')
+    assert.equal(c.scrubPersonal('Posting 2026-12-12 at 18:30, budget 1500 USD'), 'Posting 2026-12-12 at 18:30, budget 1500 USD')
+    assert.equal(c.safeName('sara@brand.io'), null)
+    assert.equal(c.safeName('Sara Khan'), 'Sara Khan')
+    assert.equal(c.safeName('Sara Khan'), 'Sara Khan', 'no regex state between calls')
+  })
+
+  await check('cuto: priority score puts opt-outs, then urgent, then value and deadlines first', () => {
+    const now = new Date('2026-12-12T12:00:00Z')
+    const at = '2026-12-12T11:00:00Z'
+    const optOut = c.priorityScore({ priority: 'opt_out', created_at: at }, now)
+    const urgent = c.priorityScore({ priority: 'urgent', created_at: at }, now)
+    const normal = c.priorityScore({ priority: 'normal', created_at: at }, now)
+    const valued = c.priorityScore({ priority: 'normal', created_at: at, value_usd: 5000 }, now)
+    const due = c.priorityScore({ priority: 'normal', created_at: at, deadline: '2026-12-12T20:00:00Z' }, now)
+    assert.ok(optOut > urgent && urgent > normal, `${optOut} ${urgent} ${normal}`)
+    assert.ok(valued > normal && due > normal)
+    assert.ok(c.priorityScore({ priority: 'urgent', created_at: '2026-01-01T00:00:00Z', value_usd: 1e9, deadline: at }, now) <= 200)
+    assert.ok(c.estMinutes('reply') > 0 && c.estMinutes('no_such_type') === 3)
+  })
+
+  await check('cuto: tomorrow lists the planned runs of that Karachi day, SEO only on Monday / Thursday', () => {
+    const mon = c.plannedRuns('2026-12-14') // Monday
+    assert.ok(mon.some((r) => r.agent === 'seo' && r.what.includes('Monday')))
+    assert.ok(mon.some((r) => r.agent === 'briefing' && r.at === '2026-12-14T16:15:00.000Z'))
+    assert.equal(mon.filter((r) => r.agent === 'outreach').length, 4)
+    assert.ok(!c.plannedRuns('2026-12-15').some((r) => r.agent === 'seo'))
+    assert.deepEqual(mon.map((r) => r.at), [...mon.map((r) => r.at)].sort())
+  })
+
+  const digest = {
+    briefing_date: '2026-12-12', generated_at: '2026-12-12T15:30:00Z', top_ids: ['a1', 'a2', 'a3'], decision_total: 7,
+    numbers: { decisions_pending: 7, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d_pct: 12.5 },
+    due_deals: ['B-0001'], urgent_notable: ['B-0002'], high_problems: ['mailbox:ali'],
+  }
+  const good = {
+    briefing_date: '2026-12-12', delivered_at: '2026-12-12T15:45:00Z', decisions_top: ['a1', 'a2', 'a3'], decision_count: 7,
+    numbers: { decisions_pending: 7, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d_pct: 12.5 },
+    deals: ['B-0001'], notable: ['B-0002'], problems: ['mailbox:ali'], stale_flagged: false,
+  }
+  const fetched = '2026-12-12T15:30:00Z'
+  const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
+
+  await check('cuto comparison: a faithful briefing passes all five checks', () => {
+    const r = c.compareCutoBriefing(digest, good, fetched)
+    assert.ok(r.pass, JSON.stringify(r.checks))
+    assert.deepEqual(r.checks.map((x) => x.key), ['accuracy', 'omissions', 'ranking', 'stale_data', 'delivery'])
+  })
+
+  await check('cuto comparison: each kind of mistake fails its own check', () => {
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, numbers: { ...good.numbers, sent_today: 41 } }, fetched)), ['accuracy'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decision_count: 5 }, fetched)), ['accuracy'])
+    const noOpt = { ...good.numbers }; delete noOpt.opt_outs_today
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, numbers: noOpt }, fetched)), ['omissions'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, deals: [] }, fetched)), ['omissions'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, problems: [] }, fetched)), ['omissions'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a2', 'a1', 'a3'] }, fetched)), ['ranking'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a1', 'a2', 'a9'] }, fetched)).sort(), ['omissions', 'ranking'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, delivered_at: '2026-12-12T16:20:00Z' }, fetched)), ['delivery'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, stale_flagged: true }, fetched)), ['stale_data'])
+  })
+
+  await check('cuto comparison: old data must be flagged as stale', () => {
+    const old = '2026-12-12T11:00:00Z' // fetched 4 h 45 min before delivery
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, good, old)), ['stale_data'])
+    assert.ok(c.compareCutoBriefing(digest, { ...good, stale_flagged: true }, old).pass)
+  })
+
+  await check('cuto streak: matching days in a row, today skipped until reported, a miss resets it', () => {
+    const days = (list) => list.map(([date, pass]) => ({ date, pass }))
+    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-10', true], ['2026-12-09', true]]), '2026-12-12'), 3)
+    assert.equal(c.cutoStreak(days([['2026-12-12', true], ['2026-12-11', true]]), '2026-12-12'), 2)
+    assert.equal(c.cutoStreak(days([['2026-12-12', false], ['2026-12-11', true]]), '2026-12-12'), 0)
+    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-09', true]]), '2026-12-12'), 1, 'a day with no report breaks it')
+    assert.equal(c.CUTO_STREAK_NEEDED, 5)
+  })
+}
+
 // ─── Agents: keys, scopes, approvals (outreach_agents_migration.sql) ─────────
 
 async function agentChecks() {
@@ -4414,6 +4519,7 @@ await assignmentChecks()
 await importBatchChecks()
 await partnerChecks()
 await agentChecks()
+await cutoChecks()
 await youtubeRefreshChecks()
 await brandContactsChecks()
 const args = process.argv.slice(2)

@@ -124,6 +124,9 @@ const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
 const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
 const SEO_RESEARCH_AGENT_KEY = getEnv('SEO_RESEARCH_AGENT_KEY')
+// CUTO_AGENT_KEY: Cuto's key (cuto:briefing + runs:write). Read-only checks:
+// a bad date and an invalid report body answer 400 before anything is logged.
+const CUTO_AGENT_KEY = getEnv('CUTO_AGENT_KEY')
 
 const required = { BRAND_A_TOKEN, CREATOR_A_TOKEN, CREATOR_B_TOKEN, CONVERSATION_ID, PRIVATE_CAMPAIGN_ID }
 const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k)
@@ -1368,7 +1371,6 @@ async function main() {
       ['POST', '/api/admin/seo/drafts/x/publish'],
       ['PATCH', '/api/admin/outreach/approvals/x'],
       ['POST', '/api/admin/outreach/approvals'],
-      ['POST', '/api/admin/outreach/agent-runs'],
       ['GET', '/api/admin/outreach/leads/creators?limit=1'],
       ['GET', '/api/admin/users?limit=1'],
     ]
@@ -1380,6 +1382,39 @@ async function main() {
     }
   } else {
     skip('Research key checks', 'SEO_RESEARCH_AGENT_KEY not set')
+  }
+
+  if (CUTO_AGENT_KEY) {
+    // A bad date is refused before the fetch is built or logged: no agent_runs row.
+    await check('Cuto key reaches GET /api/admin/outreach/briefing/cuto (400 on a bad date, nothing logged)', async () => {
+      const res = await request('/api/admin/outreach/briefing/cuto?date=bad', { headers: keyHeaders(CUTO_AGENT_KEY) })
+      return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
+    await check('Cuto key reaches POST /api/admin/outreach/briefing/cuto/report (400 on an invalid body, nothing saved)', async () => {
+      const res = await request('/api/admin/outreach/briefing/cuto/report', { method: 'POST', headers: keyHeaders(CUTO_AGENT_KEY), body: '{}' })
+      return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
+    const refused = [
+      ['GET', '/api/admin/outreach/briefing'],
+      ['GET', '/api/admin/outreach/briefing/alerts'],
+      ['GET', '/api/admin/outreach/briefing/cuto/status'],
+      ['POST', '/api/admin/outreach/briefing/handover'],
+      ['GET', '/api/admin/outreach/approvals'],
+      ['POST', '/api/admin/outreach/approvals'],
+      ['PATCH', '/api/admin/outreach/approvals/x'],
+      ['GET', '/api/admin/outreach/leads/creators?limit=1'],
+      ['GET', '/api/admin/outreach/team'],
+      ['GET', '/api/admin/seo/context'],
+      ['GET', '/api/admin/users?limit=1'],
+    ]
+    for (const [method, urlPath] of refused) {
+      await check(`Cuto key gets 403 on ${method} ${urlPath.split('?')[0]}`, async () => {
+        const res = await request(urlPath, { method, headers: keyHeaders(CUTO_AGENT_KEY), body: method === 'GET' ? undefined : '{}' })
+        return { pass: res.status === 403, detail: `status ${res.status}` }
+      })
+    }
+  } else {
+    skip('Cuto key checks', 'CUTO_AGENT_KEY not set')
   }
 
   await check('Creator token gets 403 on /api/admin/outreach/*', async () => {

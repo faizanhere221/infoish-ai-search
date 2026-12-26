@@ -21,7 +21,9 @@ export const AGENT_KEY_PREFIX = 'iak_'
 // only reads approved briefs and saves drafts (pending review); it never publishes.
 // seo_research: the twice-monthly research handoff. It reads the active seed
 // and proposes a new one (a rule_change approval); it never activates a seed.
-export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research'] as const
+// cuto: the assistant that takes over Agent 7's daily briefing. It reads one
+// briefing and reports what it delivered; it never writes CRM data.
+export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research', 'cuto'] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
 export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
 
@@ -92,6 +94,13 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     rules: [
       { method: 'GET', path: new RegExp(`^${O}/briefing$`) },
       { method: 'GET', path: new RegExp(`^${O}/briefing/alerts$`) },
+    ],
+  },
+  'cuto:briefing': {
+    label: "Read Cuto's daily briefing and report what it delivered",
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/briefing/cuto$`) },
+      { method: 'POST', path: new RegExp(`^${O}/briefing/cuto/report$`) },
     ],
   },
   'approvals:write': {
@@ -177,8 +186,11 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // Agent 2 reads its seed, saves the data it pulls and proposes; it never
   // applies a change or publishes (people do that in Approvals / Drafts).
   seo: ['seo:read', 'seo:ingest', 'seo:propose', 'approvals:read', 'approvals:write', 'runs:write', 'learnings:write'],
-  writer: ['briefs:read', 'briefs:draft'],
-  seo_research: ['seo:seed:read', 'seo:seed:propose'],
+  writer: ['briefs:read', 'briefs:draft', 'runs:write'],
+  seo_research: ['seo:seed:read', 'seo:seed:propose', 'runs:write'],
+  // Cuto: its briefing and the report on it; every fetch is logged by the
+  // briefing route itself, runs:write is for its other runs.
+  cuto: ['cuto:briefing', 'runs:write'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {

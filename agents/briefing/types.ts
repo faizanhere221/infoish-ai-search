@@ -70,6 +70,12 @@ export interface BriefingFacts {
     drafts_waiting: number
     seed: { version: number; age_days: number; stale: boolean } | null
   }
+  // Cuto's briefing handover; absent when the app could not read it.
+  cuto?: {
+    handover_on: boolean
+    fetch_today: { at: string; ok: boolean } | null
+    briefing_sent_today: boolean
+  }
 }
 
 export interface BriefingAlert {
