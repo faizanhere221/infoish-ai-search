@@ -5,12 +5,45 @@ import { captureError } from '@/lib/error-tracking'
 import { BRIEFS_PER_RUN } from '@/lib/seo/limits'
 import { staticBlogSlugs } from '@/lib/seo/static-pages'
 import { isInternalPath, textProblems } from '@/lib/seo/values'
-import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, seoAgentOnly, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, WRITABLE_BRIEF_STATUSES, seoAgentOnly, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
 
 const DAY = 86_400_000
+
+const BRIEF_COLUMNS = 'id, slug, title, keyword, audience, country, angle, outline, sources, facts, internal_links, status, created_at, approved_at, drafted_at, published_at'
+
+// GET /api/admin/seo/briefs
+//   writer (scope briefs:read): approved briefs not drafted yet, oldest
+//     approval first (?all=1 adds drafted ones, for a redraft).
+//   admins: every brief, newest first (?status=).
+export async function GET(request: NextRequest) {
+  const caller = getSeoCaller(request)
+  if (!caller) {return seoUnauthorized()}
+  const writer = isWriter(caller)
+  if (!caller.isAdmin && !writer) {return seoForbidden()}
+
+  try {
+    const supabase = createServerSupabase()
+    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const sp = request.nextUrl.searchParams
+    let q = supabase.from('seo_briefs').select(BRIEF_COLUMNS).limit(200)
+    if (writer) {
+      q = q.in('status', sp.get('all') === '1' ? [...WRITABLE_BRIEF_STATUSES] : ['approved', 'drafting']).order('approved_at', { ascending: true })
+    } else {
+      const status = sp.get('status')
+      if (status) {q = q.eq('status', status.slice(0, 20))}
+      q = q.order('created_at', { ascending: false })
+    }
+    const { data, error } = await q
+    if (error) {throw error}
+    return NextResponse.json({ briefs: data ?? [] })
+  } catch (err) {
+    captureError(err, { route: 'GET /api/admin/seo/briefs' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
 
 const briefSchema = z.object({
   slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/).max(100),

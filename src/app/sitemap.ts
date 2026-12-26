@@ -3,6 +3,7 @@ import { createServerSupabase } from '@/lib/db'
 import { isCreatorPublic } from '@/lib/creators/visibility'
 import { getProfileCompleteness } from '@/lib/profile-completion'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
+import { listPublishedPosts } from '@/lib/seo/posts'
 
 // ISR: built once, served from cache, rebuilt at most once an hour (it
 // used to run five queries on every crawler hit). Changes show up at once:
@@ -110,6 +111,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const creatorRoutes = await getCreatorRoutes()
   const campaignRoutes = await getCampaignRoutes()
+  // Published database posts (SEO, Drafts); the TSX posts are in STATIC_PAGES.
+  const staticPaths = new Set(STATIC_PAGES.map((p) => p.path))
+  const postRoutes: MetadataRoute.Sitemap = (await listPublishedPosts())
+    .filter((p) => !staticPaths.has(`/blog/${p.slug}`))
+    .map((p) => ({ url: `${baseUrl}/blog/${p.slug}`, lastModified: new Date(p.updated_at), changeFrequency: 'monthly', priority: 0.7 }))
 
-  return [...staticRoutes, ...creatorRoutes, ...campaignRoutes]
+  return [...staticRoutes, ...postRoutes, ...creatorRoutes, ...campaignRoutes]
 }

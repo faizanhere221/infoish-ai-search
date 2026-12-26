@@ -179,6 +179,50 @@ await check('scopes: the SEO agent proposes and ingests, never applies, publishe
   assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
 })
 
+await check('scopes: no agent key reaches the drafts routes or publish', () => {
+  for (const [name, s] of Object.entries(access.DEFAULT_AGENT_SCOPES)) {
+    for (const [m, p] of [['GET', '/api/admin/seo/drafts'], ['GET', '/api/admin/seo/drafts/x'], ['PATCH', '/api/admin/seo/drafts/x'], ['POST', '/api/admin/seo/drafts/x/publish']]) {
+      assert.equal(access.scopeAllows(s, m, p), false, `${name}: ${m} ${p}`)
+    }
+  }
+  const all = Object.keys(access.AGENT_SCOPES)
+  assert.equal(access.scopeAllows(all, 'POST', '/api/admin/seo/drafts/x/publish'), false)
+})
+
+const blocks = await import(tsUrl('src/lib/seo/blocks.ts'))
+
+await check('blocks: inline bold and links, only our paths or https', () => {
+  assert.deepEqual(blocks.inlineTokens('See **this** and [rates](/blog/tech-influencer-rates-2026).'), [
+    { t: 'text', v: 'See ' }, { t: 'bold', v: 'this' }, { t: 'text', v: ' and ' },
+    { t: 'link', v: 'rates', href: '/blog/tech-influencer-rates-2026' }, { t: 'text', v: '.' },
+  ])
+  assert.deepEqual(blocks.inlineTokens('[x](javascript:alert(1))'), [{ t: 'text', v: 'x' }, { t: 'text', v: ')' }])
+  assert.deepEqual(blocks.inlineTokens('[x](http://a.com)'), [{ t: 'text', v: 'x' }])
+  assert.equal(blocks.isAllowedHref('https://developers.google.com/search'), true)
+  assert.equal(blocks.isAllowedHref('//evil.com'), false)
+  assert.equal(blocks.isAllowedHref('<script>'), false)
+})
+
+await check('blocks: drafts follow the content rules; quotes are not checked; pricing words allowed', () => {
+  const body = [
+    { type: 'p', text: 'Tech brands pay creators for reviews.' },
+    { type: 'h2', text: 'What creators charge' },
+    { type: 'p', text: 'Fees differ by platform. See [the rates guide](/blog/tech-influencer-rates-2026).' },
+    { type: 'quote', text: 'You can just ask them.', cite: 'A brand manager' },
+  ]
+  const ok = { title: 'What tech creators charge brands in 2027', description: 'Rates for tech creators by platform and country, from our own marketplace data and managed deals.', body }
+  assert.equal(blocks.draftSchema.safeParse(ok).success, true)
+  assert.deepEqual(blocks.draftProblems(ok), [])
+  const bad = blocks.draftProblems({ ...ok, title: 'You can find creators \u2014 fast', body: [...body, { type: 'p', text: 'It is very simple. [x](http://a.com)' }] })
+  assert.ok(bad.some((p) => p.startsWith('title: no em or en dashes')))
+  assert.ok(bad.some((p) => p.includes('title: banned words: can')))
+  assert.ok(bad.some((p) => p.includes('block 5 (p): banned words: very')))
+  assert.ok(bad.some((p) => p.includes('link http://a.com')))
+  assert.ok(blocks.draftProblems({ ...ok, body: body.filter((b) => b.type !== 'h2') }).includes('body: no h2 sections'))
+  assert.equal(blocks.blockSchema.safeParse({ type: 'html', html: '<b>x</b>' }).success, false)
+  assert.equal(blocks.readMinutes(body), 1)
+})
+
 await check('pages: every static page reads its overrides; every TSX post renders <SeoExtras>', async () => {
   const { existsSync } = await import('node:fs')
   const { STATIC_PAGES } = await import(tsUrl('src/lib/seo/static-pages.ts'))

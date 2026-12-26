@@ -42,6 +42,10 @@ export const isSeoAgent = (c: SeoCaller) => c.isAgent && c.agentName === 'seo'
 /** The writing task's key (briefs:read + briefs:draft only). */
 export const isWriter = (c: SeoCaller) => c.isAgent && c.agentName === 'writer'
 
+// Briefs the writing task may work on: approved, or drafting / drafted
+// (a draft sent again replaces the one waiting for review).
+export const WRITABLE_BRIEF_STATUSES = ['approved', 'drafting', 'drafted'] as const
+
 export const NEEDS_SEO_MIGRATION = {
   error: 'Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.',
   code: 'seo_migration_needed',

@@ -1,0 +1,76 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServerSupabase } from '@/lib/db'
+import { captureError } from '@/lib/error-tracking'
+import { draftProblems, draftSchema } from '@/lib/seo/blocks'
+import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
+
+export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
+
+// POST /api/admin/seo/briefs/[id]/draft (writer only, scope briefs:draft)
+// Saves the post for an approved brief as pending_review and marks the
+// brief drafted. That is all this key can do: it never publishes (only
+// Faizan does, on SEO, Drafts) and never touches a published post. A
+// second draft for the same brief replaces the one waiting for review.
+// Refused with the list of problems when the text breaks the content rules
+// (banned words, dashes, links that are not our paths or https).
+export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  const caller = getSeoCaller(request)
+  if (!caller) {return seoUnauthorized()}
+  if (!isWriter(caller)) {return NextResponse.json({ error: 'Only the writer key saves drafts' }, { status: 403 })}
+
+  try {
+    const parsed = draftSchema.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })
+    }
+    const d = parsed.data
+    const problems = draftProblems(d)
+    if (problems.length) {
+      return NextResponse.json({ error: 'The draft breaks the content rules', problems: problems.slice(0, 50) }, { status: 400 })
+    }
+
+    const supabase = createServerSupabase()
+    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const { data: brief, error: briefError } = await supabase.from('seo_briefs').select('id, slug, status').eq('id', params.id.slice(0, 255)).maybeSingle()
+    if (briefError) {throw briefError}
+    if (!brief || !(WRITABLE_BRIEF_STATUSES as readonly string[]).includes(brief.status)) {
+      return NextResponse.json({ error: 'Brief not found' }, { status: 404 })
+    }
+
+    const { data: existing, error: existingError } = await supabase.from('blog_posts').select('id, status, brief_id').eq('slug', brief.slug).maybeSingle()
+    if (existingError) {throw existingError}
+    if (existing && (existing.status === 'published' || (existing.brief_id && existing.brief_id !== brief.id))) {
+      return NextResponse.json({ error: `/blog/${brief.slug} is already taken` }, { status: 409 })
+    }
+
+    const row = {
+      title: d.title, meta_title: d.meta_title ?? null, description: d.description, excerpt: d.excerpt ?? null,
+      category: d.category, body: d.body, status: 'pending_review', review_note: null,
+      created_by_key: caller.agentKeyId, updated_at: new Date().toISOString(),
+    }
+    let postId: string
+    if (existing) {
+      // Conditional: a post published in the meantime is never overwritten.
+      const { data, error } = await supabase.from('blog_posts').update(row).eq('id', existing.id).neq('status', 'published').select('id')
+      if (error) {throw error}
+      if (!data || data.length === 0) {return NextResponse.json({ error: `/blog/${brief.slug} is already published` }, { status: 409 })}
+      postId = existing.id
+    } else {
+      const { data, error } = await supabase.from('blog_posts').insert({ ...row, slug: brief.slug, brief_id: brief.id }).select('id').single()
+      if (error) {
+        if (error.code === '23505') {return NextResponse.json({ error: 'Saved by another request at the same time. Send it again.' }, { status: 409 })}
+        throw error
+      }
+      postId = data.id
+    }
+
+    const { error: markError } = await supabase.from('seo_briefs').update({ status: 'drafted', drafted_at: new Date().toISOString() })
+      .eq('id', brief.id).in('status', [...WRITABLE_BRIEF_STATUSES])
+    if (markError) {throw markError}
+    return NextResponse.json({ message: 'Draft saved for review', post: { id: postId, slug: brief.slug, status: 'pending_review' } }, { status: existing ? 200 : 201 })
+  } catch (err) {
+    captureError(err, { route: 'POST /api/admin/seo/briefs/[id]/draft' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}

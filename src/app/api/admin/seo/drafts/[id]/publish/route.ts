@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { revalidatePath } from 'next/cache'
+import { createServerSupabase } from '@/lib/db'
+import { captureError } from '@/lib/error-tracking'
+import { logAdminAction } from '@/lib/admin-action'
+import { requireSuperAdmin } from '@/lib/admin-auth'
+import { draftProblems } from '@/lib/seo/blocks'
+import { staticBlogSlugs } from '@/lib/seo/static-pages'
+import { getSeoCaller, NEEDS_SEO_MIGRATION, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+
+export const dynamic = 'force-dynamic'
+export const fetchCache = 'force-no-store'
+
+// POST /api/admin/seo/drafts/[id]/publish (super admin only)
+// The only way a database post goes live. No agent key reaches this route
+// (no scope names it). seo_publish_post() allows 3 posts in 7 days, sets
+// the brief to published; then the post, the blog index and the sitemap
+// are refreshed at once.
+export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
+  const denied = requireSuperAdmin(request)
+  if (denied) {return denied}
+  const caller = getSeoCaller(request)
+  if (!caller || caller.isAgent) {return seoUnauthorized()}
+
+  try {
+    const supabase = createServerSupabase()
+    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const { data: post, error: postError } = await supabase.from('blog_posts').select('id, slug, title, description, meta_title, excerpt, body, status').eq('id', params.id.slice(0, 255)).maybeSingle()
+    if (postError) {throw postError}
+    if (!post) {return NextResponse.json({ error: 'Draft not found' }, { status: 404 })}
+    if (post.status === 'archived') {return NextResponse.json({ error: 'This draft is archived' }, { status: 409 })}
+    if (staticBlogSlugs().includes(post.slug)) {return NextResponse.json({ error: `/blog/${post.slug} already exists as a page in code` }, { status: 409 })}
+    const problems = draftProblems({ ...post, body: Array.isArray(post.body) ? post.body : [] })
+    if (problems.length) {return NextResponse.json({ error: 'Fix these first', problems: problems.slice(0, 50) }, { status: 400 })}
+
+    const { data, error } = await supabase.rpc('seo_publish_post', { p_post_id: post.id, p_user: caller.userId })
+    if (error) {
+      if ((error.message ?? '').includes('seo_publish_limit')) {
+        return NextResponse.json({ error: '3 posts went live in the last 7 days already. Publish this one later.', code: 'seo_publish_limit' }, { status: 409 })
+      }
+      throw error
+    }
+    const result = data as { already?: boolean; slug: string }
+    if (result.already) {return NextResponse.json({ message: 'Already published', slug: result.slug })}
+
+    revalidatePath(`/blog/${post.slug}`)
+    revalidatePath('/blog')
+    revalidatePath('/sitemap.xml')
+    logAdminAction({ request, adminId: caller.userId, action: 'blog_post_published', targetType: 'blog_post', targetId: post.id, reason: 'Published from SEO, Drafts', after: { slug: post.slug, title: post.title } })
+    return NextResponse.json({ message: 'Published', slug: post.slug, url: `/blog/${post.slug}` })
+  } catch (err) {
+    captureError(err, { route: 'POST /api/admin/seo/drafts/[id]/publish' })
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
