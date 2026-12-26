@@ -147,6 +147,31 @@ await check('weekly report: the 7-day windows end on Search Console\'s last day 
   assert.deepEqual(limits.gscWeekWindows('2027-01-02').last_week, { from: '2026-12-20', to: '2026-12-26' })
 })
 
+await check('creator profile title: under 60 characters with " | Infoishai", longest form that fits', async () => {
+  const { creatorProfileTitle } = await import(tsUrl('src/lib/seo/creator-title.ts'))
+  assert.equal(creatorProfileTitle('Sara Khan', 'sarakhan', ['AI']).full, 'Sara Khan (@sarakhan) | AI Creator | Infoishai')
+  assert.equal(creatorProfileTitle('Muhammad Abdullah Siddiqui', 'abdullahsiddiqui', ['Cybersecurity', 'Cloud']).full, 'Muhammad Abdullah Siddiqui | Tech Creator | Infoishai') // the niche form is 62 characters
+  assert.equal(creatorProfileTitle('Ali Raza', 'aliraza_dev_reviews', ['Cybersecurity']).full, 'Ali Raza | Cybersecurity Creator | Infoishai')
+  assert.equal(creatorProfileTitle('Sara', 'sara', []).base, 'Sara (@sara) | Tech Creator')
+  const long = creatorProfileTitle('A'.repeat(80), 'x', ['AI'])
+  assert.ok(long.base.endsWith('…'))
+  for (const [n, u, ni] of [['A'.repeat(80), 'x', ['AI']], ['Name With Many Words In It Here', 'a_very_long_username_123', ['Developer Tools & APIs']], ['', 'only', []]]) {
+    const t = creatorProfileTitle(n, u, ni)
+    assert.ok(Array.from(t.full).length < 60, `${t.full} is ${Array.from(t.full).length}`)
+    assert.ok(t.full.endsWith(' | Infoishai'))
+  }
+  const layout = readFileSync(path.join(REPO_ROOT, 'src/app/creators/[username]/layout.tsx'), 'utf8')
+  assert.ok(layout.includes('creatorProfileTitle(') && !layout.includes('| ${niches} Creator'))
+})
+
+await check('pricing page: og:image and twitter image set', () => {
+  const src = readFileSync(path.join(REPO_ROOT, 'src/app/pricing/page.tsx'), 'utf8')
+  const og = src.slice(src.indexOf('openGraph: {'), src.indexOf('twitter: {'))
+  const tw = src.slice(src.indexOf('twitter: {'), src.indexOf('alternates: {'))
+  assert.ok(/images: \[\{ url: 'https:\/\/infoishai\.com\/og-image\.jpg', width: 1200, height: 630/.test(og))
+  assert.ok(tw.includes("images: ['https://infoishai.com/twitter-image.jpg']"))
+})
+
 await check('approval card: every Agent 2 item (report included) gets the SEO layout, outreach replies keep sender / draft', () => {
   const report = { type: 'report', agent: 'seo', payload: { proposal_id: 'p1', tier: 0, kind: 'report', title: 'Weekly SEO report 2026-W53' } }
   assert.equal(rules.isSeoAgentItem(report), true)

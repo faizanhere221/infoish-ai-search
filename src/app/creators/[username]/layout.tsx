@@ -2,6 +2,7 @@ import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { getPublicCreatorProfile } from '@/lib/creators/public-profile'
 import { PersonJsonLd } from '@/components/seo/JsonLd'
+import { creatorProfileTitle } from '@/lib/seo/creator-title'
 
 type Props = {
   params: { username: string }
@@ -22,7 +23,8 @@ export async function generateMetadata({ params }: { params: { username: string 
     }
 
     const niches = creator.niches.length > 0 ? creator.niches.join(', ') : 'tech'
-    const title = `${creator.display_name} (@${creator.username}) | ${niches} Creator`
+    // Under 60 characters with " | Infoishai" (creatorProfileTitle()); the niche list stays in the description.
+    const { base: title, full: fullTitle } = creatorProfileTitle(creator.display_name, creator.username, creator.niches)
     const description = creator.bio
       ? creator.bio.slice(0, 155)
       : `View ${creator.display_name}'s creator profile on Infoishai. ${niches} content creator${creator.country ? ` based in ${creator.country}` : ''}. Connect for brand sponsorships.`
@@ -32,7 +34,7 @@ export async function generateMetadata({ params }: { params: { username: string 
       description,
       robots: { index: true, follow: true },
       openGraph: {
-        title: `${title} | Infoishai`,
+        title: fullTitle,
         description,
         url,
         siteName: 'Infoishai',
@@ -48,7 +50,7 @@ export async function generateMetadata({ params }: { params: { username: string 
       },
       twitter: {
         card: 'summary_large_image',
-        title: `${title} | Infoishai`,
+        title: fullTitle,
         description,
       },
       alternates: {

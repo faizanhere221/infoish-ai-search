@@ -21,11 +21,13 @@ const baseMetadata: Metadata = {
     url: PAGE_URL,
     siteName: 'Infoishai',
     type: 'website',
+    images: [{ url: 'https://infoishai.com/og-image.jpg', width: 1200, height: 630, alt: 'Infoishai managed influencer marketing service' }],
   },
   twitter: {
     card: 'summary_large_image',
     title: `${TITLE} | Infoishai`,
     description: DESCRIPTION,
+    images: ['https://infoishai.com/twitter-image.jpg'],
   },
   alternates: {
     canonical: PAGE_URL,
