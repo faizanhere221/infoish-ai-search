@@ -6,6 +6,7 @@ import { logActivity } from '@/lib/activity'
 import { validateEmail } from '@/utils/validateEmail'
 import { emitEvent } from '@/lib/events/emit'
 import { captureError } from '@/lib/error-tracking'
+import { cleanLandingPath } from '@/lib/landing-path'
 import { sendEmail } from '@/lib/email/send'
 import { welcomeEmail } from '@/lib/email/templates/welcome'
 import { verifyEmailTemplate } from '@/lib/email/templates/verifyEmail'
@@ -108,6 +109,19 @@ export async function POST(request: NextRequest) {
         { error: 'Failed to create user' },
         { status: 500 }
       )
+    }
+
+    // First landing page (sent only with analytics consent, see
+    // src/lib/landing-page.ts). A separate best-effort write: before
+    // supabase/seo_measurement_migration.sql the column does not exist, and a
+    // signup must never fail over attribution data.
+    const landingPage = cleanLandingPath(body.landing_page)
+    if (landingPage) {
+      const { error: landingError } = await supabase.from('users')
+        .update({ first_landing_page: landingPage, first_landing_at: new Date().toISOString() }).eq('id', user.id)
+      if (landingError && landingError.code !== '42703' && landingError.code !== 'PGRST204') {
+        captureError(landingError, { route: 'POST /api/auth/register', step: 'first_landing_page' })
+      }
     }
 
     void logActivity({

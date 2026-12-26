@@ -11,8 +11,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkTier1Values, isInternalPath, textProblems } from '../../src/lib/seo/values.ts'
-import { GSC_LAG_DAYS, MEASURE_WINDOW_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
-import { measureOutcome, measureWindows } from '../../src/lib/seo/measure.ts'
+import { GSC_LAG_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
+import { GSC_DATA_NOTE, measureVerdict, SMALL_SAMPLE } from '../../src/lib/seo/measure.ts'
 import { AdminApi } from '../lib/api.ts'
 import { loadSeoConfig, type SeoConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
@@ -31,6 +31,37 @@ const REFRESH_PER_RUN = 2
 const TASKS_PER_RUN = 3
 const TIER3_PER_RUN = 2
 const MEASURE_PER_RUN = 20
+
+/**
+ * Signups this week by first landing page and user type (users table,
+ * first-party, only visitors who accepted analytics cookies), next to last
+ * week. Directional: the page is where they arrived, not proof it is why
+ * they signed up.
+ */
+function landingLines(ctx: SeoContext): string[] {
+  const l = ctx.landing_signups
+  if (!l) {return []}
+  const sum = (rows: typeof l.this_week, type: 'brand' | 'creator') => rows.filter((r) => r.user_type === type).reduce((n, r) => n + r.signups, 0)
+  const byPage = new Map<string, { brand: number; creator: number; profile: number; last: number }>()
+  for (const r of l.this_week) {
+    const key = r.landing_page ?? '(not recorded)'
+    const e = byPage.get(key) ?? { brand: 0, creator: 0, profile: 0, last: 0 }
+    e[r.user_type] += r.signups
+    e.profile += r.with_profile
+    byPage.set(key, e)
+  }
+  for (const r of l.last_week) {
+    const e = byPage.get(r.landing_page ?? '(not recorded)')
+    if (e) {e.last += r.signups}
+  }
+  const total = sum(l.this_week, 'brand') + sum(l.this_week, 'creator')
+  if (!total) {return ['Signups by first landing page: none this week.']}
+  const rows = Array.from(byPage.entries()).sort((a, b) => (b[1].brand + b[1].creator) - (a[1].brand + a[1].creator)).slice(0, 8)
+  return [
+    `Signups by first landing page (first-party, visitors who accepted analytics cookies)${total < SMALL_SAMPLE ? ', small sample' : ''}:`,
+    ...rows.map(([page, e]) => `- ${page}: ${e.brand} brand, ${e.creator} creator, ${e.profile} with a profile (last week ${e.last})`),
+  ]
+}
 const INGEST_CHUNK = 5000
 
 interface Counts extends Record<string, unknown> {
@@ -113,6 +144,13 @@ class Run {
   }
 
   async propose(p: ProposalInput): Promise<boolean> {
+    // A kind scored down by its results waits for your review (scoredDownKinds()).
+    const down = (this.ctx.scored_down ?? []).find((k) => k.kind === p.kind)
+    if (down && p.tier >= 1 && p.tier <= 2) {
+      this.counts.refused++
+      this.notes.push(`Not proposed: ${p.kind} ${p.path ?? p.title} (kind scored down: ${down.reason})`)
+      return false
+    }
     if (this.dry) {
       this.log(`  [dry] would propose tier ${p.tier} ${p.kind} ${p.path ?? ''}: ${p.title}`)
       return true
@@ -199,40 +237,55 @@ class Run {
   // ---------- measurement ----------
 
   async measure() {
-    const { changes } = await this.seo.dueChanges()
-    const due = changes.filter((c) => c.proposal_id).slice(0, MEASURE_PER_RUN)
-    this.log(`Measurement: ${due.length} change(s) due`)
-    for (const c of due) {
-      const w = measureWindows(c.applied_at, MEASURE_WINDOW_DAYS)
-      const url = urlForPath(c.path, this.cfg.site_url)
-      const before = await this.google.gscPageTotals(url, w.before.from, w.before.to)
-      const after = await this.google.gscPageTotals(url, w.after.from, w.after.to)
-      const { outcome, note } = measureOutcome(before, after)
-      this.log(`  ${c.path} (${c.kind}): ${outcome}, ${note}`)
+    const due = await this.seo.dueChanges()
+    if (!due.measurements) {
+      if ((due.changes ?? []).length) {this.notes.push('Applied changes are due for measuring: run supabase/seo_measurement_migration.sql first (the v4.1 verdicts need it).')}
+      this.log('Measurement: skipped (schema before seo_measurement_migration.sql)')
+      return
+    }
+    const list = due.measurements.slice(0, MEASURE_PER_RUN)
+    this.log(`Measurement: ${list.length} change(s) due`)
+    for (const m of list) {
+      const url = urlForPath(m.path, this.cfg.site_url)
+      const before = await this.google.gscPageTotals(url, m.before.from, m.before.to)
+      const after = await this.google.gscPageTotals(url, m.after.from, m.after.to)
+      const { verdict, note } = measureVerdict({
+        before, after, signupsBefore: m.signups_before, signupsAfter: m.signups_after,
+        overlaps: m.overlaps, missingDays: m.missing_days,
+      })
+      const dataThrough = m.gsc_last_date && m.gsc_last_date < m.after.to ? m.gsc_last_date : m.after.to
+      this.log(`  ${m.path} (${m.kind}, round ${m.round}): ${verdict}, ${note}`)
       if (this.dry) {continue}
-      await this.seo.measure(c.proposal_id as string, { before: { ...w.before, ...before }, after: { ...w.after, ...after }, outcome, note })
+      await this.seo.measure(m.proposal_id, {
+        round: m.round, before: { ...m.before, ...before }, after: { ...m.after, ...after }, verdict, note,
+        data_through: dataThrough, annotations: m.overlaps, signups_before: m.signups_before, signups_after: m.signups_after,
+      })
       this.counts.measured++
-      ;(this.cursor.measured_unreported ??= []).push({ proposal_id: c.proposal_id as string, path: c.path, title: c.title, outcome, note })
+      ;(this.cursor.measured_unreported ??= []).push({ proposal_id: m.proposal_id, path: m.path, title: m.title, outcome: verdict, note, data_through: dataThrough, round: m.round })
     }
 
     // Monthly: one Approvals item with everything measured since the last one.
     const month = isoDay(this.now).slice(0, 7)
-    const list = this.cursor.measured_unreported ?? []
-    if (list.length && this.cursor.measure_report_month !== month) {
-      const wins = list.filter((m) => m.outcome === 'win').length
-      const losses = list.filter((m) => m.outcome === 'loss').length
+    const done = this.cursor.measured_unreported ?? []
+    if (done.length && this.cursor.measure_report_month !== month) {
+      const n = (v: string) => done.filter((d) => d.outcome === v).length
+      const through = done.map((d) => d.data_through).filter((d): d is string => !!d).sort().pop() ?? null
+      const scored = this.ctx.scored_down ?? []
       const details = [
-        `Tier 1 changes measured: 28 days before vs 28 days after going live (Search Console, this page only).`,
-        `${wins} win, ${losses} loss, ${list.length - wins - losses} no clear change.`,
+        `Tier 1 changes measured: 28 days before vs 28 days after going live (Search Console, this page only; signups from users whose first landing page is the page).`,
+        `Data through ${through ?? 'unknown'}. ${GSC_DATA_NOTE}`,
+        `${n('keep')} keep, ${n('watch')} watch, ${n('rollback')} rollback, ${n('inconclusive')} inconclusive.`,
         '',
-        ...list.map((m) => `- ${m.outcome.toUpperCase()}: ${m.path}${m.title ? ` (${m.title})` : ''}: ${m.note}`),
+        ...done.map((d) => `- ${d.outcome.toUpperCase()}${d.round && d.round > 1 ? ' (second look)' : ''}: ${d.path}${d.title ? ` (${d.title})` : ''}: ${d.note}`),
         '',
-        losses ? 'A loss is a candidate for rollback on SEO, Changes.' : 'Nothing to roll back.',
+        n('rollback') ? 'A rollback verdict is a candidate: you decide on SEO, Changes. Nothing is rolled back on its own.' : 'Nothing to roll back.',
+        'Watch: kept, measured once more in 28 days. Inconclusive: something overlapped or data is missing; no claim either way.',
+        ...(scored.length ? ['', 'Scored down (no new proposals of this kind until you review it):', ...scored.map((k) => `- ${k.kind}: ${k.reason}`)] : []),
       ].join('\n')
       const ok = await this.propose({
-        tier: 0, kind: 'measurement', title: `SEO results for ${month}: ${wins} win, ${losses} loss`,
+        tier: 0, kind: 'measurement', title: `SEO results for ${month}: ${n('keep')} keep, ${n('rollback')} rollback`,
         rationale: 'Monthly before / after check of approved Tier 1 changes.', details,
-        evidence: { summary: `${list.length} changes measured`, window: '28 days before vs 28 after' }, dedupe_key: `measurement:${month}`,
+        evidence: { summary: `${done.length} changes measured`, window: '28 days before vs 28 after' }, dedupe_key: `measurement:${month}`,
       })
       if (ok && !this.dry) {
         this.cursor.measured_unreported = []
@@ -273,7 +326,8 @@ class Run {
 
     const list = candidates.map((c) => ({
       id: c.id, type: c.type, path: c.path, query: c.query, summary: c.summary,
-      allowed: cooldown.has(c.path) ? ['refresh', 'skip'] : [...tier1KindsFor(c.path), 'refresh', 'skip'],
+      allowed: (cooldown.has(c.path) ? ['refresh', 'skip'] : [...tier1KindsFor(c.path), 'refresh', 'skip'])
+        .filter((k) => !(this.ctx.scored_down ?? []).some((d) => d.kind === k)),
       has_override: this.ctx.overrides.some((o) => o.path === c.path),
     }))
     const rejected = this.ctx.rejected.map((r) => ({ kind: r.kind, path: r.path, note: r.note }))
@@ -451,7 +505,9 @@ class Run {
     const seed = this.ctx.seed
     const details = [
       `Search Console, 7 days to ${isoDay(Date.now() - GSC_LAG_DAYS * DAY)} vs the 7 before: ${tw.clicks} clicks (${pct(tw.clicks, lw.clicks)}), ${tw.impressions} impressions (${pct(tw.impressions, lw.impressions)}).`,
+      `Data through ${this.ctx.gsc.last_date ?? 'no Search Console data yet'}. ${GSC_DATA_NOTE}`,
       `Signups (our users table): ${s.this_week.brand ?? 0} brands, ${s.this_week.creator ?? 0} creators this week; last week ${s.last_week.brand ?? 0} and ${s.last_week.creator ?? 0}.`,
+      ...landingLines(this.ctx),
       ...ga4Lines,
       '',
       `Findings: ${byType('striking')} striking distance, ${byType('low_ctr')} low CTR, ${byType('cannibal')} split queries, ${byType('decay')} decaying pages.`,

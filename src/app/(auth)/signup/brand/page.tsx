@@ -21,6 +21,7 @@ import { COUNTRIES, INDUSTRIES, COMPANY_SIZES } from '@/utils/constants'
 import { validateEmail } from '@/utils/validateEmail'
 import { trackSignupComplete, trackTrialStarted } from '@/lib/analytics'
 import Logo from '@/components/Logo'
+import { landingPageForSignup } from '@/lib/landing-page'
 
 type Step = 1 | 2
 
@@ -128,6 +129,7 @@ export default function BrandSignupPage() {
           email: formData.email,
           password: formData.password,
           user_type: 'brand',
+          landing_page: landingPageForSignup(),
         }),
       })
 

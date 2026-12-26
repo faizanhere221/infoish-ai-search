@@ -23,6 +23,7 @@ import { getReferralCode, setReferralCode, clearReferralCode } from '@/lib/refer
 import ReferralBanner from '@/components/referral/ReferralBanner'
 import AvatarUpload from '@/components/AvatarUpload'
 import Logo from '@/components/Logo'
+import { landingPageForSignup } from '@/lib/landing-page'
 
 type Step = 1 | 2 | 3
 
@@ -201,6 +202,7 @@ function CreatorSignupContent() {
           email: formData.email,
           password: formData.password,
           user_type: 'creator',
+          landing_page: landingPageForSignup(),
         }),
       })
 

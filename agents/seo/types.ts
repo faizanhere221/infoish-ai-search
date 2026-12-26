@@ -40,11 +40,34 @@ export interface SeoContext {
   competitors: { id: string; name: string; domain: string; why: string | null; watch: string | null; sitemap_url: string | null; rss_url: string | null; last_checked_at: string | null; last_error: string | null }[]
   creators: CreatorCounts
   signups: { this_week: Record<string, number>; last_week: Record<string, number>; source: string }
+  /** From schema 3: signups by first landing page (users table), and kinds scored down by their results. */
+  landing_signups: { this_week: LandingSignupRow[]; last_week: LandingSignupRow[]; source: string } | null
+  scored_down: { kind: string; reason: string }[]
   gsc: { last_date: string | null; this_week: GscTotals | null; last_week: GscTotals | null }
 }
 
 export interface SeedResponse {
   seed: { id: string; version: number; content: string; activated_at: string; age_days: number; stale: boolean; stale_after_days: number }
+}
+
+export interface LandingSignupRow { landing_page: string | null; user_type: 'brand' | 'creator'; signups: number; with_profile: number }
+
+/** GET /changes?due=1 from schema 3 (loadDueMeasurements() in src/lib/seo/measure-server.ts). */
+export interface DueMeasurement {
+  proposal_id: string
+  path: string
+  applied_at: string
+  title: string | null
+  kind: string | null
+  query: string | null
+  round: number
+  before: { from: string; to: string }
+  after: { from: string; to: string }
+  overlaps: string[]
+  missing_days: { before: number; after: number }
+  signups_before: number | null
+  signups_after: number | null
+  gsc_last_date: string | null
 }
 
 export interface DueChange {
@@ -97,7 +120,7 @@ export interface SeoCursor {
   ga4_through?: string | null
   learned_at?: string | null
   // Measured changes waiting for the monthly measurement report.
-  measured_unreported?: { proposal_id: string; path: string; title: string | null; outcome: string; note: string }[]
+  measured_unreported?: { proposal_id: string; path: string; title: string | null; outcome: string; note: string; data_through?: string | null; round?: number }[]
   measure_report_month?: string | null
 }
 

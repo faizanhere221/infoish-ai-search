@@ -126,7 +126,7 @@ export default function PrivacyPolicy() {
             <p className="text-gray-700 leading-relaxed mb-4">We use two kinds of cookies:</p>
             <ul className="list-disc pl-6 text-gray-700 space-y-2">
               <li><strong>Necessary:</strong> an <code>auth_token</code> cookie keeps you signed in. The site needs it to work, so it is always on.</li>
-              <li><strong>Analytics:</strong> Google Analytics 4 cookies (<code>_ga</code>, <code>_ga_*</code>, <code>_gid</code>) show us how people use the site. They load only if you accept analytics cookies in the cookie banner. You are free to decline them and to change your choice at any time.</li>
+              <li><strong>Analytics:</strong> Google Analytics 4 cookies (<code>_ga</code>, <code>_ga_*</code>, <code>_gid</code>) show us how people use the site. They load only if you accept analytics cookies in the cookie banner. You are free to decline them and to change your choice at any time. If you accept them, we also keep the first page you opened on our site on your device, and save it with your account when you sign up, so we know which pages bring new members.</li>
             </ul>
           </section>
 

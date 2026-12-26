@@ -1,5 +1,5 @@
 import { AdminApi, ApiError } from '../lib/api.ts'
-import type { BriefInput, DueChange, ProposalInput, SeedResponse, SeoContext } from './types.ts'
+import type { BriefInput, DueChange, DueMeasurement, ProposalInput, SeedResponse, SeoContext } from './types.ts'
 
 // The routes Agent 2 calls under /api/admin/seo (scopes seo:read,
 // seo:ingest, seo:propose). Runs, approvals and learnings go through the
@@ -16,7 +16,8 @@ export class SeoApi {
 
   seed() { return this.api.request<SeedResponse>('GET', '/seed') }
   context() { return this.api.request<SeoContext>('GET', '/context') }
-  dueChanges() { return this.api.request<{ changes: DueChange[] }>('GET', '/changes?due=1') }
+  // `measurements` from schema 3; before it only `changes` (then nothing is measured: the verdicts need the migration).
+  dueChanges() { return this.api.request<{ changes?: DueChange[]; measurements?: DueMeasurement[] }>('GET', '/changes?due=1') }
 
   ingestGsc(date: string, rows: unknown[], refreshKeywords: boolean) {
     return this.api.request<{ rows: number; keywords_refreshed: number | null }>('POST', '/ingest/gsc', { date, rows, refresh_keywords: refreshKeywords })

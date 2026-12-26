@@ -2,10 +2,10 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { RefreshCw, Undo2 } from 'lucide-react'
+import { Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
-import { Card, ghostButtonClass } from '@/components/admin/outreach/ui'
+import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
 import { PAGE_COOLDOWN_DAYS } from '@/lib/seo/limits'
 
 interface Field {
@@ -28,12 +28,23 @@ interface Change {
   applied_at: string
   rolled_back_at: string | null
   measured_at: string | null
-  measure: { before?: MeasureWindow; after?: MeasureWindow; note?: string | null } | null
-  outcome: 'win' | 'loss' | 'neutral' | null
+  measure: { round?: number; before?: MeasureWindow; after?: MeasureWindow; note?: string | null; signups_before?: number | null; signups_after?: number | null } | null
+  outcome: string | null
+  data_through: string | null
+  annotations: string[]
   fields: Field[]
 }
 
-const OUTCOME_STYLE = { win: 'bg-emerald-500/15 text-emerald-300', loss: 'bg-red-500/15 text-red-300', neutral: 'bg-slate-800 text-slate-300' }
+interface SiteNote { id: string; from: string; to: string; note: string }
+
+// v4.1 verdicts (measureVerdict() in src/lib/seo/measure.ts). Old values
+// (win / loss / neutral) are mapped by seo_measurement_migration.sql.
+const OUTCOME_STYLE: Record<string, string> = {
+  keep: 'bg-emerald-500/15 text-emerald-300',
+  watch: 'bg-amber-500/15 text-amber-300',
+  rollback: 'bg-red-500/15 text-red-300',
+  inconclusive: 'bg-slate-800 text-slate-300',
+}
 
 function show(v: unknown): string {
   if (v === null || v === undefined) {return '(value in code)'}
@@ -58,6 +69,38 @@ export default function SeoChangesPage() {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [rollback, setRollback] = useState<Change | null>(null)
+  const [notes, setNotes] = useState<SiteNote[] | null>(null)
+  const [noteForm, setNoteForm] = useState({ from: '', to: '', note: '' })
+  const [noteError, setNoteError] = useState<string | null>(null)
+
+  const loadNotes = useCallback(async () => {
+    const res = await fetch('/api/admin/seo/site-notes')
+    const body = (await res.json().catch(() => ({}))) as { notes?: SiteNote[] }
+    if (res.ok) {setNotes(body.notes ?? [])}
+  }, [])
+
+  useEffect(() => { void loadNotes() }, [loadNotes])
+
+  const addNote = async () => {
+    setNoteError(null)
+    const res = await fetch('/api/admin/seo/site-notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: noteForm.from, to: noteForm.to || noteForm.from, note: noteForm.note }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    if (!res.ok) {
+      setNoteError(body.error ?? 'Could not save the note')
+      return
+    }
+    setNoteForm({ from: '', to: '', note: '' })
+    void loadNotes()
+  }
+
+  const removeNote = async (id: string) => {
+    await fetch(`/api/admin/seo/site-notes?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+    void loadNotes()
+  }
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/seo/changes')
@@ -97,6 +140,24 @@ export default function SeoChangesPage() {
       </div>
       {error && <p className="text-sm text-red-300">{error}</p>}
       {message && <p className="text-sm text-emerald-300">{message}</p>}
+      <Card title="Site notes">
+        <div className="space-y-3 text-sm">
+          <p className="text-xs text-slate-400">Add releases, outages, campaigns or tracking breaks. A change whose 28-day windows overlap a note is measured inconclusive unless the effect is large and consistent.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-slate-400">From<input type="date" value={noteForm.from} onChange={(e) => setNoteForm({ ...noteForm, from: e.target.value })} className={`${inputClass} mt-1 block`} /></label>
+            <label className="text-xs text-slate-400">To<input type="date" value={noteForm.to} onChange={(e) => setNoteForm({ ...noteForm, to: e.target.value })} className={`${inputClass} mt-1 block`} /></label>
+            <label className="min-w-[16rem] flex-1 text-xs text-slate-400">Note<input value={noteForm.note} maxLength={300} onChange={(e) => setNoteForm({ ...noteForm, note: e.target.value })} className={`${inputClass} mt-1 block w-full`} placeholder="Homepage redesign shipped" /></label>
+            <button onClick={() => void addNote()} disabled={!noteForm.from || noteForm.note.trim().length < 3} className={ghostButtonClass}><Plus className="h-4 w-4" /> Add</button>
+          </div>
+          {noteError && <p className="text-xs text-red-300">{noteError}</p>}
+          {(notes ?? []).map((n) => (
+            <div key={n.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 px-2 py-1.5">
+              <span className="text-slate-300"><span className="font-mono text-xs text-slate-500">{n.from === n.to ? n.from : `${n.from} to ${n.to}`}</span> {n.note}</span>
+              <button onClick={() => void removeNote(n.id)} className="text-slate-500 hover:text-red-300" aria-label="Remove note"><Trash2 className="h-4 w-4" /></button>
+            </div>
+          ))}
+        </div>
+      </Card>
       {changes && changes.length === 0 && <Card><p className="text-sm text-slate-400">No changes applied yet. Approve Tier 1 proposals in Outreach, Approvals.</p></Card>}
       {(changes ?? []).map((c) => (
         <Card key={c.proposal_id ?? c.fields[0]?.id} title={
@@ -104,7 +165,7 @@ export default function SeoChangesPage() {
             <Link href={c.path} target="_blank" className="font-mono text-violet-300 hover:underline">{c.path}</Link>
             <span className="text-sm font-normal text-slate-400">{c.title}</span>
             {c.rolled_back_at && <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">rolled back</span>}
-            {c.outcome && <span className={`rounded px-1.5 py-0.5 text-xs ${OUTCOME_STYLE[c.outcome]}`}>{c.outcome}</span>}
+            {c.outcome && <span className={`rounded px-1.5 py-0.5 text-xs ${OUTCOME_STYLE[c.outcome] ?? OUTCOME_STYLE.inconclusive}`}>{c.outcome}{c.measure?.round && c.measure.round > 1 ? ' (second look)' : ''}</span>}
           </span>
         } actions={!c.rolled_back_at && c.proposal_id ? (
           <button onClick={() => setRollback(c)} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Roll back</button>
@@ -125,9 +186,11 @@ export default function SeoChangesPage() {
             ))}
             {c.measure?.before && (
               <div className="rounded-lg border border-slate-800 p-2 text-xs text-slate-400">
-                <p>28 days before: {windowText(c.measure.before)}</p>
-                <p>28 days after: {windowText(c.measure.after)}</p>
+                <p>28 days before: {windowText(c.measure.before)}{typeof c.measure.signups_before === 'number' ? `, ${c.measure.signups_before} signups from the page` : ''}</p>
+                <p>28 days after: {windowText(c.measure.after)}{typeof c.measure.signups_after === 'number' ? `, ${c.measure.signups_after} signups from the page` : ''}</p>
                 {c.measure.note && <p className="mt-1 text-slate-500">{c.measure.note}</p>}
+                {c.data_through && <p className="mt-1 text-slate-500">Data through {c.data_through}. Search Console leaves out anonymised queries and revises the last days.</p>}
+                {c.annotations.length > 0 && <p className="mt-1 text-amber-300/80">Overlaps: {c.annotations.join('; ')}</p>}
               </div>
             )}
           </div>

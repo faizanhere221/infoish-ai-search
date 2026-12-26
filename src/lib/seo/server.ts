@@ -53,6 +53,15 @@ export const NEEDS_SEO_RESEARCH_MIGRATION = {
   code: 'seo_migration_needed',
 }
 
+/** The answer when a feature needs a later SEO migration (schema version in seo_schema_version()). */
+export const needsSeoFile = (file: string) => ({
+  error: `Run supabase/${file} in the Supabase SQL Editor first.`,
+  code: 'seo_migration_needed',
+})
+
+/** Schema version each SEO migration file sets. */
+export const SEO_SCHEMA = { base: 1, research: 2, measurement: 3 } as const
+
 export const NEEDS_SEO_MIGRATION = {
   error: 'Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.',
   code: 'seo_migration_needed',

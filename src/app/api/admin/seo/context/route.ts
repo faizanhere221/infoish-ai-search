@@ -4,9 +4,11 @@ import { captureError } from '@/lib/error-tracking'
 import { fetchAllRows } from '@/lib/outreach/server'
 import { monthToDateCost, utcMonthStart } from '@/lib/outreach/agent-runs'
 import { loadCreatorCounts } from '@/lib/seo/creator-counts'
+import { scoredDownKinds } from '@/lib/seo/measure'
+import { loadKindScores, signupsByLanding } from '@/lib/seo/measure-server'
 import * as limits from '@/lib/seo/limits'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
-import { getSeoCaller, isSeoAgent, loadActiveSeed, NEEDS_SEO_MIGRATION, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { getSeoCaller, isSeoAgent, loadActiveSeed, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -39,7 +41,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
     const now = new Date()
     const weekAgo = new Date(now.getTime() - 7 * DAY)
     const cooldownStart = new Date(now.getTime() - limits.PAGE_COOLDOWN_DAYS * DAY)
@@ -92,6 +95,12 @@ export async function GET(request: NextRequest) {
     if (gscThis.error) {throw gscThis.error}
     if (gscPrev.error) {throw gscPrev.error}
 
+    // From schema 3: signups by first landing page (first-party) and the
+    // proposal kinds scored down by their results (measureVerdict()).
+    const measurement = version >= SEO_SCHEMA.measurement
+      ? await Promise.all([signupsByLanding(supabase, weekAgo, now), signupsByLanding(supabase, new Date(now.getTime() - 14 * DAY), weekAgo), loadKindScores(supabase, now)])
+      : null
+
     const seoSpent = runs.reduce((s, r) => s + (Number(r.cost_usd) || 0), 0)
     const webSearches = runs.reduce((s, r) => s + (Number(r.counts?.web_searches) || 0), 0)
 
@@ -128,6 +137,8 @@ export async function GET(request: NextRequest) {
       competitors: competitors.data ?? [],
       creators,
       signups: { this_week: thisWeek, last_week: lastWeek, source: 'users table (first-party)' },
+      landing_signups: measurement ? { this_week: measurement[0], last_week: measurement[1], source: 'users.first_landing_page (first-party, visitors who accepted analytics cookies)' } : null,
+      scored_down: measurement ? scoredDownKinds(measurement[2]) : [],
       gsc: { last_date: gscLast.data?.date ?? null, this_week: gscThis.data, last_week: gscPrev.data },
     })
   } catch (err) {

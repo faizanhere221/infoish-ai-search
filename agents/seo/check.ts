@@ -1,7 +1,7 @@
 // Agent 2 pure checks: npm run seo:check (no network, no model, no writes).
 import assert from 'node:assert/strict'
 import { checkTier1Values } from '../../src/lib/seo/values.ts'
-import { measureOutcome, measureWindows } from '../../src/lib/seo/measure.ts'
+import { measureVerdict, measureWindows, scoredDownKinds } from '../../src/lib/seo/measure.ts'
 import { seoConfigSchema } from '../lib/config.ts'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -101,16 +101,32 @@ check('totals weight position by impressions', () => {
   assert.deepEqual(totals([{ clicks: 1, impressions: 100, position: 2 }, { clicks: 3, impressions: 300, position: 10 }]), { clicks: 4, impressions: 400, ctr: 0.01, position: 8 })
 })
 
-check('measurement: windows and outcome', () => {
+check('measurement: windows and v4.1 verdicts', () => {
   const w = measureWindows('2026-11-01T10:00:00Z')
   assert.deepEqual(w.before, { from: '2026-10-04', to: '2026-10-31' })
   assert.deepEqual(w.after, { from: '2026-11-02', to: '2026-11-29' })
-  const t = (clicks: number, impressions: number) => ({ clicks, impressions, ctr: impressions ? clicks / impressions : 0, position: 8 })
-  assert.equal(measureOutcome(t(20, 1000), t(30, 1000)).outcome, 'win')
-  assert.equal(measureOutcome(t(30, 1000), t(20, 1000)).outcome, 'loss')
-  assert.equal(measureOutcome(t(20, 1000), t(21, 1000)).outcome, 'neutral')
-  assert.equal(measureOutcome(t(1, 20), t(4, 30)).outcome, 'neutral')
-  assert.equal(measureOutcome(t(3, 1000), t(4, 400)).outcome, 'win') // CTR 0.3% to 1%
+  const w2 = measureWindows('2026-11-01T10:00:00Z', 28, 2)
+  assert.deepEqual(w2.before, w.before)
+  assert.deepEqual(w2.after, { from: '2026-11-30', to: '2026-12-27' })
+  const t = (clicks: number, impressions: number, position = 8) => ({ clicks, impressions, ctr: impressions ? clicks / impressions : 0, position })
+  const v = (before: ReturnType<typeof t>, after: ReturnType<typeof t>, extra = {}) => measureVerdict({ before, after, ...extra }).verdict
+  assert.equal(v(t(20, 1000), t(30, 1000)), 'keep')
+  assert.equal(v(t(30, 1000), t(20, 1000)), 'rollback') // fewer clicks, lower CTR
+  assert.equal(v(t(30, 1000), t(20, 500)), 'watch') // fewer clicks, CTR up: impressions fell
+  assert.equal(v(t(20, 1000), t(21, 1000)), 'watch')
+  assert.equal(v(t(1, 20), t(4, 30)), 'inconclusive') // too little data
+  assert.equal(v(t(3, 1000), t(4, 400)), 'keep') // CTR 0.3% to 1% at a stable position
+  assert.equal(v(t(3, 1000, 8), t(4, 400, 4)), 'watch') // CTR up but the position moved: not CTR alone
+  assert.equal(v(t(20, 1000), t(26, 1000), { overlaps: ['site note 2026-11-10: outage'] }), 'inconclusive')
+  assert.equal(v(t(20, 1000, 8), t(40, 1000, 7), { overlaps: ['another change'] }), 'keep') // large and consistent
+  assert.equal(v(t(20, 1000), t(30, 1000), { missingDays: { before: 0, after: 3 } }), 'inconclusive')
+  assert.equal(v(t(20, 1000), t(20, 1000), { signupsBefore: 1, signupsAfter: 4 }), 'keep')
+})
+
+check('measurement: kinds scored down by results or rejections', () => {
+  const s = (kind: string, o: Partial<{ keep: number; rollback: number; approved: number; rejected: number }>) => ({ kind, keep: 0, watch: 0, rollback: 0, inconclusive: 0, approved: 0, rejected: 0, ...o })
+  assert.deepEqual(scoredDownKinds([s('title', { rollback: 2, keep: 1 }), s('faq', { rollback: 2, keep: 2 })]).map((k) => k.kind), ['title'])
+  assert.deepEqual(scoredDownKinds([s('description', { rejected: 3, approved: 2 }), s('internal_links', { rejected: 2 })]).map((k) => k.kind), ['description'])
 })
 
 check('robots.txt: own group first, longest rule wins, Allow on a tie, wildcards', () => {

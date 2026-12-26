@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { CONSENT_COOKIE_NAME as COOKIE_NAME, loadGoogleAnalytics as loadAnalytics } from '@/lib/analytics'
+import { rememberLandingPage } from '@/lib/landing-page'
 
 // GA itself is bootstrapped by GA_BOOTSTRAP_SCRIPT in the root layout, which
 // also loads it on page load for returning visitors who already consented.
@@ -23,6 +24,8 @@ export default function CookieConsent() {
   const [analyticsEnabled, setAnalyticsEnabled] = useState(false)
 
   useEffect(() => {
+    // Notes the first page of this visit; kept only with analytics consent.
+    rememberLandingPage()
     const existing = getCookie(COOKIE_NAME)
     if (existing === 'all') {
       // Normally a no-op (the layout bootstrap already loaded GA), kept as a
@@ -38,6 +41,7 @@ export default function CookieConsent() {
 
   const acceptAll = () => {
     setCookie(COOKIE_NAME, 'all')
+    rememberLandingPage()
     loadAnalytics()
     setVisible(false)
   }
@@ -50,6 +54,7 @@ export default function CookieConsent() {
   const savePreferences = () => {
     if (analyticsEnabled) {
       setCookie(COOKIE_NAME, 'all')
+      rememberLandingPage()
       loadAnalytics()
     } else {
       setCookie(COOKIE_NAME, 'necessary')

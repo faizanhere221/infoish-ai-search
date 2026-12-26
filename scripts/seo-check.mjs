@@ -259,5 +259,21 @@ await check('pages: every static page reads its overrides; every TSX post render
   assert.deepEqual(problems, [])
 })
 
+await check('measurement: first landing page paths and the v4.1 verdicts', async () => {
+  const { cleanLandingPath } = await import(tsUrl('src/lib/landing-path.ts'))
+  assert.equal(cleanLandingPath('/influencers/usa?utm_source=x#top'), '/influencers/usa')
+  assert.equal(cleanLandingPath('/'), '/')
+  for (const bad of ['https://evil.com/x', '//evil.com', '/a/../b', 'blog', '/<script>', '/' + 'a'.repeat(300), 42, null]) {
+    assert.equal(cleanLandingPath(bad), null, String(bad).slice(0, 40))
+  }
+  const m = await import(tsUrl('src/lib/seo/measure.ts'))
+  assert.deepEqual([...m.MEASURE_VERDICTS], ['keep', 'watch', 'rollback', 'inconclusive'])
+  const t = (clicks, impressions) => ({ clicks, impressions, ctr: clicks / impressions, position: 8 })
+  assert.equal(m.measureVerdict({ before: t(20, 1000), after: t(30, 1000) }).verdict, 'keep')
+  assert.equal(m.measureVerdict({ before: t(30, 1000), after: t(20, 1000) }).verdict, 'rollback')
+  assert.equal(m.measureDueAfterDays(1), 31)
+  assert.equal(m.measureDueAfterDays(2), 59)
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

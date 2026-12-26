@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { GSC_LAG_DAYS, MEASURE_WINDOW_DAYS } from '@/lib/seo/limits'
-import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { loadDueMeasurements } from '@/lib/seo/measure-server'
+import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -23,6 +24,8 @@ interface LogRow {
   measured_at: string | null
   measure: Record<string, unknown> | null
   outcome: string | null
+  data_through?: string | null
+  annotations?: string[] | null
 }
 
 // GET /api/admin/seo/changes
@@ -32,6 +35,11 @@ interface LogRow {
 //           28 + 3 days ago (Search Console lags ~3 days), not rolled back,
 //           not measured yet. The agent compares the 28 days before and
 //           after and posts the result to /changes/[proposalId]/measure.
+//           From schema 3 (seo_measurement_migration.sql) the answer is
+//           `measurements`: round 1 and round 2 (a watch verdict, 28 days
+//           later), each with its windows, overlaps (other changes on the
+//           page, site notes), missing Search Console days and signups whose
+//           first landing page is the page (loadDueMeasurements()).
 export async function GET(request: NextRequest) {
   const caller = getSeoCaller(request)
   if (!caller) {return seoUnauthorized()}
@@ -40,7 +48,11 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    if (due && version >= SEO_SCHEMA.measurement) {
+      return NextResponse.json({ measurements: await loadDueMeasurements(supabase) })
+    }
     let q = supabase.from('seo_changes_log').select('*').order('applied_at', { ascending: false }).limit(500)
     if (due) {
       const cutoff = new Date(Date.now() - (MEASURE_WINDOW_DAYS + GSC_LAG_DAYS) * DAY).toISOString()
@@ -58,12 +70,13 @@ export async function GET(request: NextRequest) {
       for (const p of props ?? []) {titles.set(p.id, { title: p.title, kind: p.kind, query: p.query })}
     }
 
-    const grouped = new Map<string, { proposal_id: string | null; path: string; applied_at: string; rolled_back_at: string | null; measured_at: string | null; measure: unknown; outcome: string | null; title: string | null; kind: string | null; query: string | null; fields: Omit<LogRow, 'proposal_id' | 'path'>[] }>()
+    const grouped = new Map<string, { proposal_id: string | null; path: string; applied_at: string; rolled_back_at: string | null; measured_at: string | null; measure: unknown; outcome: string | null; data_through: string | null; annotations: string[]; title: string | null; kind: string | null; query: string | null; fields: Omit<LogRow, 'proposal_id' | 'path'>[] }>()
     for (const r of rows) {
       const key = r.proposal_id ?? r.id
       const entry = grouped.get(key) ?? {
         proposal_id: r.proposal_id, path: r.path, applied_at: r.applied_at, rolled_back_at: r.rolled_back_at,
         measured_at: r.measured_at, measure: r.measure, outcome: r.outcome,
+        data_through: r.data_through ?? null, annotations: r.annotations ?? [],
         title: r.proposal_id ? titles.get(r.proposal_id)?.title ?? null : null,
         kind: r.proposal_id ? titles.get(r.proposal_id)?.kind ?? null : null,
         query: r.proposal_id ? titles.get(r.proposal_id)?.query ?? null : null,
