@@ -1,14 +1,15 @@
-import { GoogleAuth } from 'google-auth-library'
+import { GoogleAuth, OAuth2Client } from 'google-auth-library'
 import type { GscRow } from './rules.ts'
+import { checkOAuthScopes, GOOGLE_READONLY_SCOPES, shouldFallBack, type GoogleCreds } from './google-auth.ts'
 
-// Search Console and GA4 Data API, read-only, with one service account
-// (GOOGLE_SERVICE_ACCOUNT_JSON). google-auth-library signs the token
-// request and refreshes the token; nothing here handles keys by hand.
+// Search Console and GA4 Data API, read-only. The service account
+// (GOOGLE_SERVICE_ACCOUNT_JSON) goes first; when it is not set, its token
+// request fails, or Google answers 401 / 403 for it (an account that could
+// not be added to the property), the run switches to the OAuth refresh token
+// (GOOGLE_OAUTH_*, google-auth.ts) for the rest of the run. google-auth-library
+// signs and refreshes the tokens; nothing here prints or stores one.
 
-const SCOPES = [
-  'https://www.googleapis.com/auth/webmasters.readonly',
-  'https://www.googleapis.com/auth/analytics.readonly',
-]
+const SCOPES = [...GOOGLE_READONLY_SCOPES]
 
 export class GoogleError extends Error {
   constructor(public status: number, message: string) {
@@ -17,24 +18,68 @@ export class GoogleError extends Error {
 }
 
 export class Google {
-  private auth: GoogleAuth
+  private serviceAuth: GoogleAuth | null
+  private oauthClient: OAuth2Client | null = null
+  private oauthChecked = false
+  /** Which credentials the requests use now. */
+  authMode: 'service_account' | 'oauth'
   requests = 0
 
-  constructor(serviceAccountJson: string, private gscProperty: string, private ga4PropertyId: string) {
-    let credentials: Record<string, unknown>
-    try {
-      credentials = JSON.parse(serviceAccountJson)
-    } catch {
-      throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON (paste the whole key file as one line)')
+  constructor(private creds: GoogleCreds, private gscProperty: string, private ga4PropertyId: string) {
+    this.serviceAuth = creds.serviceAccount ? new GoogleAuth({ credentials: creds.serviceAccount, scopes: SCOPES }) : null
+    this.authMode = this.serviceAuth ? 'service_account' : 'oauth'
+  }
+
+  private switchToOAuth(why: string): boolean {
+    if (this.authMode === 'oauth' || !this.creds.oauth) {return false}
+    console.log(`Google: ${why}; using the OAuth refresh token for the rest of this run`)
+    this.authMode = 'oauth'
+    return true
+  }
+
+  private async oauthToken(): Promise<string> {
+    const o = this.creds.oauth
+    if (!o) {throw new Error('No Google OAuth credentials set')}
+    if (!this.oauthClient) {
+      this.oauthClient = new OAuth2Client({ clientId: o.clientId, clientSecret: o.clientSecret })
+      this.oauthClient.setCredentials({ refresh_token: o.refreshToken })
     }
-    if (credentials.type !== 'service_account') {throw new Error('GOOGLE_SERVICE_ACCOUNT_JSON is not a service account key')}
-    this.auth = new GoogleAuth({ credentials, scopes: SCOPES })
+    let token: string | null | undefined
+    try {
+      token = (await this.oauthClient.getAccessToken()).token
+    } catch (err) {
+      // invalid_grant: the refresh token was revoked, or expired (an app in Testing expires them after 7 days).
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(`Google OAuth refresh failed (${msg.slice(0, 120)}): run agents/scripts/google-oauth.mjs again and update GOOGLE_OAUTH_REFRESH_TOKEN`)
+    }
+    if (!token) {throw new Error('Google OAuth returned no access token')}
+    if (!this.oauthChecked) {
+      // Once per run: the token must carry only the two read-only scopes.
+      const info = await this.oauthClient.getTokenInfo(token)
+      const { extra, missing } = checkOAuthScopes(info.scopes ?? [])
+      if (extra.length) {throw new Error(`Google OAuth token has scopes beyond read-only (${extra.join(', ')}): make a new one with agents/scripts/google-oauth.mjs`)}
+      if (missing.length) {throw new Error(`Google OAuth token lacks ${missing.join(', ')}: make a new one with agents/scripts/google-oauth.mjs and tick both boxes`)}
+      this.oauthChecked = true
+    }
+    return token
+  }
+
+  private async token(): Promise<string> {
+    if (this.authMode === 'service_account' && this.serviceAuth) {
+      try {
+        const token = await this.serviceAuth.getAccessToken()
+        if (token) {return token}
+        if (!this.switchToOAuth('the service account returned no access token')) {throw new Error('Google returned no access token')}
+      } catch (err) {
+        if (!this.switchToOAuth('the service account token request failed')) {throw err}
+      }
+    }
+    return this.oauthToken()
   }
 
   private async post<T>(url: string, body: unknown): Promise<T> {
     for (let attempt = 1; ; attempt++) {
-      const token = await this.auth.getAccessToken()
-      if (!token) {throw new Error('Google returned no access token')}
+      const token = await this.token()
       this.requests++
       const res = await fetch(url, {
         method: 'POST',
@@ -47,6 +92,9 @@ export class Google {
       const msg = (() => {
         try { return String((JSON.parse(text) as { error?: { message?: string } }).error?.message ?? text) } catch { return text }
       })().slice(0, 300)
+      if (shouldFallBack(res.status) && this.authMode === 'service_account' && this.switchToOAuth(`Google refused the service account (${res.status})`)) {
+        continue
+      }
       if ((res.status === 429 || res.status >= 500) && attempt < 4) {
         await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt))
         continue

@@ -14,6 +14,8 @@ import {
 } from './rules.ts'
 import { verifiedFor } from './types.ts'
 import { analyzePage, duplicateMetadata, linkIssue, robotsIssues, sitemapUrlIssue } from './technical.ts'
+import { checkOAuthScopes, GOOGLE_READONLY_SCOPES, googleCredsFromEnv, shouldFallBack } from './google-auth.ts'
+import { Google, GoogleError } from './google.ts'
 
 let passed = 0
 function check(name: string, fn: () => void) {
@@ -246,5 +248,75 @@ check('technical: broken links, redirect chains, bad sitemap URLs, robots blocks
   assert.deepEqual(r.map((x) => x.url), ['https://infoishai.com/pricing'])
   assert.deepEqual(robotsIssues(null, ['https://infoishai.com/pricing']), [])
 })
+
+const SA = JSON.stringify({ type: 'service_account', client_email: 'x@p.iam.gserviceaccount.com', private_key: 'k' })
+const OAUTH = { GOOGLE_OAUTH_CLIENT_ID: 'id', GOOGLE_OAUTH_CLIENT_SECRET: 'secret', GOOGLE_OAUTH_REFRESH_TOKEN: 'rt' }
+
+check('google auth: service account, OAuth, both, neither, half set', () => {
+  const sa = googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: SA })
+  assert.equal(sa.serviceAccount?.type, 'service_account')
+  assert.equal(sa.oauth, null)
+  const oa = googleCredsFromEnv(OAUTH)
+  assert.equal(oa.serviceAccount, null)
+  assert.deepEqual(oa.oauth, { clientId: 'id', clientSecret: 'secret', refreshToken: 'rt' })
+  const both = googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: SA, ...OAUTH })
+  assert.ok(both.serviceAccount && both.oauth)
+  assert.throws(() => googleCredsFromEnv({}), /No Google credentials/)
+  assert.throws(() => googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: '  ', GOOGLE_OAUTH_CLIENT_ID: 'id' }), /half set: missing GOOGLE_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_REFRESH_TOKEN/)
+  assert.throws(() => googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: '{nope' }), /not valid JSON/)
+  assert.throws(() => googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: '{"type":"authorized_user"}' }), /not a service account key/)
+  // Error messages never carry a value.
+  try { googleCredsFromEnv({ GOOGLE_OAUTH_CLIENT_ID: 'id', GOOGLE_OAUTH_REFRESH_TOKEN: 'rt-secret' }) } catch (e) { assert.ok(!String(e).includes('rt-secret')) }
+})
+
+check('google auth: read-only scopes only, 401 / 403 falls back', () => {
+  assert.deepEqual(checkOAuthScopes([...GOOGLE_READONLY_SCOPES]), { extra: [], missing: [] })
+  assert.deepEqual(checkOAuthScopes([...GOOGLE_READONLY_SCOPES, 'openid', 'https://www.googleapis.com/auth/userinfo.email']).extra, [])
+  assert.deepEqual(checkOAuthScopes([...GOOGLE_READONLY_SCOPES, 'https://www.googleapis.com/auth/webmasters']).extra, ['https://www.googleapis.com/auth/webmasters'])
+  assert.deepEqual(checkOAuthScopes(['https://www.googleapis.com/auth/analytics.readonly']).missing, ['https://www.googleapis.com/auth/webmasters.readonly'])
+  assert.ok(GOOGLE_READONLY_SCOPES.every((s) => s.endsWith('.readonly')))
+  assert.equal(shouldFallBack(403), true)
+  assert.equal(shouldFallBack(401), true)
+  assert.equal(shouldFallBack(400), false)
+  assert.equal(shouldFallBack(429), false)
+  assert.equal(new Google(googleCredsFromEnv({ GOOGLE_SERVICE_ACCOUNT_JSON: SA, ...OAUTH }), 'sc-domain:x', '1').authMode, 'service_account')
+  assert.equal(new Google(googleCredsFromEnv(OAUTH), 'sc-domain:x', '1').authMode, 'oauth')
+})
+
+{
+  // The fallback itself, with a fake fetch: the service account gets 403, OAuth gets the data.
+  type Stub = { serviceAuth: { getAccessToken: () => Promise<string> }; oauthToken: () => Promise<string> }
+  const realFetch = globalThis.fetch
+  const seen: string[] = []
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    const auth = String((init.headers as Record<string, string>).Authorization)
+    seen.push(auth)
+    return auth === 'Bearer oa'
+      ? new Response(JSON.stringify({ rows: [{ clicks: 3, impressions: 10, ctr: 0.3, position: 4 }] }), { status: 200 })
+      : new Response(JSON.stringify({ error: { message: 'User does not have sufficient permission' } }), { status: 403 })
+  }) as typeof fetch
+  const make = (env: Record<string, string>) => {
+    const g = new Google(googleCredsFromEnv(env), 'sc-domain:x', '1')
+    ;(g as unknown as Stub).serviceAuth = { getAccessToken: async () => 'sa' }
+    ;(g as unknown as Stub).oauthToken = async () => 'oa'
+    return g
+  }
+  try {
+    const g = make({ GOOGLE_SERVICE_ACCOUNT_JSON: SA, ...OAUTH })
+    const r = await g.gscPageTotals('https://infoishai.com/', '2026-12-01', '2026-12-28')
+    assert.equal(r.clicks, 3)
+    assert.equal(g.authMode, 'oauth')
+    assert.deepEqual(seen, ['Bearer sa', 'Bearer oa'])
+    seen.length = 0
+    await g.gscPageTotals('https://infoishai.com/', '2026-12-01', '2026-12-28')
+    assert.deepEqual(seen, ['Bearer oa'], 'stays on OAuth for the rest of the run')
+    const only = make({ GOOGLE_SERVICE_ACCOUNT_JSON: SA })
+    await assert.rejects(only.gscPageTotals('https://infoishai.com/', '2026-12-01', '2026-12-28'), (e) => e instanceof GoogleError && e.status === 403)
+    passed++
+    console.log('PASS  google auth: a 403 for the service account switches to OAuth for the rest of the run')
+  } finally {
+    globalThis.fetch = realFetch
+  }
+}
 
 console.log(`\n${passed} passed`)

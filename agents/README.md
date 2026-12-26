@@ -50,7 +50,7 @@ Env vars (set in Railway, never in the image; names from `.env.example`):
 
 - agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
 - agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
-- agent-seo: `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY`, `GA4_PROPERTY_ID` (see Agent 2 below).
+- agent-seo: `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON` and / or `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` + `GOOGLE_OAUTH_REFRESH_TOKEN`, `GSC_PROPERTY`, `GA4_PROPERTY_ID` (see Agent 2 below).
 
 Email goes through the Resend HTTPS API, never SMTP: Railway Hobby blocks outbound SMTP (ports 25, 465, 587). Each send times out after 15 s (`email.send_timeout_ms`), so a stuck send fails the run instead of hanging the job.
 
@@ -109,3 +109,13 @@ npm run seo:check              # pure tests: detection, robots.txt, sitemaps, me
 7. /admin/outreach/team, Agents (super admin): add `seo` and make a key (`SEO_AGENT_KEY`); add `writer` and make a key for the scheduled writing task (`WRITER_AGENT_KEY`, docs/seo-writer-prompt.md). Never an admin token.
 8. Railway: a third service from this repo, Root Directory empty, config file `agents/railway.seo.json`, env vars `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY`, `GA4_PROPERTY_ID`.
 9. First, locally with `agents/.env.local`: `npm run seo:dry -- --measure` (checks Google access, costs nothing). Then the cron takes over.
+
+### Agent 2: Google OAuth fallback
+
+Google sometimes refuses to add a new service account to Search Console or GA4 ("email not found"). Then the runner uses an OAuth refresh token for a person who already has access. Order: the service account when `GOOGLE_SERVICE_ACCOUNT_JSON` is set; OAuth when it is empty, its token request fails, or Google answers 401 / 403 for it (the switch is logged and holds for the rest of the run; `counts.google_auth` says which one the run ended on). Scopes `webmasters.readonly` and `analytics.readonly` only: the runner checks the token's scopes once per run and stops on anything more.
+
+1. Google Cloud console, the project with the two APIs enabled (step 1 above). APIs and Services, **OAuth consent screen** (Google Auth Platform): User type **External**, app name `Infoishai SEO agent`, your support and developer email. Data access: add `.../auth/webmasters.readonly` and `.../auth/analytics.readonly` only. Audience: **Publish app** (Production). An app left in Testing expires refresh tokens after 7 days. The app stays unverified, which is fine for your own account (up to 100 users): the consent screen shows "Google hasn't verified this app", click Advanced, then continue.
+2. **Clients**, Create client, Application type **Desktop app**, name `seo-agent-local`. Copy the client ID and secret into `agents/.env.local` as `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` (a Desktop client needs no redirect URI: the script listens on 127.0.0.1).
+3. `cd agents && node scripts/google-oauth.mjs`. Sign in with the Google account that is an owner / user on the Search Console property and has at least Viewer on the GA4 property, tick both boxes. The terminal prints the refresh token once; nothing is written to a file. Put it in `GOOGLE_OAUTH_REFRESH_TOKEN` (Railway, and `agents/.env.local` if you run locally).
+4. Railway agent-seo: add `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`; keep or empty `GOOGLE_SERVICE_ACCOUNT_JSON`. Then `npm run seo:dry -- --measure`.
+5. A token stops working when you remove the app at myaccount.google.com/permissions, when it goes unused for 6 months, or when the app is back in Testing (7 days). The run then fails with "Google OAuth refresh failed": run step 3 again and replace the Railway value.

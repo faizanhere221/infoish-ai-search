@@ -19,6 +19,7 @@ import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { SeoApi } from './api.ts'
 import { collectCompetitor, ourPageMeta, techTrends } from './fetchers.ts'
 import { Google } from './google.ts'
+import { googleCredsFromEnv } from './google-auth.ts'
 import { SeoModel, type BatchRequest } from './model.ts'
 import { runTechnicalCheck, type TechResult } from './technical.ts'
 import {
@@ -84,6 +85,8 @@ interface Counts extends Record<string, unknown> {
   competitor_errors: number
   web_searches: number
   google_requests: number
+  /** Credentials the Google requests ended on: service_account, or oauth after the fallback. */
+  google_auth?: 'service_account' | 'oauth'
   learnings: number
   skipped_budget: string | null
   batch: string | null
@@ -777,7 +780,7 @@ async function main() {
   const key = requireEnv('SEO_AGENT_KEY')
   const api = new AdminApi(base, key)
   const seo = new SeoApi(base, key)
-  const google = new Google(requireEnv('GOOGLE_SERVICE_ACCOUNT_JSON'), requireEnv('GSC_PROPERTY'), requireEnv('GA4_PROPERTY_ID'))
+  const google = new Google(googleCredsFromEnv(process.env), requireEnv('GSC_PROPERTY'), requireEnv('GA4_PROPERTY_ID'))
 
   const [ctx, seed] = await Promise.all([seo.context(), seo.seed()])
   const prompt = readFileSync(join(AGENTS_DIR, 'seo', 'prompt.md'), 'utf8')
@@ -805,6 +808,7 @@ async function main() {
     console.error(`Run failed: ${error}`)
   }
   run.counts.google_requests = google.requests
+  run.counts.google_auth = google.authMode
   run.counts.web_searches = model?.webSearches ?? 0
   if (model) {run.counts.tokens = model.tokens as unknown as Record<string, unknown>}
   const cost = model?.cost() ?? 0
