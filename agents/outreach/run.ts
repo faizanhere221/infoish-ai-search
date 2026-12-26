@@ -22,8 +22,8 @@ import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../l
 import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
-import { bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, finishDraft, type FeeLine, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
-import { classifySchema, draftSchema, extractSchema, lessonSchema, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
+import { applyFeeOnTop, bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
+import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
@@ -450,7 +450,7 @@ async function main() {
 
     // Category: deterministic rules first, then the model.
     let c: Classified
-    const none = { signature_name: null, signature_title: null, asked_about: [] }
+    const none = { signature_name: null, signature_title: null, asked_about: [], payment_terms: null }
     if (stop) {
       c = { category: 'opt_out', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: `Asked us to stop emailing ("${stop.slice(0, 120)}").`, ...none }
     } else if (bounce) {
@@ -483,6 +483,7 @@ async function main() {
       category: c.category,
       confidence: c.confidence,
       flags: c.flags,
+      sender_kind: c.sender_kind,
       lead_name: match?.lead ? String(match.lead.name ?? match.lead.company ?? match.lead_id) : null,
       match_via: match?.via.slice(0, 255) ?? null,
       thread: [
@@ -574,7 +575,9 @@ async function main() {
       return
     }
 
-    const sensitive = c.flags.some((f) => f === 'legal_terms' || f === 'payment_details' || f === 'exclusivity' || f === 'suspicious')
+    // Exclusivity alone never stops a draft: a rate card often lists it as an
+    // extra cost. Exclusivity terms they want agreed come as a draft open point.
+    const sensitive = c.flags.some((f) => (NEEDS_YOU_FLAGS as readonly string[]).includes(f))
 
     // 4. Brands: always urgent, a suggested reply, never answered alone.
     if (leadMatch?.lead_type === 'brand' || (!leadMatch && c.sender_kind === 'brand')) {
@@ -592,7 +595,7 @@ async function main() {
       const brandLead = leadMatch ? 'A brand replied. Reply yourself; the agent never answers brands.' : 'New brand inbound (not in the CRM).'
       if (claude && !sensitive && c.needs_reply) {
         const d = await writeDraft({ kind: 'brand', match, mailbox: m.mailbox, messages: [m], classified: [c], extracted: null, unread: [], persona: null })
-        await proposeDraft(d, { who: `URGENT brand ${who}`, base, context: ctx(), dedupe: dk('reply'), priority: 'urgent', lead: `${brandLead} ${c.summary}` })
+        await proposeDraft(d, { who: `URGENT brand ${who}`, base, context: ctx(), dedupe: dk('reply'), priority: 'urgent', lead: `${brandLead} ${c.summary}`, extraNote: paymentTermsNote([c]) })
         return
       }
       const kq = tdk('question')
@@ -727,7 +730,7 @@ async function main() {
 
     if (merged) {
       const current = await api.creatorDb(leadId)
-      const db = dbPayload(merged, current, !!persona, today())
+      const db = dbPayload(applyFeeOnTop(merged), current, !!persona, today())
       if (dry) {console.log(`  Database: ${current.entry ? 'entry on file' : 'not in the Database yet'}; ${db ? `new: ${[...Object.keys(db.fields), db.rates.length ? `${db.rates.length} rate(s)` : '', db.quality_flags ? 'persona flag' : ''].filter(Boolean).join(', ')}` : 'nothing new, no update'}`)}
       if (db) {
         await propose({
@@ -773,18 +776,28 @@ async function main() {
       }
     }
 
+    // Our 10% on top: their creator rate = net / 0.9, up to the next 5 (rules.ts).
+    const feeOnTop: FeeOnTopRate[] = merged ? feeOnTopRates(merged) : []
+    if (dry && feeOnTop.length) {console.log(`  fee on top:${feeOnTopNote(feeOnTop)}`)}
     if (g.turns.some((t) => t.sensitive)) {console.log('  draft: none (flagged message, question item instead)'); return}
     if (!g.turns.some((t) => t.c.needs_reply)) {console.log('  draft: none (no reply needed)'); return}
     if (!claude) {return}
     if (pausedNow()) {console.log('  budget at the pause line: reply draft skipped'); return}
     const d = await writeDraft({
       kind: 'creator', match: g.match, mailbox: last.m.mailbox, messages: g.turns.map((t) => t.m), classified: g.turns.map((t) => t.c),
-      extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona,
+      extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona, feeOnTop,
     })
-    await proposeDraft(d, { who, base: last.base, context: ctxG(), dedupe: gk('reply'), priority: 'normal', extraNote: personaNote })
+    await proposeDraft(d, { who, base: last.base, context: ctxG(), dedupe: gk('reply'), priority: 'normal', extraNote: `${personaNote}${paymentTermsNote(g.turns.map((t) => t.c))}${feeOnTopNote(feeOnTop)}` })
+  }
+
+  // Payment terms they quoted never stop a draft: they go in the note.
+  function paymentTermsNote(cs: Classified[]): string {
+    const terms = [...new Set(cs.map((c) => c.payment_terms?.trim()).filter((t): t is string => !!t))]
+    return terms.length ? ` Payment terms they quoted: ${terms.join('; ').slice(0, 300)}. The draft does not accept them; agree terms yourself.` : ''
   }
 
   interface DraftInput {
+    feeOnTop?: FeeOnTopRate[] // creator asked for our 10% on top: the runner states their creator rate
     kind: 'creator' | 'brand' | 'closing'
     match: Match | null
     mailbox: string
@@ -811,7 +824,9 @@ async function main() {
       askedBudget: asked.has('budget'),
       playbook,
     }
-    const feeLine = o.kind === 'creator' && !opts.feeSaid ? feeLineFor(o.match?.on_infoishai) : null
+    // Fee on top: the runner adds the creator-rate line instead of the fee line.
+    const topLine = o.kind === 'creator' ? feeOnTopLine(o.feeOnTop ?? []) : null
+    const feeLine = topLine ?? (o.kind === 'creator' && !opts.feeSaid ? feeLineFor(o.match?.on_infoishai) : null)
     const prompt = draftPrompt(o, opts, feeLine)
     let d: Draft = await claude.run('draft', draftSchema, prompt)
     let problems = checkDraft(stripSignature(d.body), opts)
@@ -947,7 +962,8 @@ async function main() {
             d = await claude.run('draft', draftSchema, `${prompt}\n\nYour rewrite failed these checks: ${problems.join('; ')}. Fix them.\n\nYour rewrite:\n${d.body}`)
             problems = checkDraft(stripSignature(d.body), opts)
           }
-          const redoFee = isCreator && !feeSaid && a.lead_id ? feeLineFor((await api.lead('creator', a.lead_id)).on_infoishai) : null
+          const redoTop = isCreator && ctxIn.extracted && typeof ctxIn.extracted === 'object' ? feeOnTopLine(feeOnTopRates(ctxIn.extracted as unknown as Extracted)) : null
+          const redoFee = redoTop ?? (isCreator && !feeSaid && a.lead_id ? feeLineFor((await api.lead('creator', a.lead_id)).on_infoishai) : null)
           const text = finishDraft(stripSignature(d.body), signatureFor(config, mailbox), config.signatures.company_line, redoFee)
           await propose({
             summary: `redraft of ${a.id}`,
@@ -1018,7 +1034,7 @@ async function main() {
     ].filter(Boolean).join('\n\n')
   }
 
-  function draftPrompt(o: DraftInput, opts: CheckOptions, feeLine: FeeLine | null): string {
+  function draftPrompt(o: DraftInput, opts: CheckOptions, feeLine: string | null): string {
     const goal = o.kind === 'brand'
       ? 'Suggest a reply Faizan can send to this brand. He reviews it first. Offer the next step they asked for; never name other client brands, never quote budgets, never promise a booking.'
       : o.kind === 'closing'
@@ -1028,11 +1044,13 @@ async function main() {
     const rules = [
       'Write only the reply text and end with a sign-off line such as "Best,". Never write a name, title, company line or signature: the runner adds it for the mailbox.',
       `Never use these words: ${opts.banned.join(', ')}. Negative contractions (can't, won't, don't) are fine. No em dashes.`,
+      'Payment terms they quoted (upfront, deposits, net days): do not accept, refuse or discuss them; Faizan sees them in the note. Draft the rest as usual.',
       'Never commit Infoishai to bookings or selection, dates or deadlines, prices or budgets, payments, product or platform changes, or name a brand. Ordinary follow-ups ("I\'ll come back to you", "we\'ll be in touch") are fine.',
       'Never state what brands want, ask for or usually do, unless the playbook says that exact thing.',
-      'open_point: only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity, usage rights). Still draft everything else and leave just that point out. For anything else, answer or ask in the draft and set open_point to null.',
+      'open_point: only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity terms they ask us to agree to (an exclusivity fee on a rate card is a rate, not an open point), usage rights). Still draft everything else and leave just that point out. For anything else, answer or ask in the draft and set open_point to null.',
       opts.creator && !opts.openBrief ? 'Never use the word "campaign": this creator is not linked to an open brief. Talk about paid deals with tech and AI brands instead.' : '',
-      o.kind === 'creator' ? (feeLine ? 'Do not write about fees: the runner adds the fee line itself.' : 'Do not mention fees: our earlier email already covered them.') : '',
+      o.kind === 'creator' && o.feeOnTop?.length ? 'They asked for our 10% on top of their rate. Do not write about fees, rates or prices, and do not make it an open point: the runner adds one line with their creator rate. Thank them for the rates.' : '',
+      o.kind === 'creator' && !o.feeOnTop?.length ? (feeLine ? 'Do not write about fees: the runner adds the fee line itself.' : 'Do not mention fees: our earlier email already covered them.') : '',
       o.kind === 'closing' ? 'Do not mention fees.' : '',
       opts.askedPayment ? '' : 'Do not mention payment methods (Wise, Payoneer, bank) or payment timing.',
       opts.askedBudget ? '' : 'Do not mention budgets.',

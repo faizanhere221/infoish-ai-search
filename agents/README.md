@@ -22,6 +22,7 @@ Files: `outreach/prompt.md` (system prompt), `outreach/config.yaml` (models, cap
 npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11   # dry run: reads, prints the plan, writes nothing
 npm run outreach:dry -- --since 2026-12-09 --until 2026-12-11 --no-llm   # same, no model calls ($0)
 npm run outreach                                                 # live run: approvals + agent_runs
+npm run outreach:check                                           # pure tests: fee on top, needs-you flags
 npm run typecheck
 ```
 

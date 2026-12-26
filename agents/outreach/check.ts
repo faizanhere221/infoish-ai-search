@@ -1,0 +1,78 @@
+// Agent 5 pure checks: npm run outreach:check (no network, no model, no email).
+import assert from 'node:assert/strict'
+import { applyFeeOnTop, checkDraft, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
+import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
+
+let passed = 0
+function check(name: string, fn: () => void) {
+  fn()
+  passed++
+  console.log(`PASS  ${name}`)
+}
+
+const ex = (o: Partial<Extracted>): Extracted => ({
+  rates: [], other_rates: [], availability: null, next_available_date: null, min_lead_days: null, payment_methods: [], upfront_pct: null,
+  fee_on_top: false, audience_countries: [], audience_languages: [], past_collabs: [], conditions: null, accounts_offered: [],
+  persona_name: false, persona_reason: null, unread_links: [],
+  manager: { is_manager: false, name: null, company: null, type: null, countries: [], platforms: [], other_creators: null, terms: null },
+  ...o,
+})
+const rate = (price: number, label = 'YouTube integration', currency: 'USD' | 'EUR' = 'USD') =>
+  ({ format: 'yt_integration' as const, label, price, currency, usage_rights: null, usage_note: null })
+
+check('fee on top: creator rate = net / 0.9, rounded up to the next 5', () => {
+  assert.equal(grossUpNetRate(4000), 4445) // 4444.44
+  assert.equal(grossUpNetRate(4500), 5000) // exact, no extra 5
+  assert.equal(grossUpNetRate(900), 1000)
+  assert.equal(grossUpNetRate(1000), 1115) // 1111.11
+  assert.equal(grossUpNetRate(100), 115) // 111.11
+  assert.equal(grossUpNetRate(99.5), 115) // 110.56
+  for (const net of [1, 7, 333, 1234.56, 5076, 9999]) {
+    const r = grossUpNetRate(net)
+    assert.equal(r % 5, 0, `multiple of 5 for ${net}`)
+    assert.ok(r * 0.9 >= net - 1e-9, `creator keeps at least the net rate for ${net}`)
+    assert.ok((r - 5) * 0.9 < net, `the smallest such rate for ${net}`)
+  }
+})
+
+check('fee on top: no separate fee; the brand 10% (min $100) goes on the creator rate', () => {
+  const [r] = feeOnTopRates(ex({ fee_on_top: true, rates: [rate(4000)] }))
+  assert.deepEqual(r, { label: 'YouTube integration', currency: 'USD', net: 4000, rate: 4445, receive: 4000.5, brand_fee: 444.5, brand_pays: 4889.5 })
+  const [small] = feeOnTopRates(ex({ fee_on_top: true, rates: [rate(450)] }))
+  assert.equal(small.rate, 500)
+  assert.equal(small.brand_fee, 100)
+  assert.equal(small.brand_pays, 600)
+  assert.deepEqual(feeOnTopRates(ex({ rates: [rate(4000)] })), [], 'only when they asked')
+})
+
+check('fee on top: the Database update stores the creator rate, with the net rate in the note', () => {
+  const out = applyFeeOnTop(ex({ fee_on_top: true, rates: [rate(4000)] }))
+  assert.equal(out.rates[0].price, 4445)
+  assert.match(out.rates[0].usage_note ?? '', /Net \$4,000 asked with our 10% on top/)
+  assert.equal(applyFeeOnTop(ex({ rates: [rate(4000)] })).rates[0].price, 4000)
+  assert.equal(mergeExtracted([ex({}), ex({ fee_on_top: true })])?.fee_on_top, true, 'any message asking for it counts')
+})
+
+check('fee on top: the draft gets one runner line with the rate, in place of the fee line; the note shows the sum', () => {
+  const rs = feeOnTopRates(ex({ fee_on_top: true, rates: [rate(4000), rate(900, 'Instagram Reel', 'EUR')] }))
+  const line = feeOnTopLine(rs) as string
+  assert.equal(line, 'As you asked, our 10% goes on top of your rate instead of coming out of it. Your creator rate becomes $4,445 for YouTube integration (you receive $4,000.50); EUR 1,000 for Instagram Reel (you receive EUR 900).')
+  assert.ok(!/[—–]/.test(line) && !/\b(can|just|that|may)\b/i.test(line), 'writing rules')
+  const draft = finishDraft('Thanks for the rates.\n\nBest,', 'Faizan', 'Infoishai Ltd', line)
+  assert.equal(draft.split(line).length, 2)
+  assert.ok(!draft.includes('comes out of your rate'), 'no marketplace fee line as well')
+  const redone = finishDraft(`Thanks again.\n\n${line}\n\nBest,`, 'Faizan', 'Infoishai Ltd', line)
+  assert.equal(redone.split(line).length, 2, 'a redraft never repeats the line')
+  const opts: CheckOptions = { banned: [], feeSaid: false, creator: true, openBrief: false, askedPayment: false, askedBudget: false, playbook: '' }
+  assert.ok(!checkDraft(`Thanks.\n\n${line}`, opts).some((p) => p.includes('fee')), 'the runner line never fails the fee check')
+  assert.ok(checkDraft('Thanks. Our 10% goes on top.', opts).some((p) => p.includes('fee')), 'the model still writes no fee text')
+  const note = feeOnTopNote(rs)
+  assert.ok(note.includes('net $4,000 / 0.9 = creator rate $4,445; brand pays $4,445 + $444.50 = $4,889.50'))
+  assert.equal(feeOnTopNote([]), '')
+})
+
+check('needs you: exclusivity and quoted payment terms never skip the draft', () => {
+  assert.deepEqual([...NEEDS_YOU_FLAGS], ['legal_terms', 'payment_details', 'suspicious'])
+})
+
+console.log(`\n${passed} passed`)

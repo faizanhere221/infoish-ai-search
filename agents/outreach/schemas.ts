@@ -19,13 +19,20 @@ export const classifySchema = z.object({
   interested: z.boolean(),
   needs_reply: z.boolean(),
   manages_other_creators: z.boolean(),
-  flags: z.array(z.enum(['legal_terms', 'payment_details', 'exclusivity', 'suspicious', 'asks_newsletter', 'mentions_budget'])),
+  flags: z.array(z.enum(['legal_terms', 'payment_details', 'exclusivity', 'suspicious', 'asks_newsletter', 'mentions_budget']))
+    .describe('exclusivity: only when they ask us to agree to or decide exclusivity terms. An exclusivity add-on price on a rate card is a rate, not this flag. payment_details: bank, payout or card details, or a request that we pay or send money; NOT payment terms they quote (those go in payment_terms).'),
+  payment_terms: z.string().nullable().describe('Payment terms they quoted, in their words (for example "100% upfront", "50% before posting, 50% after", "net 30"), else null'),
   asked_about: z.array(z.enum(ASKED_ABOUT)).describe('What the sender asked us about, if anything'),
   summary: z.string(),
   signature_name: z.string().nullable().describe("The sender's name as signed, or null"),
   signature_title: z.string().nullable().describe("The sender's job title as signed, or null"),
 })
 export type Classified = z.infer<typeof classifySchema>
+
+// Flags that send a reply to Faizan as a question with no draft. Exclusivity
+// is not one of them, nor payment terms a creator quotes (payment_terms): the
+// reply is drafted and the terms go in the item's note.
+export const NEEDS_YOU_FLAGS = ['legal_terms', 'payment_details', 'suspicious'] as const
 
 export const RATE_FORMAT_CODES = Object.keys(AGENT_RATE_FORMATS) as (keyof typeof AGENT_RATE_FORMATS)[]
 export type RateFormatCode = keyof typeof AGENT_RATE_FORMATS
@@ -48,6 +55,7 @@ export const extractSchema = z.object({
   min_lead_days: z.number().int().nullable(),
   payment_methods: z.array(z.enum(['wise', 'payoneer', 'bank', 'paypal', 'crypto'])),
   upfront_pct: z.number().nullable(),
+  fee_on_top: z.boolean().describe('True only when they ask for Infoishai\'s 10% to be added on top of their rate instead of coming out of it, so the prices they gave are what they want to receive (net)'),
   audience_countries: z.array(z.string()).describe('Top audience countries, largest share first, with % when shown, e.g. "United States 42%"'),
   audience_languages: z.array(z.string()),
   past_collabs: z.array(z.string()),
@@ -85,7 +93,7 @@ export const draftSchema = z.object({
   open_point: z.object({
     topic: z.enum(OPEN_POINT_TOPICS),
     question: z.string().describe('The question for Faizan, one or two sentences'),
-  }).nullable().describe('Only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity, usage rights). Draft the rest of the reply anyway. Else null.'),
+  }).nullable().describe('Only when they asked something only Faizan can answer (pricing or rates to offer, launch or campaign dates, brand details, deliverable scope a brand must decide, legal, payment, exclusivity terms they ask us to agree to (an exclusivity fee on a rate card is a rate, not an open point), usage rights). Draft the rest of the reply anyway. Else null.'),
   note_for_reviewer: z.string().nullable().describe('One or two short sentences, or null'),
 })
 export type Draft = z.infer<typeof draftSchema>

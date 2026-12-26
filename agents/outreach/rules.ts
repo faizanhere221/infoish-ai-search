@@ -57,6 +57,7 @@ export function mergeExtracted(list: Extracted[]): Extracted | null {
     out.min_lead_days = ex.min_lead_days ?? out.min_lead_days
     out.payment_methods = [...new Set([...out.payment_methods, ...ex.payment_methods])]
     out.upfront_pct = ex.upfront_pct ?? out.upfront_pct
+    out.fee_on_top = out.fee_on_top || ex.fee_on_top
     out.audience_countries = mergeAudienceCountries(out.audience_countries, ex.audience_countries) ?? out.audience_countries
     out.audience_languages = [...new Set([...out.audience_languages, ...ex.audience_languages])]
     out.past_collabs = [...new Set([...out.past_collabs, ...ex.past_collabs])]
@@ -137,6 +138,63 @@ export function feeLineFor(onInfoishai: string | null | undefined): FeeLine {
   return onInfoishai ? FEE_LINES.profile : FEE_LINES.new
 }
 
+// ─── Fee on top ──────────────────────────────────────────────────────────────
+
+// A creator who wants our 10% added on top gets no separate fee: their creator
+// rate is their net rate / 0.9, rounded up to the next 5, so the usual 10%
+// comes out of it. The brand's 10% (minimum $100) is added to that rate.
+export const BRAND_FEE_MIN_USD = 100
+
+export function grossUpNetRate(net: number): number {
+  // net / 0.9 in whole cents (net * 10 / 9), then up to the next multiple of 5.
+  const cents = Math.round(net * 100) * 10 / 9
+  return Math.ceil(cents / 500 - 1e-9) * 5
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+export interface FeeOnTopRate { label: string; currency: string; net: number; rate: number; receive: number; brand_fee: number; brand_pays: number }
+
+export function feeOnTopRates(ex: Extracted): FeeOnTopRate[] {
+  if (!ex.fee_on_top) {return []}
+  return ex.rates.filter((r) => r.price > 0).slice(0, 30).map((r) => {
+    const rate = grossUpNetRate(r.price)
+    const brandFee = Math.max(round2(rate * 0.1), r.currency === 'USD' ? BRAND_FEE_MIN_USD : 0)
+    return { label: r.label.trim() || AGENT_RATE_FORMATS[r.format].format, currency: r.currency, net: r.price, rate, receive: round2(rate * 0.9), brand_fee: brandFee, brand_pays: round2(rate + brandFee) }
+  })
+}
+
+// The Database gets the creator rate, with the net rate in the note.
+export function applyFeeOnTop(ex: Extracted): Extracted {
+  if (!ex.fee_on_top) {return ex}
+  return {
+    ...ex,
+    rates: ex.rates.map((r) => (r.price > 0
+      ? { ...r, price: grossUpNetRate(r.price), usage_note: [r.usage_note ?? '', `Net ${money(r.price, r.currency)} asked with our 10% on top; creator rate = net / 0.9, rounded up to the next 5`].filter(Boolean).join('. ') }
+      : r)),
+  }
+}
+
+export function money(n: number, currency: string): string {
+  const s = n.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })
+  return currency === 'USD' ? `$${s}` : `${currency} ${s}`
+}
+
+// The line the runner adds to the draft (the model writes nothing about fees).
+export const FEE_ON_TOP_PREFIX = 'As you asked, our 10% goes on top of your rate instead of coming out of it.'
+export function feeOnTopLine(rs: FeeOnTopRate[]): string | null {
+  if (!rs.length) {return null}
+  const list = rs.map((r) => `${money(r.rate, r.currency)} for ${r.label} (you receive ${money(r.receive, r.currency)})`)
+  return `${FEE_ON_TOP_PREFIX} Your creator rate becomes ${list.join('; ')}.`
+}
+
+// For the reviewer: the sum, and what the brand pays.
+export function feeOnTopNote(rs: FeeOnTopRate[]): string {
+  if (!rs.length) {return ''}
+  const parts = rs.map((r) => `${r.label}: net ${money(r.net, r.currency)} / 0.9 = creator rate ${money(r.rate, r.currency)}; brand pays ${money(r.rate, r.currency)} + ${money(r.brand_fee, r.currency)} = ${money(r.brand_pays, r.currency)}`)
+  return ` Fee on top (they asked for our 10% on top, no separate fee): ${parts.join('. ')}. The draft states the creator rate and the Database update uses it; check before approving.`
+}
+
 // Any version of the fee line, old or new (or the fee in other words).
 const FEE_RE = /10\s*%|free to join|joining is free|marketplace is free|free profile on infoishai/i
 
@@ -204,6 +262,7 @@ export function checkDraft(body: string, o: CheckOptions): string[] {
   if (o.creator) {
     // The runner adds the line itself; the model writes no fee text at all.
     const withoutLine = [...Object.values(FEE_LINES), OLD_FEE_LINE].reduce((t, l) => t.split(l).join(''), body)
+      .split('\n').filter((l) => !l.trim().startsWith(FEE_ON_TOP_PREFIX)).join('\n')
     if (o.feeSaid && FEE_RE.test(body)) {problems.push('repeats the fee line (our earlier email has it)')}
     if (!o.feeSaid && FEE_RE.test(withoutLine)) {problems.push('writes about the fee (the runner adds the marketplace fee line itself)')}
   }
@@ -239,8 +298,8 @@ const SIGNATURE_LINE_RE = /^(faizan|farhan)(\s+islam)?[,.]?(\s*(co-?)?founder.*)
 
 // Removes any signature the model wrote, keeps or adds a sign-off line,
 // optionally puts the fee line before it, then adds the mailbox signature.
-export function finishDraft(body: string, signature: string, companyLine: string, feeLine: FeeLine | null): string {
-  const lines = body.replace(/\r/g, '').split('\n').filter((l) => !SIGNATURE_LINE_RE.test(l.trim()))
+export function finishDraft(body: string, signature: string, companyLine: string, feeLine: string | null): string {
+  const lines = body.replace(/\r/g, '').split('\n').filter((l) => !SIGNATURE_LINE_RE.test(l.trim()) && !l.trim().startsWith(FEE_ON_TOP_PREFIX))
   while (lines.length && lines[lines.length - 1].trim() === '') {lines.pop()}
   let signOff = 'Best,'
   if (lines.length && SIGN_OFF_RE.test(lines[lines.length - 1].trim())) {
