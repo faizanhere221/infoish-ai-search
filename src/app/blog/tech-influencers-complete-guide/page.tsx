@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, BookOpen } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -13,7 +15,7 @@ const TITLE = 'Tech Influencers: The Complete Guide (2026)'
 const DESCRIPTION =
   'Everything brands need to know about tech influencers in 2026: types, platforms, finding and vetting creators, pricing, briefs, contracts, payment, measurement, and FTC and ASA disclosure rules.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -684,7 +686,12 @@ export default function TechInfluencersCompleteGuidePage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/tech-influencers-complete-guide" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-influencers-complete-guide', baseMetadata)
 }

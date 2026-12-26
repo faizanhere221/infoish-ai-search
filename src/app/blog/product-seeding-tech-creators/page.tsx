@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Product Seeding for Tech Creators: A Practical Guide'
 const DESCRIPTION =
   'Learn when sending free units to tech creators works, how to pick recipients, handle disclosure, and decide between seeding and paid sponsorships.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -649,7 +651,12 @@ export default function ProductSeedingTechCreatorsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/product-seeding-tech-creators" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/product-seeding-tech-creators', baseMetadata)
 }

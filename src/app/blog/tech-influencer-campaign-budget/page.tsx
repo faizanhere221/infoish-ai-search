@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Tech Influencer Campaign Budget: $5k to $50k Plans'
 const DESCRIPTION =
   'Plan a tech influencer campaign budget with three sample pilots from $5k to $50k, a creator-tier split, and the hidden costs most first-time brands forget.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -482,7 +484,12 @@ export default function TechInfluencerCampaignBudgetPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/tech-influencer-campaign-budget" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-influencer-campaign-budget', baseMetadata)
 }

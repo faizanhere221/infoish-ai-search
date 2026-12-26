@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'LinkedIn Influencer Marketing for B2B Tech: A Guide'
 const DESCRIPTION =
   'How B2B tech brands use LinkedIn creators: pick operator-creators, buy the right formats, brief for credibility and measure pipeline impact, not vanity metrics.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -709,7 +711,12 @@ export default function LinkedinInfluencerMarketingB2bTechPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/linkedin-influencer-marketing-b2b-tech" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/linkedin-influencer-marketing-b2b-tech', baseMetadata)
 }

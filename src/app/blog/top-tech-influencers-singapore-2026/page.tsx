@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Globe, Landmark, Cloud, Brain, Building2, ShieldCheck } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: "Top Tech Influencers in Singapore: ASEAN's B2B Creator Hub (2026)",
   description: 'Find top tech influencers in Singapore for B2B campaigns. Fintech, cloud, AI, and SaaS niches, YouTube and LinkedIn rates in SGD, and a vetting checklist.',
   keywords: [
@@ -773,7 +775,12 @@ export default function TopTechInfluencersSingaporePage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/top-tech-influencers-singapore-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/top-tech-influencers-singapore-2026', baseMetadata)
 }

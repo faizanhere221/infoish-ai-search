@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Micro vs Macro Tech Influencers: Which Tier to Pick?'
 const DESCRIPTION =
   'Compare nano, micro, mid-tier and macro tech influencers for B2B goals. See cost, reach, trust and risk trade-offs with a simple decision table.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -620,7 +622,12 @@ export default function MicroVsMacroTechInfluencersPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/micro-vs-macro-tech-influencers" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/micro-vs-macro-tech-influencers', baseMetadata)
 }

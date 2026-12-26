@@ -18,10 +18,11 @@ import {
   Rocket,
   Languages,
 } from 'lucide-react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: { absolute: 'Indian Tech Influencers | Rates from INR 5,000 | Infoishai' },
   description:
     'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free messaging. No platform fees.',
@@ -675,4 +676,8 @@ export default function IndiaInfluencersPage() {
       <Footer />
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/influencers/india', baseMetadata)
 }

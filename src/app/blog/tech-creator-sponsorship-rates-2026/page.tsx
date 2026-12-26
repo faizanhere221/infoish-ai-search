@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Calculator, DollarSign, TrendingUp, TrendingDown, FileText, Scale, ArrowUpCircle, AlertTriangle } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How Much Should Tech Creators Charge for Sponsorships? (2026)',
   description: 'Tech creator sponsorship rates for 2026. Pricing formulas by platform, audience size, and niche. Rate cards for YouTube, LinkedIn, X (Twitter), and newsletters.',
   keywords: [
@@ -569,7 +571,12 @@ export default function TechCreatorSponsorshipRatesPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/tech-creator-sponsorship-rates-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-creator-sponsorship-rates-2026', baseMetadata)
 }

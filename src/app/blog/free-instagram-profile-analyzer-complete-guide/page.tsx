@@ -4,11 +4,13 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, Calendar, User, Clock, CheckCircle, TrendingUp, BarChart3, AlertTriangle } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 // SEO Metadata
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Free Instagram Profile Analyzer: Spot Fake Influencers Instantly',
   description: 'Analyze any Instagram profile for free. Check engagement rates, detect fake followers, and verify influencers before you pay. Complete guide for Pakistani brands.',
   keywords: [
@@ -685,7 +687,11 @@ export default function FreeInstagramProfileAnalyzerGuide() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/free-instagram-profile-analyzer-complete-guide" />
       </article>
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/free-instagram-profile-analyzer-complete-guide', baseMetadata)
 }

@@ -1,6 +1,7 @@
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Help Center | Tech Influencer Marketplace',
   description: 'Get answers about creating an account, finding tech influencers, creator profiles, deals, and payment tracking on Infoishai.',
   robots: {
@@ -28,4 +29,8 @@ export const metadata: Metadata = {
 
 export default function HelpLayout({ children }: { children: React.ReactNode }) {
   return children
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/help', baseMetadata)
 }

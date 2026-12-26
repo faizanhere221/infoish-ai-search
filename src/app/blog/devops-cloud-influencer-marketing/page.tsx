@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'DevOps and Cloud Influencer Marketing for Engineers'
 const DESCRIPTION =
   'Reach DevOps and cloud engineers through creator tutorials: formats engineers trust, how to brief for technical depth and how to track trials and installs.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -581,7 +583,12 @@ export default function DevOpsCloudInfluencerMarketingPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/devops-cloud-influencer-marketing" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/devops-cloud-influencer-marketing', baseMetadata)
 }

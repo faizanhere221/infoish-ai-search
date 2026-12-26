@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Multi-Country Tech Influencer Campaign Playbook'
 const DESCRIPTION =
   'Plan a multi-country tech influencer campaign: choose launch markets, localise messaging, manage creators across time zones and keep disclosure compliant.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -627,7 +629,12 @@ export default function MultiCountryTechInfluencerCampaignPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/multi-country-tech-influencer-campaign" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/multi-country-tech-influencer-campaign', baseMetadata)
 }

@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'B2B and SaaS Influencers in India: Who to Hire | Infoishai'
 const DESCRIPTION =
   'Most Indian tech creator lists cover smartphones. See how B2B and SaaS brands find developer, DevOps and LinkedIn creators in India, with rate tips.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: { absolute: META_TITLE },
   description: DESCRIPTION,
   keywords: [
@@ -596,7 +598,12 @@ export default function B2BSaasInfluencersIndiaPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/b2b-saas-influencers-india" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/b2b-saas-influencers-india', baseMetadata)
 }

@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Search, DollarSign, Globe, Mail, FileText, BarChart3, Users, AlertTriangle } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Find Tech YouTubers for Product Reviews in 2026',
   description: 'Find tech YouTubers for your product review. Step-by-step guide to searching, vetting, and hiring YouTube creators in AI, SaaS, and developer niches. Free database.',
   keywords: [
@@ -648,7 +650,12 @@ Here is a link to the product: [URL]. Happy to set up a demo or a free account s
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/how-to-find-tech-youtubers-product-reviews-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/how-to-find-tech-youtubers-product-reviews-2026', baseMetadata)
 }

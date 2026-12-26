@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'YouTube Sponsorship Cost for B2B SaaS Brands (2026)'
 const DESCRIPTION =
   'How much does a tech YouTube sponsorship cost for SaaS? See CPM math, dedicated vs integration pricing, and a sample budget before you contact a creator.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -542,7 +544,12 @@ export default function YouTubeSponsorshipCostPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/youtube-sponsorship-cost-b2b-saas" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/youtube-sponsorship-cost-b2b-saas', baseMetadata)
 }

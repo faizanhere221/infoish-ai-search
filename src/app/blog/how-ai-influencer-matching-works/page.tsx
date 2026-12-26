@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'How AI Influencer Matching Works and Its Limits'
 const DESCRIPTION =
   'A plain-English look at how AI influencer matching works, which signals it uses, where it fails, and how marketers should combine it with human vetting.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -533,7 +535,12 @@ export default function HowAiInfluencerMatchingWorksPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/how-ai-influencer-matching-works" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/how-ai-influencer-matching-works', baseMetadata)
 }

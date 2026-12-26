@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { AlertTriangle, ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Influencer Disclosure Rules for B2B Tech Campaigns'
 const DESCRIPTION =
   'Plain-English guide to FTC and ASA disclosure for B2B tech influencer campaigns: what counts as a material connection, where to disclose, and what to brief.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: META_TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -560,7 +562,12 @@ export default function InfluencerDisclosureRulesB2BPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/influencer-disclosure-rules-b2b" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/influencer-disclosure-rules-b2b', baseMetadata)
 }

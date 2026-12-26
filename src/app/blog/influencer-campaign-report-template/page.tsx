@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -14,7 +16,7 @@ const HEADLINE = 'Influencer Campaign Report Template for B2B Tech Teams'
 const DESCRIPTION =
   'Use this influencer campaign report template for B2B tech teams: KPIs by funnel stage, weekly cadence, narrative notes and what leadership wants to see.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: HEADLINE,
   description: DESCRIPTION,
   keywords: [
@@ -538,7 +540,12 @@ export default function InfluencerCampaignReportTemplatePage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/influencer-campaign-report-template" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/influencer-campaign-report-template', baseMetadata)
 }

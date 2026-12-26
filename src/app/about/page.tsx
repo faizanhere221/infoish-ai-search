@@ -20,11 +20,12 @@ import {
 } from 'lucide-react'
 import { Navigation, Footer } from '@/components/landing'
 import { NICHES, PLATFORM_COUNT } from '@/utils/constants'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 // ============================================================================
 // SEO METADATA
 // ============================================================================
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'About Us | Free Tech Influencer Marketplace',
   description: 'Infoishai connects B2B brands with verified tech creators across YouTube, LinkedIn, X (Twitter), TikTok, and Instagram. Free search and messaging.',
   keywords: [
@@ -465,4 +466,7 @@ export default function AboutPage() {
       <Footer />
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/about', baseMetadata)
 }

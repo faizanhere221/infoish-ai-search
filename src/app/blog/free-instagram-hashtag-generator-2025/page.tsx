@@ -4,11 +4,13 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, Calendar, User, Clock, CheckCircle, Hash, Zap, Target, TrendingUp, Sparkles } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 // SEO Metadata
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Free Instagram Hashtag Generator: Get Viral Hashtags in Seconds',
   description: 'Generate trending Instagram hashtags for Reels, Posts & Stories. AI-powered, 100% free forever. No signup required: boost your reach instantly.',
   keywords: [
@@ -688,7 +690,11 @@ export default function FreeInstagramHashtagGenerator2025() {
             Generate Free Hashtags Now →
           </Link>
         </div>
+        <SeoExtras path="/blog/free-instagram-hashtag-generator-2025" />
       </article>
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/free-instagram-hashtag-generator-2025', baseMetadata)
 }

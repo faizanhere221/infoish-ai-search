@@ -23,10 +23,12 @@ import {
   Search,
   Shield,
 } from 'lucide-react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Micro-Influencers in Pakistan: Why They Beat Celebrities (+ Rates)',
   description: 'Pakistani micro-influencers often get more engagement than celebrities, at PKR 5,000 to PKR 25,000 per post. See rate comparisons and a step-by-step guide to finding verified micro-influencers for your brand.',
   keywords: [
@@ -657,7 +659,11 @@ export default function MicroInfluencersPakistanBlog() {
           </div>
         </div>
 
+        <SeoExtras path="/blog/micro-influencers-pakistan-guide" />
       </article>
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/micro-influencers-pakistan-guide', baseMetadata)
 }

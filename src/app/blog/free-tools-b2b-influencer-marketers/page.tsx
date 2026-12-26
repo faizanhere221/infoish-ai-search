@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Free Tools for B2B Influencer Marketers'
 const DESCRIPTION =
   'A curated list of free tools for B2B influencer marketers covering vetting, link tracking, reporting and contracts, with honest notes on what each will not do.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -558,7 +560,12 @@ export default function FreeToolsB2BInfluencerMarketersPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/free-tools-b2b-influencer-marketers" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/free-tools-b2b-influencer-marketers', baseMetadata)
 }

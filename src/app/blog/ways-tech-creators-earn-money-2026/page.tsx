@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, Link2, Briefcase, Youtube, Mail, GraduationCap, Users, Heart, Mic, Repeat, Code2, Layers } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Top 10 Ways Tech Creators Earn Money in 2026',
   description: '10 proven income streams for tech creators in 2026. Brand deals, affiliates, newsletters, courses, consulting, and more. Real earning benchmarks included.',
   keywords: [
@@ -475,7 +477,12 @@ export default function WaysTechCreatorsEarnMoneyPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/ways-tech-creators-earn-money-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/ways-tech-creators-earn-money-2026', baseMetadata)
 }

@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, Download, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'How to Vet Tech Influencers: 10-Point Scorecard'
 const DESCRIPTION =
   'Use this 10-point scorecard to vet tech influencers before you pay. Check audience fit, engagement quality, technical credibility and brand safety.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -533,7 +535,12 @@ export default function VetTechInfluencersScorecardPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/vet-tech-influencers-scorecard" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/vet-tech-influencers-scorecard', baseMetadata)
 }

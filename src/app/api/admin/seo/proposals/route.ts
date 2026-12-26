@@ -101,6 +101,10 @@ export async function POST(request: NextRequest) {
     if (input.tier === 1) {
       const path = input.path ?? ''
       if (!isOverridePath(path)) {return NextResponse.json({ error: 'path: one of our public pages, like /blog/post-slug' }, { status: 400 })}
+      // FAQ and internal links render only on blog posts (<SeoExtras>).
+      if ((input.kind === 'faq' || input.kind === 'internal_links') && !path.startsWith('/blog/')) {
+        return NextResponse.json({ error: 'FAQ and internal link blocks go on blog posts only (/blog/...)' }, { status: 400 })
+      }
       const known = STATIC_PAGES.some((p) => p.path === path)
       if (!known) {
         const slug = path.startsWith('/blog/') ? path.slice('/blog/'.length) : null

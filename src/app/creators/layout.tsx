@@ -1,6 +1,7 @@
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Search Tech Influencers | YouTube & LinkedIn',
   description: 'Browse verified tech influencers. Filter by niche, platform, location & price. Find your creator match.',
   keywords: [
@@ -39,4 +40,8 @@ export const metadata: Metadata = {
 
 export default function CreatorsLayout({ children }: { children: React.ReactNode }) {
   return children
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/creators', baseMetadata)
 }

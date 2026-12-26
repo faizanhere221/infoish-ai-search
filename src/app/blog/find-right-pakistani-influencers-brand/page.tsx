@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, Calendar, User, Clock } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Find Pakistani Influencers (Without Wasting Hours)',
   description: 'How to find and vet Pakistani influencers in 5 steps. Typical engagement benchmarks by tier, PKR rates for posts and Reels, red flags to avoid, and a free manual check.',
   keywords: [
@@ -433,7 +435,11 @@ export default function FindRightInfluencersPage() {
           </div>
           <p className="text-sm text-green-700 mt-4">Infoishai is free for brands and creators. There are no platform fees.</p>
         </div>
+        <SeoExtras path="/blog/find-right-pakistani-influencers-brand" />
       </article>
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/find-right-pakistani-influencers-brand', baseMetadata)
 }

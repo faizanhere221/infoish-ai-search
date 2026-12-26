@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'In-House vs Agency Influencer Marketing for B2B'
 const DESCRIPTION =
   'Compare in-house influencer marketing with agencies for B2B tech: skills, tools, workload and cost drivers, plus a hybrid model suited to most small teams.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -539,7 +541,12 @@ export default function InHouseVsAgencyInfluencerMarketingPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/in-house-vs-agency-influencer-marketing-b2b" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/in-house-vs-agency-influencer-marketing-b2b', baseMetadata)
 }

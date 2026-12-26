@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'What B2B Brands Look For in a Tech Creator'
 const DESCRIPTION =
   'Brands vet tech creators on audience fit, content quality and reliability, not followers alone. Use this checklist to prepare your profile and pitch.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -526,7 +528,12 @@ export default function WhatB2BBrandsLookForTechCreatorsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/what-b2b-brands-look-for-tech-creators" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/what-b2b-brands-look-for-tech-creators', baseMetadata)
 }

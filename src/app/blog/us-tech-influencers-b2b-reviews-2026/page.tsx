@@ -6,6 +6,8 @@ import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, ExternalLink, Briefcase, Brain, Code, Shield, Mic, Target } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -14,7 +16,7 @@ const TITLE = 'Top US Tech Influencers for B2B Reviews (2026)'
 const DESCRIPTION =
   '15 US-based tech creators who review B2B software, SaaS, developer tools, AI tools, and cloud and security products on YouTube, LinkedIn, newsletters, and podcasts, with verified audience sizes.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -737,7 +739,12 @@ export default function UsTechInfluencersB2bReviewsPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/us-tech-influencers-b2b-reviews-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/us-tech-influencers-b2b-reviews-2026', baseMetadata)
 }

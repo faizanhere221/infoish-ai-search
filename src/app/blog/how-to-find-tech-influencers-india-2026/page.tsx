@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, MapPin, DollarSign, Languages, AlertTriangle, Search } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Find Tech Influencers in India: Complete Brand Guide',
   description: 'Find tech influencers in India for your brand. Covers vetting, rates (INR 5,000 to INR 5,00,000), platforms, niches, English vs Hindi creators, and outreach tips.',
   keywords: [
@@ -615,7 +617,12 @@ Here is a link to the product: [URL]. Happy to set up a free account for you to 
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/how-to-find-tech-influencers-india-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/how-to-find-tech-influencers-india-2026', baseMetadata)
 }

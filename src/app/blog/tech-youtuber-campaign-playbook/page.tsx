@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Tech YouTuber Campaign Playbook: Briefs and Timelines'
 const DESCRIPTION =
   'A practical playbook for working with tech YouTubers: what to put in the brief, which deliverables to buy, review rounds, timelines and how to read the results.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -530,7 +532,12 @@ export default function TechYoutuberCampaignPlaybookPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/tech-youtuber-campaign-playbook" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-youtuber-campaign-playbook', baseMetadata)
 }

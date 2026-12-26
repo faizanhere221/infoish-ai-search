@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Pitch Tech Brands as a Creator: Email Templates'
 const DESCRIPTION =
   'Pitch tech and SaaS brands with confidence using email templates for cold, warm and follow-up outreach, plus what to attach, how to quote and when to follow up.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -500,7 +502,12 @@ export default function PitchTechBrandsCreatorEmailTemplatePage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/pitch-tech-brands-creator-email-template" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/pitch-tech-brands-creator-email-template', baseMetadata)
 }

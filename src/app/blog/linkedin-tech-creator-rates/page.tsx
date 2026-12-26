@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -14,7 +16,7 @@ const HEADLINE = 'LinkedIn Tech Creator Rates 2026: What B2B Brands Pay'
 const DESCRIPTION =
   'See what B2B brands pay LinkedIn tech creators in 2026: rates by tier, whether tech carries a premium, and how to structure posts, newsletters and retainers.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${HEADLINE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -492,7 +494,12 @@ export default function LinkedInTechCreatorRatesPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/linkedin-tech-creator-rates" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/linkedin-tech-creator-rates', baseMetadata)
 }

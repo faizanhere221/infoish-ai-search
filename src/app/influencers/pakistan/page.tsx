@@ -20,10 +20,11 @@ import {
   Languages,
   Wallet,
 } from 'lucide-react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: { absolute: 'Pakistani Tech Influencers | Rates from PKR 10,000 | Infoishai' },
   description:
     'Browse verified Pakistani tech influencers. Filter by niche, platform, budget. Rates in PKR. Free messaging. No platform fees.',
@@ -765,4 +766,8 @@ export default function PakistanInfluencersPage() {
       <Footer />
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/influencers/pakistan', baseMetadata)
 }

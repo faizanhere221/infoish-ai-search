@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, MapPin, Landmark, Brain, ShieldCheck, Code, Building2 } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'UK Tech Influencers for B2B Brands: Find and Hire the Right Creators (2026)',
   description: 'Find and hire UK tech influencers for B2B campaigns. Fintech, AI, and cybersecurity niches, LinkedIn and YouTube rates in GBP, and ASA and CMA rules.',
   keywords: [
@@ -759,7 +761,12 @@ export default function UKTechInfluencersB2BBrandsPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/uk-tech-influencers-b2b-brands-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/uk-tech-influencers-b2b-brands-2026', baseMetadata)
 }

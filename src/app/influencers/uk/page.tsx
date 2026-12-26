@@ -18,10 +18,11 @@ import {
   Music2,
   Instagram,
 } from 'lucide-react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: { absolute: 'UK Tech Influencers | Rates from GBP 200 | Infoishai' },
   description:
     'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Message creators free. No platform fees.',
@@ -595,4 +596,8 @@ export default function UkInfluencersPage() {
       <Footer />
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/influencers/uk', baseMetadata)
 }

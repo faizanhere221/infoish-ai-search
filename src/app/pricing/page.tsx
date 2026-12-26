@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { Check, ArrowRight, CalendarDays } from 'lucide-react'
 import { Navigation, Footer } from '@/components/landing'
 import { COUNTRY_LANDING_PAGES, PLATFORMS } from '@/utils/constants'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 // The URL stays /pricing (it's indexed); the nav calls it "Managed Service".
 
@@ -11,7 +12,7 @@ const DESCRIPTION =
   'Let Infoishai run your tech influencer marketing, start to finish. A dedicated account manager handles creator strategy, outreach, campaigns, content, and weekly reports.'
 const PAGE_URL = 'https://infoishai.com/pricing'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   openGraph: {
@@ -233,4 +234,8 @@ export default function ManagedServicePage() {
       <Footer />
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/pricing', baseMetadata)
 }

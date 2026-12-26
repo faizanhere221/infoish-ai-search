@@ -19,11 +19,12 @@ import {
   Footer
 } from '@/components/landing'
 import { ORGANIZATION_ID } from '@/components/seo/JsonLd'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 // ============================================================================
 // SEO METADATA - Optimized for "find tech influencers marketplace"
 // ============================================================================
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Tech Influencer Marketplace | Find Creators Free',
   description: 'Search verified tech influencers by niche, platform, and budget. AI, SaaS, developer creators on YouTube, Twitter, LinkedIn. Free to join. No platform fees.',
   keywords: [
@@ -278,4 +279,7 @@ export default function HomePage() {
       </main>
     </>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/', baseMetadata)
 }

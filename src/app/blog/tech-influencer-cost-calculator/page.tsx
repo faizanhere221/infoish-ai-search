@@ -7,6 +7,8 @@ import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucid
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import CostCalculator from './CostCalculator'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -17,7 +19,7 @@ const DESCRIPTION =
   'Estimate a tech creator fee from views, platform and deliverable type. Learn the formula behind the calculator, its limits and how to use it in negotiation.'
 const UPDATED_LABEL = 'December 2, 2026'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: META_TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -483,7 +485,12 @@ export default function TechInfluencerCostCalculatorPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/tech-influencer-cost-calculator" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-influencer-cost-calculator', baseMetadata)
 }

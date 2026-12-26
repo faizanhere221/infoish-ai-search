@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Marketplace vs Agency vs Freelancer for Tech Brands'
 const DESCRIPTION =
   'Compare influencer marketplaces, agencies, freelancers and in-house teams for tech brands: costs, speed, control and when each delivery model makes sense.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -516,7 +518,12 @@ export default function InfluencerMarketplaceVsAgencyTechPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/influencer-marketplace-vs-agency-tech" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/influencer-marketplace-vs-agency-tech', baseMetadata)
 }

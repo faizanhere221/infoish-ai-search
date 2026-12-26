@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Youtube, Code, IndianRupee, AlertTriangle, Target, ExternalLink } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -13,7 +15,7 @@ const TITLE = 'Top 20 Indian Tech YouTubers for Brand Partnerships in 2026'
 const DESCRIPTION =
   'The top 20 Indian tech YouTubers for brand partnerships in 2026. Gadget and coding channels in Hindi, English, Telugu, and Tamil, with verified subscriber counts and brand fit.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -833,7 +835,12 @@ export default function TopIndianTechYouTubersPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/top-indian-tech-youtubers-brand-partnerships-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/top-indian-tech-youtubers-brand-partnerships-2026', baseMetadata)
 }

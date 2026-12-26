@@ -5,11 +5,13 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, Calendar, User, Clock } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Influencer Marketing Pakistan 2026: Rates, Platforms, and ROI Data',
   description: 'The complete guide to influencer marketing in Pakistan for 2026. Typical rates from PKR 5,000 to PKR 5,00,000, a YouTube, Instagram, and TikTok comparison, and ROI tracking steps.',
   keywords: [
@@ -505,7 +507,11 @@ export default function CompleteGuideInfluencerMarketing() {
           <p className="text-sm text-green-700 mt-4">Find your perfect influencer match in under 30 seconds. No credit card required.</p>
         </div>
         <PillarGuideLink />
+        <SeoExtras path="/blog/complete-guide-influencer-marketing-pakistan-2025" />
       </article>
     </div>
   )
+}
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/complete-guide-influencer-marketing-pakistan-2025', baseMetadata)
 }

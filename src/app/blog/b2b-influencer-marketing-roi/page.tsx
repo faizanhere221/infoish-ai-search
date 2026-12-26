@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'B2B Influencer Marketing ROI: Prove Impact'
 const DESCRIPTION =
   'Measure B2B influencer marketing ROI with pipeline metrics, assisted conversions and self-reported attribution, and see why EMV alone fails finance.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -640,7 +642,12 @@ export default function B2BInfluencerMarketingRoiPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/b2b-influencer-marketing-roi" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/b2b-influencer-marketing-roi', baseMetadata)
 }

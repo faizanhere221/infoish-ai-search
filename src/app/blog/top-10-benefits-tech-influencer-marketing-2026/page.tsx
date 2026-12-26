@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, TrendingUp, Target, Globe, DollarSign, Users, Zap, BarChart3, Rocket } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Top 10 Benefits of Tech Influencer Marketing in 2026',
   description: 'Why do tech brands invest in influencer marketing in 2026? Here are 10 proven benefits with real data, examples, and strategies to grow your brand faster.',
   keywords: [
@@ -366,7 +368,12 @@ export default function Top10BenefitsTechInfluencerMarketingPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/top-10-benefits-tech-influencer-marketing-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/top-10-benefits-tech-influencer-marketing-2026', baseMetadata)
 }

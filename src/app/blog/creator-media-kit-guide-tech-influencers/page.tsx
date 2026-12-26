@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, FileText, BarChart3, Globe, DollarSign, Award, PlayCircle, Mail, XCircle, Wrench, RefreshCw } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Build a Creator Media Kit: Guide for Tech Influencers',
   description: 'Build a media kit as a tech creator. Free template with audience stats, rate cards, and past results. Land more brand deals with a professional one-pager.',
   keywords: [
@@ -483,7 +485,12 @@ export default function CreatorMediaKitGuidePage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/creator-media-kit-guide-tech-influencers" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/creator-media-kit-guide-tech-influencers', baseMetadata)
 }

@@ -19,10 +19,11 @@ import {
   Music2,
   Instagram,
 } from 'lucide-react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: { absolute: 'Australian Tech Influencers | APAC Reach | Infoishai' },
   description:
     'Browse verified Australian tech influencers. Filter by niche, platform, budget. Rates in AUD. Free messaging. No platform fees.',
@@ -643,4 +644,8 @@ export default function AustraliaInfluencersPage() {
       <Footer />
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/influencers/australia', baseMetadata)
 }

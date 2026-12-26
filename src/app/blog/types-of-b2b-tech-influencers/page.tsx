@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = '6 Types of B2B Tech Influencers and When to Hire Them'
 const DESCRIPTION =
   'Analysts, developer advocates, practitioners, YouTubers and more: learn the six types of B2B tech influencers and which one fits your product and funnel stage.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: META_TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -536,7 +538,12 @@ export default function TypesOfB2BTechInfluencersPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/types-of-b2b-tech-influencers" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/types-of-b2b-tech-influencers', baseMetadata)
 }

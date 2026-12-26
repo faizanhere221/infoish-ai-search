@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'X for Developer Marketing: Working with Creators'
 const DESCRIPTION =
   'Is X still worth it for dev-tool launches? Learn how to work with developer creators on X, what formats to sponsor and how to judge results honestly.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -611,7 +613,12 @@ export default function XDeveloperInfluencersDevToolsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/x-developer-influencers-dev-tools" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/x-developer-influencers-dev-tools', baseMetadata)
 }

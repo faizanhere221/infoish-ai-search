@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Free vs Enterprise Influencer Platforms for Startups'
 const DESCRIPTION =
   'Free influencer marketplaces and enterprise platforms solve different problems. See what startups need, what to skip and when to upgrade.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -549,7 +551,12 @@ export default function FreeVsEnterpriseInfluencerPlatformsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/free-vs-enterprise-influencer-platforms" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/free-vs-enterprise-influencer-platforms', baseMetadata)
 }

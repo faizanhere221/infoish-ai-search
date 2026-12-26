@@ -1,8 +1,9 @@
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Blog | Influencer Marketing Tips & Guides',
   description: 'Guides on tech influencer marketing, creator sponsorship rates, and B2B campaign strategies. Data-backed articles updated weekly. Free tools and templates.',
   robots: {
@@ -30,4 +31,8 @@ export const metadata: Metadata = {
 
 export default function BlogLayout({ children }: { children: React.ReactNode }) {
   return children
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog', baseMetadata)
 }

@@ -179,5 +179,21 @@ await check('scopes: the SEO agent proposes and ingests, never applies, publishe
   assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
 })
 
+await check('pages: every static page reads its overrides; every TSX post renders <SeoExtras>', async () => {
+  const { existsSync } = await import('node:fs')
+  const { STATIC_PAGES } = await import(tsUrl('src/lib/seo/static-pages.ts'))
+  const problems = []
+  for (const { path: p } of STATIC_PAGES) {
+    const dir = path.join(REPO_ROOT, 'src/app', p === '/' ? '' : p)
+    const file = ['page.tsx', 'layout.tsx'].map((f) => path.join(dir, f)).find((f) => existsSync(f) && readFileSync(f, 'utf8').includes('withSeoOverrides('))
+    if (!file) {problems.push(`${p}: no withSeoOverrides`); continue}
+    const t = readFileSync(file, 'utf8')
+    if (!t.includes(`withSeoOverrides('${p}', baseMetadata)`)) {problems.push(`${p}: wrong path in withSeoOverrides`)}
+    if (/export const metadata\b/.test(t)) {problems.push(`${p}: still exports metadata`)}
+    if (p.startsWith('/blog/') && !t.includes(`<SeoExtras path="${p}" />`)) {problems.push(`${p}: no <SeoExtras>`)}
+  }
+  assert.deepEqual(problems, [])
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

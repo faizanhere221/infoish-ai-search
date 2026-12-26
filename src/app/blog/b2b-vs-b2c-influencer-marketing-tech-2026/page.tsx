@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Target, Users } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'B2B vs B2C Influencer Marketing: Key Differences for Tech Brands (2026)',
   description: 'What are the differences between B2B and B2C influencer marketing? Side-by-side comparison of platforms, content formats, budgets, metrics, and creator selection for tech brands. Data-backed guide with rate tables.',
   keywords: [
@@ -587,7 +589,12 @@ export default function B2BvsB2CInfluencerMarketingPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/b2b-vs-b2c-influencer-marketing-tech-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/b2b-vs-b2c-influencer-marketing-tech-2026', baseMetadata)
 }

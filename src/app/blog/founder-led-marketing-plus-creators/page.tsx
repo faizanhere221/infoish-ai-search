@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Founder-Led Marketing Plus Creators for Startups'
 const DESCRIPTION =
   'Combine founder-led content with a few well-chosen creators at seed stage: split time and budget, pick nano creators and measure what matters before scaling.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -520,7 +522,12 @@ export default function FounderLedMarketingPlusCreatorsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/founder-led-marketing-plus-creators" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/founder-led-marketing-plus-creators', baseMetadata)
 }

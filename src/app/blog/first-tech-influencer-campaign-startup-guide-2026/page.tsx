@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Target, DollarSign, Layers, Search, Mail, FileText, BarChart3, Settings, TrendingUp, ListChecks } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Run Your First Tech Influencer Campaign: Startup Guide',
   description: 'Run your first tech influencer campaign step by step. Built for startups. Covers budgets from $500, creator selection, briefs, tracking, and scaling. Free tools.',
   keywords: [
@@ -669,7 +671,12 @@ Renew for next campaign (yes/no):`}
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/first-tech-influencer-campaign-startup-guide-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/first-tech-influencer-campaign-startup-guide-2026', baseMetadata)
 }

@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, MapPin, DollarSign, Calculator, Handshake } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Indian Tech Influencer Rates by City: Bangalore vs Mumbai vs Delhi',
   description: 'Indian tech influencer rates by city for 2026. Compare Bangalore, Mumbai, and Delhi-NCR pricing for YouTube, Instagram, LinkedIn, X, and newsletters in INR.',
   keywords: [
@@ -679,7 +681,12 @@ export default function IndianTechInfluencerRatesByCityPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/indian-tech-influencer-rates-by-city-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/indian-tech-influencer-rates-by-city-2026', baseMetadata)
 }

@@ -5,10 +5,12 @@ import Link from 'next/link'
 import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, DollarSign, Globe, TrendingUp, AlertTriangle } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Tech Influencer Rates 2026: What Every Brand Should Know',
   description: 'Tech influencer rates by platform, country, and audience size for 2026. YouTube, LinkedIn, X (Twitter), Instagram pricing with data from 9 markets. Free rate guide.',
   keywords: [
@@ -575,7 +577,12 @@ export default function TechInfluencerRates2026Page() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/tech-influencer-rates-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-influencer-rates-2026', baseMetadata)
 }

@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Why B2B Influencer Campaigns Fail: Diagnostic Guide'
 const DESCRIPTION =
   'Diagnose why a B2B influencer campaign underperformed: audience fit, brief, offer, tracking and timing. Includes a reusable post-mortem checklist.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -557,7 +559,12 @@ export default function WhyB2BInfluencerCampaignsFailPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/why-b2b-influencer-campaigns-fail" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/why-b2b-influencer-campaigns-fail', baseMetadata)
 }

@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Fintech Influencer Marketing: Creators and Compliance'
 const DESCRIPTION =
   'Fintech brands work with creators safely when compliance leads the process. Learn review workflows, disclosure habits and how to choose credible fintech voices.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -610,7 +612,12 @@ export default function FintechInfluencerMarketingCompliancePage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/fintech-influencer-marketing-compliance" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/fintech-influencer-marketing-compliance', baseMetadata)
 }

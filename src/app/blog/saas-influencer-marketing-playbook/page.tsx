@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'SaaS Influencer Marketing Playbook: Awareness to Trials'
 const DESCRIPTION =
   'A funnel-based SaaS influencer marketing playbook: which creators, platforms and deliverables fit each stage, plus KPIs and a first campaign budget.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -596,7 +598,12 @@ export default function SaasInfluencerMarketingPlaybookPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/saas-influencer-marketing-playbook" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/saas-influencer-marketing-playbook', baseMetadata)
 }

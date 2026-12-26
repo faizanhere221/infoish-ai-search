@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, BookOpen, Calendar, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -17,7 +19,7 @@ const DESCRIPTION =
 const UPDATED_ISO = '2026-12-02'
 const UPDATED_LABEL = 'December 2, 2026'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: META_TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -780,7 +782,12 @@ export default function TechInfluencerMarketingGlossaryPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/tech-influencer-marketing-glossary" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-influencer-marketing-glossary', baseMetadata)
 }

@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Build a Tech Influencer Shortlist: 100 to 10'
 const DESCRIPTION =
   'A repeatable workflow to turn a long list of tech creators into a ranked shortlist of ten outreach targets, with a spreadsheet layout and scoring tips.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -556,7 +558,12 @@ export default function BuildTechInfluencerShortlistPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/build-tech-influencer-shortlist" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/build-tech-influencer-shortlist', baseMetadata)
 }

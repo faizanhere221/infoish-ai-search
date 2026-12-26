@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User, XCircle } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Sponsoring Tech Newsletters and Podcasts: A Buyer Guide'
 const DESCRIPTION =
   'How to buy tech newsletter and podcast sponsorships: vetting audiences, pricing models, ad formats and how to measure demo requests and sign-ups.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: `${META_TITLE} | Infoishai`,
   description: DESCRIPTION,
   keywords: [
@@ -621,7 +623,12 @@ export default function TechNewsletterPodcastSponsorshipsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/tech-newsletter-podcast-sponsorships" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-newsletter-podcast-sponsorships', baseMetadata)
 }

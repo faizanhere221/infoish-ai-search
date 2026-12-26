@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, Target, Users, DollarSign, TrendingUp, Zap, AlertTriangle, BarChart3 } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Top B2C Influencer Marketing Strategies for Tech Brands 2026',
   description: 'B2C influencer marketing strategies for tech brands in 2026. Platform-by-platform playbook with real budgets, creator selection criteria, and ROI benchmarks.',
   keywords: [
@@ -638,7 +640,12 @@ export default function B2CInfluencerMarketingStrategiesPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/b2c-influencer-marketing-strategies-tech-brands-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/b2c-influencer-marketing-strategies-tech-brands-2026', baseMetadata)
 }

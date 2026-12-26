@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, CheckCircle, Clock, User } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -15,7 +17,7 @@ const META_TITLE = 'Track B2B Influencer Campaigns: UTMs, Codes and CRM'
 const DESCRIPTION =
   'Set up UTM links, promo codes and CRM fields to track B2B influencer leads. Includes a naming convention and attribution windows for long sales cycles.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: META_TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -541,7 +543,12 @@ export default function TrackB2BInfluencerCampaignsPage() {
         </div>
 
         <PillarGuideLink />
+        <SeoExtras path="/blog/track-b2b-influencer-campaigns-utm" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/track-b2b-influencer-campaigns-utm', baseMetadata)
 }

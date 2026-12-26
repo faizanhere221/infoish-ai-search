@@ -1,6 +1,7 @@
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'Free Marketing Tools for Tech Creators',
   description: 'Free AI Instagram Hashtag Generator for posts and Reels. No signup required. Get up to 5 hashtags per post plus a pool to rotate.',
   robots: {
@@ -51,4 +52,8 @@ export default function ToolsLayout({ children }: { children: React.ReactNode })
       {children}
     </>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/tools', baseMetadata)
 }

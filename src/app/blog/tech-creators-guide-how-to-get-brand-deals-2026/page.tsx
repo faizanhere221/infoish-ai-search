@@ -4,10 +4,12 @@ import Header from '@/components/header'
 import Link from 'next/link'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, AlertCircle, DollarSign } from 'lucide-react'
 import { Metadata } from 'next'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: 'How to Get Tech Brand Deals in 2026: Step-by-Step Guide for Creators',
   description: 'Get brand deals as a tech creator. Step-by-step guide covering media kits, rate setting (with 2026 rate tables), outreach templates, and where to find sponsorship opportunities. Works for YouTubers, Twitter, and LinkedIn creators.',
   keywords: [
@@ -643,7 +645,12 @@ My media kit is attached. I am open to discussing formats and timelines.
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/tech-creators-guide-how-to-get-brand-deals-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/tech-creators-guide-how-to-get-brand-deals-2026', baseMetadata)
 }

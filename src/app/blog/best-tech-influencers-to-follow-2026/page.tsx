@@ -6,6 +6,8 @@ import PillarGuideLink from '@/components/blog/PillarGuideLink'
 import { ArrowLeft, ArrowRight, Calendar, User, Clock, CheckCircle, ExternalLink, Smartphone, Brain, Code, Rocket, Target } from 'lucide-react'
 import { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { withSeoOverrides } from '@/lib/seo/overrides'
+import SeoExtras from '@/components/seo/SeoExtras'
 
 export const revalidate = 86400
 
@@ -14,7 +16,7 @@ const TITLE = 'Best Tech Influencers to Follow in 2026'
 const DESCRIPTION =
   'The best tech influencers to follow in 2026: 20 YouTubers, X accounts, newsletters, and podcasts in consumer tech, AI, programming, and startups, with verified audience sizes.'
 
-export const metadata: Metadata = {
+const baseMetadata: Metadata = {
   title: TITLE,
   description: DESCRIPTION,
   keywords: [
@@ -758,7 +760,12 @@ export default function BestTechInfluencersToFollowPage() {
             </Link>
           </div>
         </div>
+        <SeoExtras path="/blog/best-tech-influencers-to-follow-2026" />
       </article>
     </div>
   )
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return withSeoOverrides('/blog/best-tech-influencers-to-follow-2026', baseMetadata)
 }
