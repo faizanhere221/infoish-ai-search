@@ -340,7 +340,13 @@ export default function TechInfluencerCampaignBudgetPage() {
               Put most of a pilot into smaller, specialist creators, a smaller share into one or two bigger names, and hold a slice for testing. A common split is 50% to 60% for nano and micro creators, 20% to 30% for mid-tier and macro, and 10% to 20% for tests.
             </AnswerBox>
             <p className="text-gray-700 leading-relaxed mb-6">
-              <strong>Creator tiers</strong> group creators by audience size: nano and micro at the small end, mid-tier and macro above them. The split above comes from <ExternalLink href={CONTENTGRIP}>ContentGrip&apos;s 2026 budget guide</ExternalLink>. The link between pilot budget and creator tiers is simple. A small pilot has room for one big creator or several small ones, and several small ones give you a comparison. A larger pilot adds bigger names once you know which message works.
+              <strong>Creator tiers</strong> group creators by audience size: nano and micro at the small end, mid-tier and macro above them. The split above comes from <ExternalLink href={CONTENTGRIP}>ContentGrip&apos;s 2026 budget guide</ExternalLink>. The link between pilot budget and creator tiers is simple. A small pilot has room for one big creator or several small ones, and several small ones give you a comparison. A larger pilot adds bigger names once you know which message works. To model your own tier mix, try Flowjam&apos;s free{' '}
+              {/* noopener only on purpose, so Flowjam sees the referrer */}
+              {/* eslint-disable-next-line react/jsx-no-target-blank */}
+              <a href="https://www.flowjam.com/blog/creator-distribution-budget-planner" target="_blank" rel="noopener" className={linkClass}>
+                creator budget planner
+              </a>
+              .
             </p>
             <p className="text-gray-700 leading-relaxed mb-6">
               Tier is not the same as price in B2B. Favikon found nano LinkedIn creators under 10,000 followers out-priced micro creators in its data. Judge each creator on audience fit and past results, not follower count alone.
