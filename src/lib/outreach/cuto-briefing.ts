@@ -220,6 +220,13 @@ async function loadProblems(supabase: Supabase, facts: BriefingFacts, now: Date,
       first_seen: null, last_seen: now.toISOString(), affected: { agent: 'seo_research' }, admin_link: `${base}/admin/seo/research`,
     })
   }
+  for (const t of facts.seo?.technical?.top ?? []) {
+    problems.push({
+      key: `seo_issue:${t.group_key}`, severity: t.severity, source: 'seo_technical',
+      summary: `${t.label} on ${t.path}${t.pages > 1 ? ` (${t.pages} pages)` : ''}. Fix is Tier ${t.recommended_tier}, by a person.`,
+      first_seen: t.first_seen_at, last_seen: t.last_seen_at, affected: { agent: 'seo' }, admin_link: `${base}/admin/seo/technical`,
+    })
+  }
   const order = { critical: 0, high: 1, medium: 2, low: 3 }
   return problems.sort((a, b) => order[a.severity] - order[b.severity])
 }

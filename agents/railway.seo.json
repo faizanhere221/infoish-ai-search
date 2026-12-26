@@ -3,7 +3,7 @@
   "build": {
     "builder": "DOCKERFILE",
     "dockerfilePath": "agents/Dockerfile",
-    "watchPatterns": ["agents/**", "docs/playbook.md", "docs/agent-admin-map.md", "src/lib/outreach/database.ts", "src/lib/seo/limits.ts", "src/lib/seo/values.ts", "src/lib/seo/measure.ts"]
+    "watchPatterns": ["agents/**", "docs/playbook.md", "docs/agent-admin-map.md", "src/lib/outreach/database.ts", "src/lib/seo/limits.ts", "src/lib/seo/values.ts", "src/lib/seo/measure.ts", "src/lib/seo/technical.ts"]
   },
   "deploy": {
     "startCommand": "npm run seo",

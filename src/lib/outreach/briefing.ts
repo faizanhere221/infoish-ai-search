@@ -9,7 +9,8 @@ import { ytNothingToLookUpBrandIds } from '@/lib/outreach/youtube-server'
 import { captureError } from '@/lib/error-tracking'
 import { cutoDelivery, cutoRunRows, type CutoDelivery } from '@/lib/outreach/cuto-rules'
 import { daysBetween, seedIsStale } from '@/lib/seo/limits'
-import { seoSchemaVersion } from '@/lib/seo/server'
+import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
+import { loadTechAlerts, loadTechFacts, type TechTop } from '@/lib/seo/technical-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -122,6 +123,8 @@ export interface SeoBriefingFacts {
   waiting: number
   drafts_waiting: number
   seed: { version: number; age_days: number; stale: boolean } | null
+  // Technical SEO issues (seo_technical_migration.sql); absent before it.
+  technical?: { open: number; by_severity: Record<'critical' | 'high' | 'medium' | 'low', number>; top: TechTop[] }
 }
 
 export interface RetentionFacts {
@@ -441,7 +444,8 @@ const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10)
 // line is left out.
 async function loadSeoFacts(supabase: Supabase, now: Date): Promise<SeoBriefingFacts | undefined> {
   try {
-    if ((await seoSchemaVersion(supabase)) < 1) {return undefined}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return undefined}
     const DAY = 86_400_000
     const t = now.getTime()
     const [cur, prev, waiting, drafts, seed] = await Promise.all([
@@ -455,7 +459,12 @@ async function loadSeoFacts(supabase: Supabase, now: Date): Promise<SeoBriefingF
     const c = (cur.data ?? {}) as { clicks?: number; impressions?: number }
     const p = (prev.data ?? {}) as { clicks?: number; impressions?: number }
     const activated = seed.data ? (seed.data.activated_at ?? seed.data.created_at) as string : null
+    // Its own guard: a failed issues read never hides the rest of the SEO line.
+    const technical = version >= SEO_SCHEMA.technical
+      ? await loadTechFacts(supabase).catch((err) => { captureError(err, { where: 'loadTechFacts' }); return undefined })
+      : undefined
     return {
+      ...(technical ? { technical } : {}),
       window_end: isoDay(t - 3 * DAY),
       clicks: { this_week: Number(c.clicks) || 0, last_week: Number(p.clicks) || 0 },
       impressions: { this_week: Number(c.impressions) || 0, last_week: Number(p.impressions) || 0 },
@@ -482,7 +491,7 @@ export async function briefingEmailsToday(supabase: Supabase, now = new Date()):
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out'
+  kind: 'brand_reply' | 'opt_out' | 'seo_issue'
   lead_type: string | null
   lead_id: string | null
   name: string | null
@@ -521,5 +530,19 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
       created_at: a.created_at as string,
     })
   }
-  return out
+  // Critical technical SEO issues (noindex, robots, canonical, pricing copy)
+  // alert at once too. Never breaks the alerts: left out on any error.
+  try {
+    if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.technical) {
+      for (const t of await loadTechAlerts(supabase, since)) {
+        out.push({
+          id: t.id, kind: 'seo_issue', lead_type: null, lead_id: null, name: t.label, from: null, mailbox: null,
+          category: t.type, note: clip(`${t.path}: ${t.summary}`), created_at: t.at,
+        })
+      }
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadBriefingAlerts seo issues' })
+  }
+  return out.sort((a, b) => a.created_at.localeCompare(b.created_at))
 }

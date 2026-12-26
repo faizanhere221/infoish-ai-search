@@ -11,7 +11,7 @@ COPY docs/playbook.md docs/agent-admin-map.md ./docs/
 # Pure rules shared with the app (rate formats, country merge; SEO limits,
 # Tier 1 value rules, measurement): no imports beyond each other.
 COPY src/lib/outreach/database.ts ./src/lib/outreach/database.ts
-COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts ./src/lib/seo/
+COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts src/lib/seo/technical.ts ./src/lib/seo/
 WORKDIR /app/agents
 # Default command (Agent 5). Each Railway service sets its own start command and cron.
 CMD ["npm", "run", "outreach"]

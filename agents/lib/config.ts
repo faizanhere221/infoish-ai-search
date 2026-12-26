@@ -103,6 +103,14 @@ export const seoConfigSchema = z.object({
     max_new_to_classify: z.number().int().min(1).max(200),
   }),
   trends: z.object({ geos: z.array(z.string().regex(/^[A-Z]{2}$/)).max(9), tech_words: z.array(z.string().min(2)).min(1) }),
+  // Technical checks on our own site (agents/seo/technical.ts).
+  technical: z.object({
+    enabled: z.boolean(),
+    max_pages: z.number().int().min(1).max(2000),
+    max_links: z.number().int().min(0).max(3000),
+    concurrency: z.number().int().min(1).max(8),
+    timeout_ms: z.number().int().min(1000).max(60000),
+  }),
 })
 export type SeoConfig = z.infer<typeof seoConfigSchema>
 

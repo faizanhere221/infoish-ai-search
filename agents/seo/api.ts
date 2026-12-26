@@ -31,6 +31,11 @@ export class SeoApi {
     return this.api.request<{ new: { url: string; title: string | null }[]; seen: number; removed: number }>('POST', '/ingest/competitors', body)
   }
 
+  // Technical check results (schema 5): 409 before seo_technical_migration.sql.
+  issues(body: { run_id: string | null; checked_types: string[]; pages_checked: number; issues: unknown[] }) {
+    return this.api.request<{ result: { new: number; seen: number; reopened: number; resolved: number; tasks: number; alerts: number; shadow: boolean } }>('POST', '/issues', body)
+  }
+
   measure(proposalId: string, body: unknown) {
     return this.api.request<{ message: string }>('POST', `/changes/${encodeURIComponent(proposalId)}/measure`, body)
   }

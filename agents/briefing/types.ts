@@ -69,6 +69,11 @@ export interface BriefingFacts {
     waiting: number
     drafts_waiting: number
     seed: { version: number; age_days: number; stale: boolean } | null
+    technical?: {
+      open: number
+      by_severity: { critical: number; high: number; medium: number; low: number }
+      top: { label: string; severity: string; path: string; pages: number; recommended_tier: number }[]
+    }
   }
   // Cuto's briefing handover; absent when the app could not read it.
   cuto?: {
@@ -89,7 +94,7 @@ export interface BriefingFacts {
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out'
+  kind: 'brand_reply' | 'opt_out' | 'seo_issue'
   lead_type: string | null
   lead_id: string | null
   name: string | null

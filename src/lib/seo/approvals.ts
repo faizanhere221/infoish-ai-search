@@ -63,6 +63,16 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
     return { brief_id: data.id, slug: data.slug }
   }
 
+  // A technical-issue task (seo_technical_migration.sql): approving accepts
+  // the fix for a person; the issues become acknowledged. Nothing changes on the site.
+  if (item.type === 'task' && Array.isArray(item.payload.issue_ids)) {
+    const ids = (item.payload.issue_ids as unknown[]).map(String).slice(0, 500)
+    const { error } = await supabase.from('seo_technical_issues').update({ status: 'acknowledged', updated_at: new Date().toISOString() })
+      .in('id', ids).eq('status', 'open')
+    if (error) {throw error}
+    return { accepted: true, tier: item.payload.tier ?? null, issues: ids.length }
+  }
+
   const proposalId = String(item.payload.proposal_id ?? '')
   const { data: prop, error: propError } = await supabase.from('seo_proposals').select('*').eq('id', proposalId).maybeSingle()
   if (propError) {throw propError}
@@ -112,6 +122,12 @@ export async function closeSeoItem(supabase: Supabase, item: Item, adminId: stri
   }
   if (item.type === 'brief') {
     await supabase.from('seo_briefs').update({ status: 'rejected' }).eq('id', String(item.payload.brief_id)).eq('status', 'proposed')
+    return
+  }
+  if (item.type === 'task' && Array.isArray(item.payload.issue_ids)) {
+    // Rejected = not fixing it: ignored, so the next run does not raise it again.
+    await supabase.from('seo_technical_issues').update({ status: 'ignored', resolved_by: adminId, updated_at: now })
+      .in('id', (item.payload.issue_ids as unknown[]).map(String).slice(0, 500)).in('status', ['open', 'acknowledged'])
     return
   }
   if (typeof item.payload.proposal_id === 'string') {

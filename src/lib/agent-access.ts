@@ -130,8 +130,9 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     ],
   },
   'seo:ingest': {
-    label: 'Save Search Console, GA4 and competitor data, and measurement results',
+    label: 'Save Search Console, GA4 and competitor data, technical check results, and measurement results',
     rules: [
+      { method: 'POST', path: new RegExp(`^${S}/issues$`) },
       { method: 'POST', path: new RegExp(`^${S}/ingest/(?:gsc|ga4|competitors)$`) },
       { method: 'POST', path: new RegExp(`^${S}/changes/${ID}/measure$`) },
     ],

@@ -8,6 +8,8 @@
 //                 it in code. Nothing Tier 2 or 3 is ever applied.
 //   brief         payload {brief_id, slug, title}: approving lets the writing task read it.
 //   task          payload {proposal_id, title}: a Tier 4 task, approving records it.
+//                 Or {issue_ids, group_key, type, tier, title}: a technical fix
+//                 (seo_technical_issues); approving acknowledges the issues.
 //   rule_change   payload {seed_id, version}: a pasted seed; approving makes
 //                 it active and re-syncs competitors and keywords.
 // These items are created only by the SEO routes and the research page,
@@ -49,6 +51,7 @@ export function seoSummary(item: ItemLike): string {
   const p = item.payload ?? {}
   if (isSeedRuleChange(item)) {return `Make seed version ${String(p.version ?? '?')} active and re-sync competitors and keywords`}
   if (item.type === 'brief') {return `Brief: ${String(p.title ?? p.slug ?? '')}`}
+  if (item.type === 'task' && Array.isArray(p.issue_ids)) {return `Tier ${String(p.tier ?? 2)} technical fix for a person (never automatic): ${String(p.title ?? '')}`}
   if (item.type === 'task') {return `Tier 4 task: ${String(p.title ?? '')}`}
   const tier = Number(p.tier)
   if (tier === 1) {return `Tier 1 ${String(p.kind ?? '').replace('_', ' ')} on ${String(p.path ?? '')}`}

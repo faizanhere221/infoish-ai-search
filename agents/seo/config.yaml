@@ -76,3 +76,13 @@ competitors:
 trends:
   geos: [US, GB, IN, PK]
   tech_words: [ai, artificial intelligence, gpt, chatgpt, openai, anthropic, claude, gemini, llm, apple, iphone, google, microsoft, nvidia, samsung, android, windows, tesla, meta, software, app, cyber, hack, crypto, startup, tech, robot, chip, cloud, saas, youtube, tiktok, instagram, linkedin]
+
+# Technical checks on our own site (Monday run, and npm run seo -- --technical
+# after a deploy). Detection only: issues go to SEO, Technical; critical ones
+# (noindex, robots, canonical, pricing copy) email Faizan at once.
+technical:
+  enabled: true
+  max_pages: 400               # sitemap URLs fetched per run
+  max_links: 600               # extra internal link targets checked
+  concurrency: 4
+  timeout_ms: 15000

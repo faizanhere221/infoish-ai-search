@@ -13,13 +13,14 @@ import { join } from 'node:path'
 import { checkTier1Values, isInternalPath, textProblems } from '../../src/lib/seo/values.ts'
 import { GSC_LAG_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
 import { GSC_DATA_NOTE, measureVerdict, SMALL_SAMPLE } from '../../src/lib/seo/measure.ts'
-import { AdminApi } from '../lib/api.ts'
+import { AdminApi, ApiError } from '../lib/api.ts'
 import { loadSeoConfig, type SeoConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { SeoApi } from './api.ts'
 import { collectCompetitor, ourPageMeta, techTrends } from './fetchers.ts'
 import { Google } from './google.ts'
 import { SeoModel, type BatchRequest } from './model.ts'
+import { runTechnicalCheck, type TechResult } from './technical.ts'
 import {
   DAY, budgetGate, contentLikeUrl, daysToPull, detectCandidates, isoDay, isoWeek, pickMode, tier1KindsFor, urlForPath,
   webSearchesLeft, type Candidate, type GscRow, type Mode,
@@ -518,6 +519,7 @@ class Run {
       `Waiting in Approvals: ${this.ctx.pending.length + this.counts.proposals}.`,
       `Spend: SEO agent $${(this.ctx.used.seo_spent_usd + (this.model?.cost() ?? 0)).toFixed(2)} of $${this.cfg.budget.own_monthly_usd} this month; all agents ${Math.round(this.ctx.used.shared.pct)}% of $${this.ctx.used.shared.budget_usd}.`,
       seed ? `Research seed: version ${seed.version}${seed.stale ? ', SEO research due (older than 20 days)' : ''}.` : 'No active research seed.',
+      ...(this.techLine ? [this.techLine] : []),
       ...(this.counts.skipped_budget ? [`Model work skipped: ${this.counts.skipped_budget}.`] : []),
       ...(this.notes.length ? ['', 'Notes:', ...this.notes.map((n) => `- ${n}`)] : []),
     ].join('\n')
@@ -535,7 +537,45 @@ class Run {
     this.log(`Findings: ${candidates.length}`)
     for (const c of candidates.slice(0, this.dry ? 20 : 0)) {this.log(`  ${c.type} ${c.path}: ${c.summary}`)}
     await this.mondayProposals(candidates, current)
+    await this.technical()
     await this.weeklyReport(candidates)
+  }
+
+  techLine: string | null = null
+
+  // ---------- Technical checks (Tier 0, detection only) ----------
+
+  async technical() {
+    if (!this.cfg.technical.enabled) {return}
+    let res: TechResult
+    try {
+      res = await runTechnicalCheck(this.cfg)
+    } catch (err) {
+      this.notes.push(`Technical check failed: ${(err as Error).message.slice(0, 200)}`)
+      return
+    }
+    this.counts.tech_pages = res.pages_checked
+    this.counts.tech_links = res.links_checked
+    this.counts.tech_issues = res.issues.length
+    res.notes.forEach((n) => this.notes.push(n))
+    const byType = new Map<string, number>()
+    for (const i of res.issues) {byType.set(i.type, (byType.get(i.type) ?? 0) + 1)}
+    const found = [...byType].map(([t, n]) => `${n} ${t.replace(/_/g, ' ')}`).join(', ') || 'no issues'
+    this.log(`Technical: ${res.pages_checked} pages, ${res.links_checked} extra links, ${found}`)
+    if (this.dry) {
+      for (const i of res.issues.slice(0, 40)) {this.log(`  ${i.type} ${i.url}: ${i.summary}`)}
+      this.techLine = `Technical (dry run): ${res.pages_checked} pages, ${found}.`
+      return
+    }
+    try {
+      const { result } = await this.seo.issues({ run_id: this.runId, checked_types: res.checked_types, pages_checked: res.pages_checked, issues: res.issues })
+      this.counts.tech_new = result.new
+      this.counts.tech_resolved = result.resolved
+      this.techLine = `Technical: ${res.pages_checked} pages checked, ${found}; ${result.new} new, ${result.reopened} reopened, ${result.resolved} resolved${result.shadow ? '' : `, ${result.tasks} task(s) added`}. Fixes are for a person; Tier 3 is never automatic.`
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {this.notes.push('Technical issues not saved: run supabase/seo_technical_migration.sql.')}
+      else {throw err}
+    }
   }
 
   // ---------- Thursday: competitors, trends, plan ----------
@@ -681,6 +721,36 @@ class Run {
   }
 }
 
+async function technicalOnly(cfg: SeoConfig, dry: boolean) {
+  const base = process.env.INFOISHAI_API_URL || 'http://localhost:3000'
+  const key = requireEnv('SEO_AGENT_KEY')
+  const api = new AdminApi(base, key)
+  const seo = new SeoApi(base, key)
+  const res = await runTechnicalCheck(cfg)
+  console.log(`Technical: ${res.pages_checked} pages, ${res.links_checked} extra links, ${res.issues.length} issue(s)`)
+  res.notes.forEach((n) => console.log(`  note: ${n}`))
+  if (dry) {
+    for (const i of res.issues.slice(0, 60)) {console.log(`  ${i.type} ${i.url}: ${i.summary}`)}
+    return
+  }
+  const counts: Record<string, unknown> = { mode: 'technical', tech_pages: res.pages_checked, tech_links: res.links_checked, tech_issues: res.issues.length, budget_usd: cfg.budget.shared_monthly_usd }
+  // /agent-runs/latest returns the newest ok run's cursor: carry the Monday /
+  // Thursday cursor (pending batch, GA4 position) forward untouched.
+  const prev = (await api.latestRun()).run?.cursor ?? {}
+  const { run } = await api.startRun(true, counts)
+  let error: string | null = null
+  try {
+    const { result } = await seo.issues({ run_id: run.id, checked_types: res.checked_types, pages_checked: res.pages_checked, issues: res.issues })
+    Object.assign(counts, { tech_new: result.new, tech_reopened: result.reopened, tech_resolved: result.resolved, tech_tasks: result.tasks, tech_alerts: result.alerts })
+    console.log(`Saved: ${JSON.stringify(result)}`)
+  } catch (err) {
+    error = (err as Error).message.slice(0, 1000)
+    console.error(`Technical check not saved: ${error}`)
+  }
+  await api.finishRun(run.id, { status: error ? 'error' : 'ok', counts, cursor: prev as Record<string, unknown>, cost_usd: 0, error })
+  if (error) {process.exitCode = 1}
+}
+
 async function main() {
   loadEnv()
   const args = new Set(process.argv.slice(2))
@@ -688,6 +758,13 @@ async function main() {
   const cfg = loadSeoConfig()
   if (!cfg.enabled) {
     console.log('seo/config.yaml: enabled is false. Nothing to do.')
+    return
+  }
+  // After a deploy: the technical checks alone (no Google, no model, $0).
+  // Recorded with counts.mode 'technical', so it never counts as a Monday
+  // or Thursday run for the shadow gate.
+  if (args.has('--technical')) {
+    await technicalOnly(cfg, dry)
     return
   }
   const mode = pickMode(new Date(), { measure: args.has('--measure'), plan: args.has('--plan') })

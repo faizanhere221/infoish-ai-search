@@ -90,6 +90,7 @@ npm run seo:dry -- --measure   # Monday run now: reads Google and the API, print
 npm run seo:dry -- --plan      # Thursday run now, same
 npm run seo                    # by the Karachi weekday (Monday measure, Thursday plan, else nothing)
 npm run seo -- --measure       # a live Monday run today
+npm run seo -- --technical     # technical checks only, after a deploy ($0, no Google); seo:dry -- --technical prints them
 npm run seo:check              # pure tests: detection, robots.txt, sitemaps, measurement, budget
 ```
 

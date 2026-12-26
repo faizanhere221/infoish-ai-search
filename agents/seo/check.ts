@@ -13,6 +13,7 @@ import {
   type GscRow,
 } from './rules.ts'
 import { verifiedFor } from './types.ts'
+import { analyzePage, duplicateMetadata, linkIssue, robotsIssues, sitemapUrlIssue } from './technical.ts'
 
 let passed = 0
 function check(name: string, fn: () => void) {
@@ -182,6 +183,68 @@ check('verified creators for a page candidate', () => {
   assert.equal(verifiedFor(c, 'US', 'AI'), 2)
   assert.equal(verifiedFor(c, null, 'AI'), 3)
   assert.equal(verifiedFor(c, 'GB', null), 0)
+})
+
+// Technical monitoring (v4.1 gate: simulate broken link, schema error,
+// canonical mismatch, noindex, sitemap error; detection only).
+const page = (head: string, body = '') => `<html><head>${head}</head><body>${body}</body></html>`
+const okHead = '<title>Find tech creators | Infoishai</title><meta property="og:title" content="x"><meta property="og:image" content="https://infoishai.com/og.png"><link rel="canonical" href="https://infoishai.com/creators">'
+
+check('technical: a clean page has no issues and its internal links are collected', () => {
+  const f = analyzePage('https://infoishai.com/creators', page(okHead, '<a href="/pricing">p</a> <a href="https://infoishai.com/blog/x#top">b</a> <a href="https://youtube.com/x">y</a> <a href="mailto:a@b.c">m</a>'), SITE)
+  assert.deepEqual(f.issues, [])
+  assert.deepEqual(f.links.sort(), ['https://infoishai.com/blog/x', 'https://infoishai.com/pricing'])
+  assert.equal(f.title, 'Find tech creators | Infoishai')
+})
+
+check('technical: noindex and a canonical to another URL are found', () => {
+  const f = analyzePage('https://infoishai.com/pricing', page('<meta name="robots" content="noindex, follow"><link rel="canonical" href="https://infoishai.com/">' + okHead.replace(/<link[^>]+>/, '')), SITE)
+  const types = f.issues.map((i) => i.type).sort()
+  assert.deepEqual(types, ['canonical_mismatch', 'noindex'])
+  assert.ok(f.issues.find((i) => i.type === 'canonical_mismatch')?.summary.includes('https://infoishai.com/'))
+  // A trailing slash or the same URL is not a mismatch.
+  assert.equal(analyzePage('https://infoishai.com/creators/', page(okHead), SITE).issues.length, 0)
+})
+
+check('technical: broken JSON-LD, missing @context / @type are schema errors; a valid @graph passes', () => {
+  const ld = (j: string) => `<script type="application/ld+json">${j}</script>`
+  const f = analyzePage('https://infoishai.com/creators', page(okHead + ld('{"@context":"https://schema.org",') + ld('{"@type":"Organization"}') + ld('{"@context":"https://schema.org","name":"x"}')), SITE)
+  assert.deepEqual(f.issues.map((i) => i.key).sort(), ['context:1', 'parse:0', 'type:2'])
+  const g = analyzePage('https://infoishai.com/creators', page(okHead + ld('{"@context":"https://schema.org","@graph":[{"@type":"Organization"},{"@type":"WebSite"}]}') + ld('[{"@context":"https://schema.org","@type":"FAQPage"}]')), SITE)
+  assert.deepEqual(g.issues, [])
+})
+
+check('technical: long titles, missing Open Graph, duplicate metadata', () => {
+  const f = analyzePage('https://infoishai.com/a', page('<title>' + 'x'.repeat(70) + '</title>'), SITE)
+  assert.deepEqual(f.issues.map((i) => i.type).sort(), ['og_missing', 'title_truncation'])
+  const d = duplicateMetadata([
+    { url: 'https://infoishai.com/a', title: 'Same', description: 'One' },
+    { url: 'https://infoishai.com/b', title: 'same ', description: 'Two' },
+    { url: 'https://infoishai.com/c', title: 'Other', description: null },
+  ])
+  assert.equal(d.length, 1)
+  assert.deepEqual(d[0].affected_urls, ['https://infoishai.com/b'])
+})
+
+check('technical: pricing wording that breaks the approved lines is found, other platforms are not', () => {
+  const bad = analyzePage('https://infoishai.com/creators', page(okHead, '<p>Infoishai has no platform fees.</p><p>We charge a 15% fee on managed campaigns.</p><p>Our funds sit in escrow.</p>'), SITE)
+  assert.deepEqual(bad.issues.map((i) => i.key?.split(':')[0]).sort(), ['escrow', 'fee_percent', 'no_platform_fees'])
+  const good = analyzePage('https://infoishai.com/creators', page(okHead, '<p>The Infoishai marketplace is free for brands and creators. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee.</p><p>Upwork takes a 20% fee.</p><script>var x="no platform fees"</script>'), SITE)
+  assert.deepEqual(good.issues, [])
+})
+
+check('technical: broken links, redirect chains, bad sitemap URLs, robots blocks', () => {
+  assert.equal(linkIssue('https://infoishai.com/gone', { status: 404, hops: [] }, ['https://infoishai.com/a'])?.type, 'broken_link')
+  assert.equal(linkIssue('https://infoishai.com/x', { status: 0, hops: [] }, [])?.type, 'broken_link')
+  assert.equal(linkIssue('https://infoishai.com/old', { status: 200, hops: ['https://infoishai.com/mid', 'https://infoishai.com/new'] }, [])?.type, 'redirect_chain')
+  assert.equal(linkIssue('https://infoishai.com/one', { status: 200, hops: ['https://infoishai.com/new'] }, []), null)
+  assert.equal(linkIssue('https://infoishai.com/ok', { status: 200, hops: [] }, []), null)
+  assert.equal(sitemapUrlIssue('https://infoishai.com/x', { status: 500, hops: [] })?.type, 'sitemap_bad_url')
+  assert.ok(sitemapUrlIssue('https://infoishai.com/x', { status: 200, hops: ['https://infoishai.com/y'] })?.summary.includes('redirects'))
+  assert.equal(sitemapUrlIssue('https://infoishai.com/x', { status: 200, hops: [] }), null)
+  const r = robotsIssues('User-agent: *\nDisallow: /admin\nDisallow: /pricing\n', ['https://infoishai.com/pricing', 'https://infoishai.com/creators'])
+  assert.deepEqual(r.map((x) => x.url), ['https://infoishai.com/pricing'])
+  assert.deepEqual(robotsIssues(null, ['https://infoishai.com/pricing']), [])
 })
 
 console.log(`\n${passed} passed`)

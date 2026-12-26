@@ -17,7 +17,15 @@ const weekChange = (now: number, before: number) => (before > 0 ? ` (${now >= be
 export function seoLine(s: NonNullable<BriefingFacts['seo']>, base: string): string {
   const waiting = [s.waiting ? plural(s.waiting, 'SEO item') : '', s.drafts_waiting ? plural(s.drafts_waiting, 'blog draft') : ''].filter(Boolean).join(' and ')
   const research = s.seed?.stale ? ` SEO research due: the seed is ${s.seed.age_days} days old. ${base}/admin/seo/research` : s.seed ? '' : ` No research seed yet. ${base}/admin/seo/research`
-  return `- SEO, 7 days to ${pktDate(s.window_end).replace(/^\w+ /, '')}: ${s.clicks.this_week} clicks${weekChange(s.clicks.this_week, s.clicks.last_week)}, ${s.impressions.this_week} impressions${weekChange(s.impressions.this_week, s.impressions.last_week)}. ${waiting ? `Waiting: ${waiting}.` : 'Nothing waiting.'}${research}`
+  return `- SEO, 7 days to ${pktDate(s.window_end).replace(/^\w+ /, '')}: ${s.clicks.this_week} clicks${weekChange(s.clicks.this_week, s.clicks.last_week)}, ${s.impressions.this_week} impressions${weekChange(s.impressions.this_week, s.impressions.last_week)}. ${waiting ? `Waiting: ${waiting}.` : 'Nothing waiting.'}${research}${technicalText(s.technical, base)}`
+}
+
+// Technical issues: counts and the top 5 groups (critical ones were emailed at once).
+function technicalText(t: NonNullable<BriefingFacts['seo']>['technical'], base: string): string {
+  if (!t || t.open === 0) {return ''}
+  const sev = (['critical', 'high', 'medium', 'low'] as const).filter((k) => t.by_severity[k] > 0).map((k) => `${t.by_severity[k]} ${k}`).join(', ')
+  const top = t.top.slice(0, 5).map((x) => `${x.label} on ${x.path}${x.pages > 1 ? ` (${x.pages} pages)` : ''}`).join('; ')
+  return ` Technical: ${plural(t.open, 'open issue')} (${sev}). Top: ${top}. ${base}/admin/seo/technical`
 }
 const STATUS_LABELS: Record<string, string> = { replied: 'replied', call_booked: 'call booked', won: 'won' }
 
@@ -217,6 +225,18 @@ export function groupAlerts(alerts: BriefingAlert[]): BriefingAlert[][] {
 export function renderAlert(group: BriefingAlert[], base: string): { subject: string; text: string } {
   const a = group[0]
   const name = a.name ?? a.from ?? a.lead_id ?? 'unknown sender'
+  if (a.kind === 'seo_issue') {
+    const where = a.note ?? ''
+    return {
+      subject: `[Infoishai] SEO critical: ${name}`,
+      text: noDashes([
+        `Agent 2 found a critical technical SEO issue: ${name}.`,
+        where ? `Where: ${where}` : '',
+        'Nothing was changed on the site. The fix is for you (with Claude Code); pricing copy changes need your approval.',
+        `Issues: ${base.replace(/\/+$/, '')}/admin/seo/technical`,
+      ].filter(Boolean).join('\n')) + '\n',
+    }
+  }
   const subject = a.kind === 'opt_out' ? `[Infoishai] Opt-out: ${name}` : `[Infoishai] Brand replied: ${name}`
   const link = leadUrl(base.replace(/\/+$/, ''), a.lead_type, a.lead_id)
   const text = [
@@ -232,11 +252,12 @@ export function renderAlert(group: BriefingAlert[], base: string): { subject: st
 
 export function renderAlertDigest(groups: BriefingAlert[][], base: string): { subject: string; text: string } {
   const brands = groups.filter((g) => g[0].kind === 'brand_reply').length
-  const optOuts = groups.length - brands
-  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : ''].filter(Boolean).join(', ')}`
+  const optOuts = groups.filter((g) => g[0].kind === 'opt_out').length
+  const seo = groups.filter((g) => g[0].kind === 'seo_issue').length
+  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', seo ? plural(seo, 'critical SEO issue') : ''].filter(Boolean).join(', ')}`
   const lines = groups.map((g) => {
     const a = g[0]
-    return `- ${a.kind === 'opt_out' ? 'Opt-out' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
+    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
   })
   return { subject, text: noDashes([...lines, '', `Approvals: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`].join('\n')) + '\n' }
 }

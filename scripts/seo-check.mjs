@@ -299,5 +299,53 @@ await check('shadow mode: the go-live gate (1 week, Monday + Thursday run, 5 sco
   assert.equal(sh.parseSeoMode(null), 'shadow')
 })
 
+
+// Technical monitoring (seo_technical_migration.sql): tiers come from the
+// type, Tier 3 is never below 3, fingerprints dedupe, groups by template.
+const tech = await import(tsUrl('src/lib/seo/technical.ts'))
+
+await check('technical: noindex, robots, canonical and pricing are Tier 3 and critical; nothing is Tier 1', () => {
+  for (const t of ['noindex', 'robots_blocked', 'canonical_mismatch', 'pricing_drift']) {
+    assert.equal(tech.TECH_ISSUE_TYPES[t].tier, 3, t)
+    assert.equal(tech.TECH_ISSUE_TYPES[t].severity, 'critical', t)
+    assert.ok(tech.alertsAtOnce(t), t)
+  }
+  for (const t of tech.TECH_ISSUE_TYPE_LIST) {assert.ok(tech.TECH_ISSUE_TYPES[t].tier >= 2, t)}
+  assert.ok(!tech.alertsAtOnce('broken_link'))
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase', 'seo_technical_migration.sql'), 'utf8')
+  for (const t of tech.TECH_ISSUE_TYPE_LIST) {assert.ok(sql.includes(`'${t}'`), `type ${t} in the SQL CHECK`)}
+})
+
+await check('technical: one issue per type, path and cause; templates group pages', () => {
+  const site = 'https://infoishai.com'
+  assert.equal(tech.issuePath('https://infoishai.com/blog/x/?a=1#b', site), '/blog/x')
+  assert.equal(tech.issuePath('/', site), '/')
+  assert.equal(tech.fingerprintInput('noindex', '/Pricing', ''), tech.fingerprintInput('noindex', '/pricing', ''))
+  assert.notEqual(tech.fingerprintInput('schema_error', '/a', 'parse:0'), tech.fingerprintInput('schema_error', '/a', 'type:0'))
+  assert.equal(tech.groupKey('og_missing', '/creators/alice'), tech.groupKey('og_missing', '/creators/bob'))
+  assert.equal(tech.templateOf('/blog/how-to'), '/blog/[slug]')
+  assert.equal(tech.templateOf('/pricing'), '/pricing')
+})
+
+await check('technical: the pricing scan follows the approved lines', () => {
+  assert.deepEqual(tech.pricingDrift('Free marketplace for brands and creators. Managed campaigns have a 10% fee.'), [])
+  assert.deepEqual(tech.pricingDrift('When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee.'), [])
+  assert.deepEqual(tech.pricingDrift('Fiverr charges a 20% fee.').map((h) => h.rule), [])
+  assert.deepEqual(tech.pricingDrift('There are no platform fees.').map((h) => h.rule), ['no_platform_fees'])
+  assert.deepEqual(tech.pricingDrift('We take a 5% commission.').map((h) => h.rule), ['fee_percent'])
+  assert.deepEqual(tech.pricingDrift('Our fee has a $50 minimum.').map((h) => h.rule), ['fee_minimum'])
+  assert.deepEqual(tech.pricingDrift('Infoishai keeps your money in escrow.').map((h) => h.rule), ['escrow'])
+})
+
+await check('technical: the seo key reports issues; no other agent does, and nothing reads them but admins', () => {
+  assert.equal(access.scopeAllows(access.DEFAULT_AGENT_SCOPES.seo, 'POST', '/api/admin/seo/issues'), true)
+  assert.equal(access.scopeAllows(access.DEFAULT_AGENT_SCOPES.seo, 'GET', '/api/admin/seo/issues'), false)
+  assert.equal(access.scopeAllows(access.DEFAULT_AGENT_SCOPES.seo, 'PATCH', '/api/admin/seo/issues/x'), false)
+  for (const [name, sc] of Object.entries(access.DEFAULT_AGENT_SCOPES)) {
+    if (name === 'seo') {continue}
+    assert.equal(access.scopeAllows(sc, 'POST', '/api/admin/seo/issues'), false, name)
+  }
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)
