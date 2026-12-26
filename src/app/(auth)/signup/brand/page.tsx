@@ -204,7 +204,7 @@ export default function BrandSignupPage() {
       localStorage.setItem('auth_user', JSON.stringify(freshAuth.user))
       localStorage.setItem('auth_profile', JSON.stringify(profileData.brand))
 
-      trackSignupComplete('email')
+      trackSignupComplete('email', 'brand')
       trackTrialStarted('free')
 
       // Redirect to dashboard

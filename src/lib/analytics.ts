@@ -108,9 +108,13 @@ export const track = (event: string, params: Record<string, unknown> = {}) => {
 /**
  * Track successful signup/login
  */
-export const trackSignupComplete = (method: 'google' | 'email' = 'google') => {
+export const trackSignupComplete = (
+  method: 'google' | 'email' = 'google',
+  userType?: 'brand' | 'creator'
+) => {
   track('signup_complete', {
     method,
+    ...(userType ? { user_type: userType } : {}),
     event_category: 'authentication',
     event_label: `Signup via ${method}`,
   });

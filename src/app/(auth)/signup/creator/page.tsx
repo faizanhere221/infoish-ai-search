@@ -318,7 +318,7 @@ function CreatorSignupContent() {
       localStorage.setItem('auth_user', JSON.stringify(freshAuth.user))
       localStorage.setItem('auth_profile', JSON.stringify(creatorData.creator))
 
-      trackSignupComplete('email')
+      trackSignupComplete('email', 'creator')
       trackTrialStarted('free')
 
       // Redirect to dashboard
