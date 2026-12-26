@@ -104,7 +104,7 @@ POST `/learnings` `{what_happened, lesson, proposed_rule, approval_id, run_id}`.
 
 ## Agent 2: SEO, and the blog writer (`/api/admin/seo`)
 
-Agent 2 (`seo`, runner `agents/seo/`) reads Search Console, GA4 and competitors' public sitemaps / RSS, and adds items to Approvals. It never changes the site: Tier 1 values go live only when an admin approves them, and only Faizan publishes a blog post. The writer (`writer`) is the scheduled blog-writing task (prompt in docs/seo-writer-prompt.md). Paths in this table are under `/api/admin/seo` unless they start with `/api/admin/outreach`.
+Agent 2 (`seo`, runner `agents/seo/`) reads Search Console, GA4 and competitors' public sitemaps / RSS, and adds items to Approvals. It never changes the site: Tier 1 values go live only when an admin approves them, and only Faizan publishes a blog post. The writer (`writer`) is the scheduled blog-writing task (prompt in docs/seo-writer-prompt.md). The research key (`seo_research`) is the twice-monthly research handoff: it reads the active seed and proposes a new one. Paths in this table are under `/api/admin/seo` unless they start with `/api/admin/outreach`.
 
 | Scope | Agent | Method and path | Used for |
 |---|---|---|---|
@@ -123,9 +123,11 @@ Agent 2 (`seo`, runner `agents/seo/`) reads Search Console, GA4 and competitors'
 | `briefs:read` | writer | GET `/briefs` | Approved briefs not drafted yet (`?all=1` adds drafted ones) |
 | `briefs:read` | writer | GET `/briefs/<id>` | `{brief, draft (earlier draft + review_note), pages}`; 404 unless approved / drafting / drafted |
 | `briefs:draft` | writer | POST `/briefs/<id>/draft` | `{title, meta_title, description, excerpt, category, body: blocks}` → blog_posts `pending_review`, brief `drafted`. 400 with `problems` on banned words, dashes or links that are not our paths / https; never touches a published post |
+| `seo:seed:read` | seo_research | GET `/seed/active` | The active seed: `id`, `version`, `content` (markdown), `activated_at`, `age_days`, `stale`. 404 when there is none |
+| `seo:seed:propose` | seo_research | POST `/seed/propose` | `{content: the whole seed markdown, ≤ 100 KB, changes_summary: 10-500 chars}` → `{seed: {id, version}, approval_id, replaces_version, warnings}` (201). Saves the seed as `proposed` (`source: agent`) and adds a `rule_change` item with the diff; never activates it. 400 not a seed file (no competitors or keywords) or the same as the active seed; 409 run `seo_research_agent_migration.sql`; 429 `seo_seed_rate_limited` (3 a day) |
 
-No agent key reaches `/seeds` (admins paste research), `/changes` without `due=1`, `/changes/rollback`, `/drafts`, `/drafts/<id>` or `/drafts/<id>/publish` (super admin only). Agents can't POST `seo_proposal`, `brief`, `task` or `report` items to `/api/admin/outreach/approvals`: they go through `/proposals` and `/briefs`, which check the limits first.
+No agent key reaches `/seeds` (the admin paste page, kept as the manual fallback), `/changes` without `due=1`, `/changes/rollback`, `/drafts`, `/drafts/<id>` or `/drafts/<id>/publish` (super admin only). Agents can't POST `seo_proposal`, `brief`, `task` or `report` items to `/api/admin/outreach/approvals`: they go through `/proposals` and `/briefs`, which check the limits first.
 
-Approvals: approving a Tier 1 `seo_proposal` applies it (`seo_apply_change()`, then the page refreshes); an admin may edit only `after` first. Approving a `brief` makes it readable by the writer. A `rule_change` with `payload.seed_id` activates that research seed. Every other SEO item is a note for a person: approving it changes nothing on the site.
+Approvals: approving a Tier 1 `seo_proposal` applies it (`seo_apply_change()`, then the page refreshes); an admin may edit only `after` first. Approving a `brief` makes it readable by the writer. A `rule_change` with `payload.seed_id` activates that research seed, pasted or proposed by key (`payload.source` paste / agent). Every other SEO item is a note for a person: approving it changes nothing on the site.
 
 Statuses: `seo_proposals` pending / approved / rejected / applied / rolled_back / done; `seo_briefs` proposed → approved → drafting (sent back) → drafted → published, or rejected; `blog_posts` pending_review → published, or archived.

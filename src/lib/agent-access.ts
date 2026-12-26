@@ -19,7 +19,9 @@ export const AGENT_KEY_PREFIX = 'iak_'
 // (.invalid never receives mail), so the name is also how the account is found.
 // writer: the scheduled blog-writing task on Faizan's Claude subscription. It
 // only reads approved briefs and saves drafts (pending review); it never publishes.
-export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer'] as const
+// seo_research: the twice-monthly research handoff. It reads the active seed
+// and proposes a new one (a rule_change approval); it never activates a seed.
+export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research'] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
 export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
 
@@ -132,6 +134,15 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
       { method: 'POST', path: new RegExp(`^${S}/briefs$`) },
     ],
   },
+  // ── The research handoff ──
+  'seo:seed:read': {
+    label: 'Read the active SEO seed',
+    rules: [{ method: 'GET', path: new RegExp(`^${S}/seed/active$`) }],
+  },
+  'seo:seed:propose': {
+    label: 'Propose a new SEO seed (a rule_change item in Approvals; never activates it)',
+    rules: [{ method: 'POST', path: new RegExp(`^${S}/seed/propose$`) }],
+  },
   // ── The writing task ──
   'briefs:read': {
     label: 'Read approved blog briefs',
@@ -167,6 +178,7 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // applies a change or publishes (people do that in Approvals / Drafts).
   seo: ['seo:read', 'seo:ingest', 'seo:propose', 'approvals:read', 'approvals:write', 'runs:write', 'learnings:write'],
   writer: ['briefs:read', 'briefs:draft'],
+  seo_research: ['seo:seed:read', 'seo:seed:propose'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {

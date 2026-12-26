@@ -118,9 +118,12 @@ const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 
 // Optional — Agent 2 (SEO) key checks, skipped if blank. Read-only.
 // SEO_AGENT_KEY: the seo agent's iak_ key; WRITER_AGENT_KEY: the writing
-// task's key (briefs:read + briefs:draft).
+// task's key (briefs:read + briefs:draft); SEO_RESEARCH_AGENT_KEY: the
+// research handoff key (seo:seed:read + seo:seed:propose). Its propose check
+// sends an invalid body only (400), so no seed is ever saved.
 const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
 const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
+const SEO_RESEARCH_AGENT_KEY = getEnv('SEO_RESEARCH_AGENT_KEY')
 
 const required = { BRAND_A_TOKEN, CREATOR_A_TOKEN, CREATOR_B_TOKEN, CONVERSATION_ID, PRIVATE_CAMPAIGN_ID }
 const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k)
@@ -1295,6 +1298,8 @@ async function main() {
     const refused = [
       ['GET', '/api/admin/seo/seeds'],
       ['POST', '/api/admin/seo/seeds'],
+      ['GET', '/api/admin/seo/seed/active'],
+      ['POST', '/api/admin/seo/seed/propose'],
       ['GET', '/api/admin/seo/briefs'],
       ['POST', '/api/admin/seo/briefs/x/draft'],
       ['POST', '/api/admin/seo/changes/rollback'],
@@ -1324,6 +1329,8 @@ async function main() {
       ['POST', '/api/admin/seo/proposals'],
       ['POST', '/api/admin/seo/briefs'],
       ['POST', '/api/admin/seo/ingest/gsc'],
+      ['GET', '/api/admin/seo/seed/active'],
+      ['POST', '/api/admin/seo/seed/propose'],
       ['POST', '/api/admin/seo/drafts/x/publish'],
       ['PATCH', '/api/admin/seo/drafts/x'],
       ['POST', '/api/admin/outreach/approvals'],
@@ -1338,6 +1345,41 @@ async function main() {
     }
   } else {
     skip('Writer key checks', 'WRITER_AGENT_KEY not set')
+  }
+
+  if (SEO_RESEARCH_AGENT_KEY) {
+    await check('Research key reaches GET /api/admin/seo/seed/active (not 401/403)', async () => {
+      const res = await request('/api/admin/seo/seed/active', { headers: keyHeaders(SEO_RESEARCH_AGENT_KEY) })
+      return { pass: res.status !== 401 && res.status !== 403, detail: `status ${res.status}` }
+    })
+    // An empty body fails validation before anything is saved or rate-limited.
+    await check('Research key reaches POST /api/admin/seo/seed/propose (400 on an invalid body, nothing saved)', async () => {
+      const res = await request('/api/admin/seo/seed/propose', { method: 'POST', headers: keyHeaders(SEO_RESEARCH_AGENT_KEY), body: '{}' })
+      return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
+    const refused = [
+      ['GET', '/api/admin/seo/seed'],
+      ['GET', '/api/admin/seo/seeds'],
+      ['POST', '/api/admin/seo/seeds'],
+      ['GET', '/api/admin/seo/context'],
+      ['POST', '/api/admin/seo/proposals'],
+      ['POST', '/api/admin/seo/briefs'],
+      ['POST', '/api/admin/seo/changes/rollback'],
+      ['POST', '/api/admin/seo/drafts/x/publish'],
+      ['PATCH', '/api/admin/outreach/approvals/x'],
+      ['POST', '/api/admin/outreach/approvals'],
+      ['POST', '/api/admin/outreach/agent-runs'],
+      ['GET', '/api/admin/outreach/leads/creators?limit=1'],
+      ['GET', '/api/admin/users?limit=1'],
+    ]
+    for (const [method, urlPath] of refused) {
+      await check(`Research key gets 403 on ${method} ${urlPath.split('?')[0]}`, async () => {
+        const res = await request(urlPath, { method, headers: keyHeaders(SEO_RESEARCH_AGENT_KEY), body: method === 'GET' ? undefined : '{}' })
+        return { pass: res.status === 403, detail: `status ${res.status}` }
+      })
+    }
+  } else {
+    skip('Research key checks', 'SEO_RESEARCH_AGENT_KEY not set')
   }
 
   await check('Creator token gets 403 on /api/admin/outreach/*', async () => {

@@ -179,6 +179,26 @@ await check('scopes: the SEO agent proposes and ingests, never applies, publishe
   assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
 })
 
+await check('scopes: the research key reads the active seed and proposes one, nothing else', () => {
+  const s = access.DEFAULT_AGENT_SCOPES.seo_research
+  assert.deepEqual([...s].sort(), ['seo:seed:propose', 'seo:seed:read'])
+  assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/seed/active'), true)
+  assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/seed/propose'), true)
+  for (const [m, p] of [['POST', '/api/admin/seo/seed/active'], ['GET', '/api/admin/seo/seed/propose'], ['GET', '/api/admin/seo/seed'],
+    ['GET', '/api/admin/seo/seeds'], ['POST', '/api/admin/seo/seeds'], ['GET', '/api/admin/seo/context'], ['POST', '/api/admin/seo/proposals'],
+    ['PATCH', '/api/admin/outreach/approvals/x'], ['POST', '/api/admin/outreach/approvals'], ['POST', '/api/admin/outreach/agent-runs'],
+    ['POST', '/api/admin/seo/seed/propose/x'], ['GET', '/api/admin/outreach/leads/creators']]) {
+    assert.equal(access.scopeAllows(s, m, p), false, `${m} ${p}`)
+  }
+  // No other agent reaches the research routes.
+  for (const [name, other] of Object.entries(access.DEFAULT_AGENT_SCOPES)) {
+    if (name === 'seo_research') {continue}
+    for (const [m, p] of [['GET', '/api/admin/seo/seed/active'], ['POST', '/api/admin/seo/seed/propose']]) {
+      assert.equal(access.scopeAllows(other, m, p), false, `${name}: ${m} ${p}`)
+    }
+  }
+})
+
 await check('scopes: no agent key reaches the drafts routes or publish', () => {
   for (const [name, s] of Object.entries(access.DEFAULT_AGENT_SCOPES)) {
     for (const [m, p] of [['GET', '/api/admin/seo/drafts'], ['GET', '/api/admin/seo/drafts/x'], ['PATCH', '/api/admin/seo/drafts/x'], ['POST', '/api/admin/seo/drafts/x/publish']]) {
