@@ -1,6 +1,6 @@
 # Agent admin map (Phase 1)
 
-Every route, table, field and status Agent 5 (Outreach & CRM) and Agent 7 (daily briefing, scope `briefing:read` + `runs:write` only, never writes CRM data or approvals) use. Every agent run reads this file together with docs/playbook.md. When a route or field changes, update this file in the same change (master prompt rule 11).
+Every route, table, field and status Agent 5 (Outreach & CRM), Agent 7 (daily briefing, scope `briefing:read` + `runs:write` only, never writes CRM data or approvals) and Agent 2 (SEO, and the blog writer; see the last section) use. Every agent run reads this file together with docs/playbook.md. When a route or field changes, update this file in the same change (master prompt rule 11).
 
 Phase 1 is reading only. The agent never sends email and never changes CRM data itself: it reads, then puts every intended change in the approval queue. A person approves it, and the change runs as that person through the same SQL functions the team uses.
 
@@ -8,7 +8,7 @@ Phase 1 is reading only. The agent never sends email and never changes CRM data 
 
 - One service account per agent: `users.role = 'agent'`, email `<agent>@agents.invalid` (outreach@agents.invalid), user_type `admin`, no profile, a random password nobody knows. It never signs in: `/api/auth/login`, `/admin/login` and forgot-password refuse it.
 - It calls the admin API with an agent key: `Authorization: Bearer iak_<8 hex>_<secret>`. Super admins make and revoke keys on the Team page ("Agents"). The key is shown once; only its SHA-256 hash is stored (`agent_keys.key_hash`).
-- `src/middleware.ts` checks every request with a key, live: the key exists and is not revoked, the account is active, not deleted and still has role `agent`, and the key's scopes allow this method and path. Otherwise 401 (bad / revoked key, account off) or 403 (scope). Keys work only under `/api/admin/outreach/*`.
+- `src/middleware.ts` checks every request with a key, live: the key exists and is not revoked, the account is active, not deleted and still has role `agent`, and the key's scopes allow this method and path. Otherwise 401 (bad / revoked key, account off) or 403 (scope). Keys work only under `/api/admin/outreach/*` and `/api/admin/seo/*`.
 - Base URL: `INFOISHAI_API_URL` (default `http://localhost:3000`); all paths below are under `/api/admin/outreach`.
 
 ## Scopes and routes
@@ -101,3 +101,31 @@ POST `/learnings` `{what_happened, lesson, proposed_rule, approval_id, run_id}`.
 ## Mailboxes (table `outreach_mailboxes`, Mailboxes tab, "Agents" card)
 
 `agent_enabled` (default off), `followups_per_day` (null = the mailbox limit decides, 0-40), `followup_after_days` (default 4, 1-30), `max_followups` (follow-ups per lead, default 1, 0-5). Phase 1 reads only `agent_enabled`; the rest is stored for Phase 2 sending. IMAP passwords never live in the database: `IMAP_PASSWORD_<ADDRESS>` env vars on the agent's machine.
+
+## Agent 2: SEO, and the blog writer (`/api/admin/seo`)
+
+Agent 2 (`seo`, runner `agents/seo/`) reads Search Console, GA4 and competitors' public sitemaps / RSS, and adds items to Approvals. It never changes the site: Tier 1 values go live only when an admin approves them, and only Faizan publishes a blog post. The writer (`writer`) is the scheduled blog-writing task (prompt in docs/seo-writer-prompt.md). Paths in this table are under `/api/admin/seo` unless they start with `/api/admin/outreach`.
+
+| Scope | Agent | Method and path | Used for |
+|---|---|---|---|
+| `seo:read` | seo | GET `/seed` | The active research seed: `content`, `version`, `age_days`, `stale` (older than 20 days) |
+| `seo:read` | seo | GET `/context` | Before proposing: `limits`, `used` (Tier 1 proposed / applied in 7 days, pages and briefs in 7 days, web searches and SEO spend this month, `shared` = all agents vs the $50), `pages` (static + published database posts), `overrides`, `cooldown` (path, until), `pending` and `rejected` (with the admin's note) proposals, `keywords` (with GSC position), `competitors`, `creators` (public / verified by country, niche, country x niche), `signups` (users table, this and last week), `gsc` totals |
+| `seo:read` | seo | GET `/changes?due=1` | Applied Tier 1 changes 31+ days old, not measured, not rolled back |
+| `seo:ingest` | seo | POST `/ingest/gsc` | `{date, rows ≤ 5,000: page, query, country (ISO alpha-3 lower case, zzz unknown), clicks, impressions, ctr, position; refresh_keywords}`. One day per request; re-sending a day overwrites it |
+| `seo:ingest` | seo | POST `/ingest/ga4` | `{date, rows: landing_page, source, medium, sessions, engaged_sessions, signups_brand, signups_creator, signups_other}` (signup_complete split by its `user_type` parameter) |
+| `seo:ingest` | seo | POST `/ingest/competitors` | `{competitor_id, pages ≤ 5,000: url, source sitemap / rss, title, lastmod; error; flag: [url]; checks: [{url, summary}]}` → `{new, seen, removed}`. Only the competitor's own domain is kept; a page unseen for 10 days is marked removed |
+| `seo:ingest` | seo | POST `/changes/<proposal_id>/measure` | `{before, after: {from, to, clicks, impressions, ctr, position}, outcome: win / loss / neutral, note}` (`measureOutcome()` in src/lib/seo/measure.ts). Written once |
+| `seo:propose` | seo | POST `/proposals` | `{tier 0-4, kind, path, query, title, rationale, details, evidence {summary, window, rows}, before, after, country, niche, run_id, dedupe_key}`. Kinds: 0 `report` / `measurement`, 1 `title` / `description` / `faq` / `internal_links`, 2 `page` / `refresh` / `schema` / `broken_link`, 3 `tier3`, 4 `task`. Refused: 400 content rules (lengths, banned words, dashes, pricing wording in Tier 1), FAQ / links off `/blog/*`, unknown path; 409 `seo_page_cooldown`, `seo_page_pending`, `seo_week_limit` (5 Tier 1 in 7 days), `seo_page_limit` (3 pages in 7 days), `seo_not_enough_creators` (under 10 verified: propose a Tier 4 recruit task). Same `dedupe_key` again = `duplicate: true` |
+| `seo:propose` | seo | POST `/briefs` | `{slug, title, keyword, audience brand / creator, country, angle, outline (3-12 sections), sources (https), facts (first-party, Faizan confirms them by approving), internal_links (our paths), rationale, evidence}`. 409 `seo_brief_limit` (3 in 7 days) or a slug in use |
+| `approvals:read` | seo | GET `/api/admin/outreach/approvals?status=edited\|rejected\|redo&since=` | Its own decided items, turned into lessons |
+| `runs:write` | seo | `/api/admin/outreach/agent-runs[...]` | `counts`: `mode` (measure / plan), `budget_usd` (the shared $50, never its own cap), `seo_budget_usd`, `web_searches`, `tokens`, ingest and proposal counts. `cursor`: `pending_batch` (a Batch API job the next run collects), `ga4_through`, `learned_at`, `measured_unreported`, `measure_report_month`. A failed run finishes `partial` so the cursor is kept |
+| `learnings:write` | seo | POST `/api/admin/outreach/learnings` | A lesson per rejected, redone or edited item |
+| `briefs:read` | writer | GET `/briefs` | Approved briefs not drafted yet (`?all=1` adds drafted ones) |
+| `briefs:read` | writer | GET `/briefs/<id>` | `{brief, draft (earlier draft + review_note), pages}`; 404 unless approved / drafting / drafted |
+| `briefs:draft` | writer | POST `/briefs/<id>/draft` | `{title, meta_title, description, excerpt, category, body: blocks}` → blog_posts `pending_review`, brief `drafted`. 400 with `problems` on banned words, dashes or links that are not our paths / https; never touches a published post |
+
+No agent key reaches `/seeds` (admins paste research), `/changes` without `due=1`, `/changes/rollback`, `/drafts`, `/drafts/<id>` or `/drafts/<id>/publish` (super admin only). Agents can't POST `seo_proposal`, `brief`, `task` or `report` items to `/api/admin/outreach/approvals`: they go through `/proposals` and `/briefs`, which check the limits first.
+
+Approvals: approving a Tier 1 `seo_proposal` applies it (`seo_apply_change()`, then the page refreshes); an admin may edit only `after` first. Approving a `brief` makes it readable by the writer. A `rule_change` with `payload.seed_id` activates that research seed. Every other SEO item is a note for a person: approving it changes nothing on the site.
+
+Statuses: `seo_proposals` pending / approved / rejected / applied / rolled_back / done; `seo_briefs` proposed → approved → drafting (sent back) → drafted → published, or rejected; `blog_posts` pending_review → published, or archived.

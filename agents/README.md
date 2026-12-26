@@ -35,12 +35,13 @@ Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`
 
 ### Railway
 
-Two services from this repo, both built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md` and `src/lib/outreach/database.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
+Three services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
 
 | Service | Config file | Start command | Cron (UTC) |
 |---|---|---|---|
 | agent-outreach | `agents/railway.json` | `sh -c "npm run outreach; npm run briefing:alerts"` | `0 1,7,13,19 * * *` (06:00, 12:00, 18:00, 00:00 PKT) |
 | agent-briefing | `agents/railway.briefing.json` | `npm run briefing` | `0 16 * * *` (21:00 PKT) |
+| agent-seo | `agents/railway.seo.json` | `npm run seo` | `0 1 * * 1,4` (Monday and Thursday 06:00 PKT) |
 
 The alerts run straight after each Agent 5 run, in the same job; `;` runs them even when Agent 5 fails. Each script reads only its own key.
 
@@ -48,6 +49,7 @@ Env vars (set in Railway, never in the image; names from `.env.example`):
 
 - agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
 - agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
+- agent-seo: `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY`, `GA4_PROPERTY_ID` (see Agent 2 below).
 
 Email goes through the Resend HTTPS API, never SMTP: Railway Hobby blocks outbound SMTP (ports 25, 465, 587). Each send times out after 15 s (`email.send_timeout_ms`), so a stuck send fails the run instead of hanging the job.
 
@@ -72,3 +74,33 @@ Dry runs that call the model are recorded in agent_runs (`counts.dry_run`), so m
 Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
 
 Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The sender's own limit is `email.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.
+
+## Agent 2: SEO
+
+Reads Search Console, GA4 and competitors' public sitemaps / RSS (robots.txt obeyed, user agent `InfoishaiSEOBot`), and adds items to Approvals: a weekly report, Tier 1 proposals (title, description, FAQ block, internal links block), refresh and page ideas, blog briefs, tasks for you, and a monthly before / after measurement. **It never changes the site:** Tier 1 goes live only when an admin approves it, a brief only becomes a post through the writing task, and only a super admin publishes (SEO, Drafts). Its key has no write scope outside `/api/admin/seo` proposals and ingest. Hard limits live in `src/lib/seo/limits.ts` and the API; `seo/config.yaml` can only be stricter.
+
+Files: `seo/prompt.md`, `seo/config.yaml` (models, budget, detection), `seo/run.ts`, `seo/rules.ts` (pure rules), `seo/google.ts` (Search Console + GA4), `seo/fetchers.ts` (sitemaps, RSS, trends, robots.txt), `seo/model.ts` (Messages, Batch API, web search). Every run reads the active research seed from the API and `docs/agent-admin-map.md`.
+
+```bash
+npm run seo:dry -- --measure   # Monday run now: reads Google and the API, prints findings; no writes, no model calls, no run row
+npm run seo:dry -- --plan      # Thursday run now, same
+npm run seo                    # by the Karachi weekday (Monday measure, Thursday plan, else nothing)
+npm run seo -- --measure       # a live Monday run today
+npm run seo:check              # pure tests: detection, robots.txt, sitemaps, measurement, budget
+```
+
+- **Monday (measure):** Search Console one day per request (query x page x country; 90 days on the first run, the last 2 days pulled again), GA4 per day (landing page x source x medium, `signup_complete` by `user_type`), the 28-day before / after check of changes 31+ days old (a monthly measurement item), findings in code (positions 5 to 20, low CTR for the position, queries split across our pages, pages losing clicks), Haiku triage, Sonnet proposals through the Batch API (half price; it waits up to 45 minutes, the next run posts the rest), then the weekly report.
+- **Thursday (plan):** each competitor's sitemap / RSS (the first check is the baseline), Haiku picks relevant new pages, web search on at most 5 of them a run and 20 a month (limited to that competitor's domain), Google Trending Now RSS for US, GB, IN, PK filtered to AI / tech, then Sonnet writes up to 3 briefs, up to 2 page candidates (under 10 verified creators becomes a "recruit creators" task), tasks and Tier 3 notes.
+- **Cost:** an estimate of $1 to $3 a month at today's traffic (Batch API and caching keep it low). Its own cap is $8 a month and it stops calling models at 90% of the shared $50 (data is still pulled and the report still goes out). `counts.budget_usd` stays the shared budget; its own cap is `counts.seo_budget_usd`.
+
+### Agent 2: Google setup (one service account, read-only)
+
+1. Google Cloud console: pick or create a project. APIs and Services, Library: enable **Google Search Console API** and **Google Analytics Data API**.
+2. IAM and Admin, Service accounts, Create: name it `infoishai-seo-agent`. Grant it no project roles.
+3. Open the account, Keys, Add key, JSON. The downloaded file is `GOOGLE_SERVICE_ACCOUNT_JSON` (paste the whole file). If key creation is blocked, your organisation policy `iam.disableServiceAccountKeyCreation` is on for the project: allow it for this project only.
+4. Search Console, Settings, Users and permissions, Add user: the service account's email (`...@<project>.iam.gserviceaccount.com`), permission **Restricted**. `GSC_PROPERTY` is the property exactly as listed: `sc-domain:infoishai.com` for a Domain property, `https://infoishai.com/` for a URL-prefix one.
+5. GA4, Admin, Property access management, add the same email with the **Viewer** role. `GA4_PROPERTY_ID` is the number under Admin, Property details (not `G-Y97NRDZSBB`).
+6. GA4, Admin, Custom definitions, Create custom dimension: name `User type`, scope Event, event parameter `user_type`. Until it exists (and for 24 to 48 hours after), signups count as "other" and the report says so.
+7. /admin/outreach/team, Agents (super admin): add `seo` and make a key (`SEO_AGENT_KEY`); add `writer` and make a key for the scheduled writing task (`WRITER_AGENT_KEY`, docs/seo-writer-prompt.md). Never an admin token.
+8. Railway: a third service from this repo, Root Directory empty, config file `agents/railway.seo.json`, env vars `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY`, `GA4_PROPERTY_ID`.
+9. First, locally with `agents/.env.local`: `npm run seo:dry -- --measure` (checks Google access, costs nothing). Then the cron takes over.
