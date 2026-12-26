@@ -26,7 +26,7 @@ import { withSeoOverrides } from '@/lib/seo/overrides'
 // ============================================================================
 const baseMetadata: Metadata = {
   title: 'Tech Influencer Marketplace | Find Creators Free',
-  description: 'Search verified tech influencers by niche, platform, and budget. AI, SaaS, developer creators on YouTube, Twitter, LinkedIn. Free to join. No platform fees.',
+  description: 'Search verified tech influencers by niche, platform, and budget. AI, SaaS, developer creators on YouTube, Twitter, LinkedIn. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   keywords: [
     'find tech influencers',
     'tech influencer marketplace',
@@ -64,7 +64,7 @@ const baseMetadata: Metadata = {
     url: 'https://infoishai.com',
     siteName: 'Infoishai',
     title: 'Tech Influencer Marketplace | Find Creators Free',
-    description: 'Search verified tech influencers by niche, platform, and budget. AI, SaaS, developer creators on YouTube, Twitter, LinkedIn. Free to join. No platform fees.',
+    description: 'Search verified tech influencers by niche, platform, and budget. AI, SaaS, developer creators on YouTube, Twitter, LinkedIn. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
     images: [
       {
         url: 'https://infoishai.com/og-image.jpg',
@@ -106,7 +106,7 @@ const structuredData = {
     '@type': 'Offer',
     price: '0',
     priceCurrency: 'USD',
-    description: 'Infoishai is free for brands and creators. There are no platform fees.',
+    description: 'Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
   // Reference the site-wide Organization from the root layout rather than
   // repeating it, so the homepage renders a single Organization block.
@@ -130,7 +130,7 @@ const faqData = {
       name: 'How much does Infoishai cost?',
       acceptedAnswer: {
         '@type': 'Answer',
-        text: 'Infoishai is free for brands and creators. There are no platform fees.',
+        text: 'The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.',
       },
     },
     {

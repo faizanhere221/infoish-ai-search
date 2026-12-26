@@ -121,7 +121,7 @@ const comparisonRows = [
     platform: 'Infoishai',
     type: 'Tech-only creator marketplace',
     platforms: 'YouTube, LinkedIn, X, TikTok, Instagram',
-    price: 'Free for brands and creators, no platform fees. Managed service by custom quote.',
+    price: 'Free marketplace for brands and creators. Managed campaigns: 10% fee ($100 minimum), by custom quote.',
     fit: 'Strong',
   },
   {
@@ -393,7 +393,7 @@ export default function BestInfluencerPlatformsSaasTechBrandsPage() {
               strengths={[
                 <>Covers the five platforms B2B tech creators use most: YouTube, LinkedIn, X, TikTok and Instagram.</>,
                 <>Every creator on the marketplace is a tech creator, so search results stay on topic.</>,
-                <>Free for brands and creators, with no platform fees and no contract.</>,
+                <>Free for brands and creators, with no contract. Managed campaigns have a 10% fee.</>,
                 <>A{' '}<Link href="/pricing" className={linkClass}>managed influencer marketing service</Link>{' '}for teams who want the work done for them, priced by custom quote.</>,
               ]}
               limits={[
@@ -576,7 +576,7 @@ export default function BestInfluencerPlatformsSaasTechBrandsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Are there free tech influencer marketplaces?</h2>
             <AnswerBox>
-              Yes. Infoishai is a free marketplace for tech creators only, with no platform fees for brands or creators. Favikon also offers a free plan with a small monthly credit allowance for research. Free trials from paid tools end after a set number of days.
+              Yes. Infoishai is a marketplace for tech creators only. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts. Favikon also offers a free plan with a small monthly credit allowance for research. Free trials from paid tools end after a set number of days.
             </AnswerBox>
             <p className="text-gray-700 leading-relaxed mb-6">
               On Infoishai you{' '}
@@ -607,7 +607,7 @@ export default function BestInfluencerPlatformsSaasTechBrandsPage() {
               </div>
               <div>
                 <h3 className="text-xl font-semibold text-gray-900 mb-2">Does Infoishai take a fee on creator payments?</h3>
-                <p className="text-gray-700 leading-relaxed">No. Infoishai is free for brands and creators, with no platform fees. Payments go directly between brand and creator, and Infoishai keeps the record.</p>
+                <p className="text-gray-700 leading-relaxed">Not on the marketplace. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts. On the marketplace, payments go directly between brand and creator, and Infoishai keeps the record.</p>
               </div>
             </div>
           </section>
@@ -632,7 +632,7 @@ export default function BestInfluencerPlatformsSaasTechBrandsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Try Infoishai free</h2>
           <p className="text-blue-800 mb-6">
-            Browse verified tech creators on YouTube, LinkedIn, X, TikTok and Instagram, and message them directly. No platform fees for brands or creators.
+            Browse verified tech creators on YouTube, LinkedIn, X, TikTok and Instagram, and message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

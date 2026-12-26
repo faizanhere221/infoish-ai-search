@@ -545,7 +545,7 @@ export default function ProductLaunchInfluencerTimelinePage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Plan your launch with Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is free for brands and creators, with no platform fees. Find tech creators on YouTube,
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Find tech creators on YouTube,
               LinkedIn, X, TikTok and Instagram, message them and send offers. Our{' '}
               <Link href="/campaigns" className={linkClass}>
                 campaign management tools

@@ -524,7 +524,7 @@ export default function EvaluateTechnicalCredibilityPage() {
                 Browse verified tech creators
               </Link>
               , review their profiles and past work, then message them directly to run your questions and test
-              brief. Infoishai is free for brands and creators, with no platform fees. Payments are made directly
+              brief. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly
               between brand and creator. Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
@@ -563,8 +563,7 @@ export default function EvaluateTechnicalCredibilityPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Find creators who know your category</h2>
           <p className="text-blue-800 mb-6">
-            Browse tech creators by platform, niche and country, then message them directly. Free for brands, no
-            platform fees.
+            Browse tech creators by platform, niche and country, then message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

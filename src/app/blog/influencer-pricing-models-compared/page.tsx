@@ -530,7 +530,7 @@ export default function InfluencerPricingModelsComparedPage() {
               or milestones tied to deliverables, which fits flat fees and retainers.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is free for brands and creators. There are no platform fees. Payments are made directly
+              The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts. Payments are made directly
               between brand and creator, and Infoishai keeps the record. To hand off creator selection and deal
               terms, our{' '}
               <Link href="/pricing" className={linkClass}>

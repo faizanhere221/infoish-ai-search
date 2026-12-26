@@ -478,8 +478,7 @@ export default function HowAiInfluencerMatchingWorksPage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Where Infoishai fits</h2>
             <AnswerBox>
               Infoishai does not use AI matching. You search tech creators by platform, niche and country, read
-              their profiles, and message them directly. The marketplace is free for brands and creators, with no
-              platform fees.
+              their profiles, and message them directly. The marketplace is free for brands and creators. Managed campaigns have a 10% fee.
             </AnswerBox>
             <p className="text-gray-700 leading-relaxed">
               Every creator on Infoishai focuses on tech, so the topic filter is done before you search. You pick
@@ -514,8 +513,7 @@ export default function HowAiInfluencerMatchingWorksPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Try Infoishai search</h2>
           <p className="text-blue-800 mb-6">
-            Filter verified tech creators by platform, niche and country, then message the ones who fit. Free for
-            brands, no platform fees.
+            Filter verified tech creators by platform, niche and country, then message the ones who fit. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

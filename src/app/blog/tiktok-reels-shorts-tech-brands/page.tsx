@@ -590,7 +590,7 @@ export default function TikTokReelsShortsTechBrandsPage() {
               is a good starting point.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is free for brands and creators. There are no platform fees. Payments are made directly
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly
               between brand and creator, and Infoishai keeps the record. To hand the work off, our{' '}
               <Link href="/pricing" className={linkClass}>
                 managed service
@@ -621,8 +621,7 @@ export default function TikTokReelsShortsTechBrandsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Browse short-form tech creators</h2>
           <p className="text-blue-800 mb-6">
-            Find verified tech creators on TikTok, Instagram and YouTube, and message them directly. No platform fees
-            for brands or creators.
+            Find verified tech creators on TikTok, Instagram and YouTube, and message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

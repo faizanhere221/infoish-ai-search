@@ -461,7 +461,7 @@ export default function FounderLedMarketingPlusCreatorsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Run your pilot on Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is free for brands and creators, with no platform fees, which suits a seed-stage budget.
+              Infoishai is a free marketplace for brands and creators, which suits a seed-stage budget. Managed campaigns have a 10% fee.
               Search tech creators on YouTube, LinkedIn, X, TikTok and Instagram, message them directly and send
               offers. Our{' '}
               <Link href="/campaigns" className={linkClass}>
@@ -502,7 +502,7 @@ export default function FounderLedMarketingPlusCreatorsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Start free as a brand</h2>
           <p className="text-blue-800 mb-6">
-            Find nano and micro tech creators for your first pilot. No platform fees for brands or creators.
+            Find nano and micro tech creators for your first pilot. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

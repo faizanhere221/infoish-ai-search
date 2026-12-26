@@ -480,7 +480,7 @@ export default function WhatB2BBrandsLookForTechCreatorsPage() {
               score 11 or more, start pitching brands whose buyers match your audience.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is a free marketplace for tech creators and B2B tech brands. There are no platform fees.
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
               Brands find you, message you, send offers or shortlist you for campaigns, and you apply to open
               campaigns yourself. Payments are made directly between brand and creator, and Infoishai keeps the
               record.
@@ -508,7 +508,7 @@ export default function WhatB2BBrandsLookForTechCreatorsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Create your creator profile</h2>
           <p className="text-blue-800 mb-6">
-            Show B2B tech brands your niche, audience and prices in one place. Free for creators, no platform fees.
+            Show B2B tech brands your niche, audience and prices in one place. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

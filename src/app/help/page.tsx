@@ -25,7 +25,7 @@ const FAQS: { category: string; icon: React.ElementType; items: { q: string; a: 
       },
       {
         q: 'Is Infoishai free to use?',
-        a: 'Yes. Infoishai is free for brands and creators. There are no platform fees. Brands browse and contact creators at no charge, and creators list their services for free.',
+        a: 'The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.',
       },
       {
         q: 'How do I find influencers?',

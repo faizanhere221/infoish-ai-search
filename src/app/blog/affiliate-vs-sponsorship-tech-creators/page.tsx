@@ -491,8 +491,7 @@ export default function AffiliateVsSponsorshipTechCreatorsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Find sponsorships on Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is a free marketplace for tech creators and B2B tech brands, with no platform fees for either
-              side. Create a profile, list your platforms and services, and let brands find you, or apply to
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Create a profile, list your platforms and services, and let brands find you, or apply to
               campaigns they post. Offers, contracts, deliverables and payment records live in one place. Payments are
               made directly between brand and creator. Infoishai keeps the record.
             </p>
@@ -535,7 +534,7 @@ export default function AffiliateVsSponsorshipTechCreatorsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Join as a creator</h2>
           <p className="text-blue-800 mb-6">
-            Get found by B2B tech brands looking for sponsorships. Free for creators, with no platform fees.
+            Get found by B2B tech brands looking for sponsorships. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

@@ -562,7 +562,7 @@ export default function TechCreatorBriefTemplatePage() {
               <Link href="/campaigns" className={linkClass}>campaign management tools</Link> you post a campaign with its objective, creator requirements, deliverables, budget and dates, then track each creator through offer, contract, draft review and posting. Creators submit drafts and you approve them or request changes in one place, which matches the workflow above.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              There are no platform fees for brands or creators. Payments are made directly between brand and creator. Infoishai keeps the record. Questions about setup? Visit the{' '}
+              Free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator. Infoishai keeps the record. Questions about setup? Visit the{' '}
               <Link href="/help" className={linkClass}>help center</Link>.
             </p>
           </section>
@@ -587,7 +587,7 @@ export default function TechCreatorBriefTemplatePage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Put your brief to work</h2>
           <p className="text-blue-800 mb-6">
-            Post a campaign, review creator drafts and track every deliverable in one place. Infoishai is free for brands and creators. There are no platform fees.
+            Post a campaign, review creator drafts and track every deliverable in one place. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

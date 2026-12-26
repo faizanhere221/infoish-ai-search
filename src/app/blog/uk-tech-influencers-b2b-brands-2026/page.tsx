@@ -229,7 +229,7 @@ const faqs = [
   },
   {
     question: 'How do payments work when I hire a UK creator on Infoishai?',
-    answer: 'Payments are made directly between brand and creator, by bank transfer, Wise, PayPal, or another method you agree on. Infoishai keeps the record of the offer, contract, deliverables, and payment status. Infoishai is free for brands and creators. There are no platform fees.',
+    answer: 'Payments are made directly between brand and creator, by bank transfer, Wise, PayPal, or another method you agree on. Infoishai keeps the record of the offer, contract, deliverables, and payment status. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
 ]
 
@@ -713,7 +713,7 @@ export default function UKTechInfluencersB2BBrandsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h3 className="text-2xl font-bold text-blue-900 mb-4">Hire UK Tech Creators Who Reach Your Buyers</h3>
           <p className="text-blue-800 mb-6">
-            Browse verified UK tech creators by niche, platform, and rate. Message them for free. There are no platform fees.
+            Browse verified UK tech creators by niche, platform, and rate. Message them for free. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

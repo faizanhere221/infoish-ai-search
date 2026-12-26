@@ -527,7 +527,7 @@ export default function AlwaysOnCreatorProgramsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Running a program on Infoishai</h2>
             <AnswerBox>
-              Infoishai is free for brands and creators, with no platform fees. You find tech creators, message
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. You find tech creators, message
               them, and track offers, contracts, deliverables and payment records for each creator in one place.
               For a team to run the program, ask about the managed service.
             </AnswerBox>

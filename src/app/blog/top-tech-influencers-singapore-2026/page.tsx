@@ -216,7 +216,7 @@ const faqs = [
   },
   {
     question: 'How do payments work when I hire a Singapore creator on Infoishai?',
-    answer: 'Payments are made directly between brand and creator, by bank transfer, PayNow, Wise, or another method you agree on. Infoishai keeps the record of the offer, contract, deliverables, and payment status. Infoishai is free for brands and creators. There are no platform fees.',
+    answer: 'Payments are made directly between brand and creator, by bank transfer, PayNow, Wise, or another method you agree on. Infoishai keeps the record of the offer, contract, deliverables, and payment status. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
 ]
 
@@ -673,7 +673,7 @@ export default function TopTechInfluencersSingaporePage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">How to Find and Hire Singapore Tech Creators on Infoishai</h2>
             <div className="bg-blue-50 border-l-4 border-blue-500 rounded-r-lg p-6 mb-6">
               <p className="text-blue-900 leading-relaxed">
-                Sign up free as a brand, filter Singapore tech creators by niche and platform, and message them directly, or post a campaign and let creators apply. Infoishai tracks each collaboration from offer to contract, deliverables, and payment record, with no platform fees for brands or creators.
+                Sign up free as a brand, filter Singapore tech creators by niche and platform, and message them directly, or post a campaign and let creators apply. Infoishai tracks each collaboration from offer to contract, deliverables, and payment record. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
               </p>
             </div>
             <ol className="space-y-4 mb-6">
@@ -726,7 +726,7 @@ export default function TopTechInfluencersSingaporePage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h3 className="text-2xl font-bold text-blue-900 mb-4">Reach ASEAN Tech Buyers Through Singapore Creators</h3>
           <p className="text-blue-800 mb-6">
-            Browse verified Singapore tech creators by niche, platform, and rate. Message them for free. There are no platform fees.
+            Browse verified Singapore tech creators by niche, platform, and rate. Message them for free. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

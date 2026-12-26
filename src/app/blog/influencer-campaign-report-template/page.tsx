@@ -484,8 +484,7 @@ export default function InfluencerCampaignReportTemplatePage() {
                 campaign management tools
               </Link>{' '}
               keep each creator&apos;s offer, contract, deliverables, posted content results and payment record in
-              one tracker per campaign. The delivery tier of your report comes straight from there. The
-              marketplace is free for brands and creators, with no platform fees. Payments are made directly
+              one tracker per campaign. The delivery tier of your report comes straight from there. The marketplace is free for brands and creators. Managed campaigns have a 10% fee. Payments are made directly
               between brand and creator, and Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">

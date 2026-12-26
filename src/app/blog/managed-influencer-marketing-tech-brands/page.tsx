@@ -58,7 +58,7 @@ const faqs = [
   },
   {
     q: 'How much does managed influencer marketing cost on Infoishai?',
-    a: 'Infoishai prices its managed service by custom quote, based on the number of creators and launches. On a managed campaign you pay the creator fee plus a 10% Infoishai fee, and Infoishai keeps 10% of the creator fee at payout. Every amount is confirmed in writing before work starts.',
+    a: 'Infoishai prices its managed service by custom quote, based on the number of creators and launches. On a managed campaign you pay the creator fee plus a 10% Infoishai fee ($100 minimum), and Infoishai keeps 10% of the creator fee at payout. Every amount is confirmed in writing before work starts.',
   },
   {
     q: 'How fast does a managed campaign start?',
@@ -349,7 +349,7 @@ export default function ManagedInfluencerMarketingTechBrandsPage() {
             <AnswerBox>
               Most managed services quote per campaign or retainer, built from creator fees plus a management fee.
               Infoishai quotes each brand on the number of creators and launches. You pay the creator fee plus a
-              10% Infoishai fee, on one invoice, and Infoishai keeps 10% of the creator fee at payout.
+              10% Infoishai fee ($100 minimum), on one invoice, and Infoishai keeps 10% of the creator fee at payout.
             </AnswerBox>
             <p className="text-gray-700 leading-relaxed mb-6">
               Two numbers make up the cost of any managed campaign. The first is the <strong>creator fee</strong>,
@@ -381,8 +381,7 @@ export default function ManagedInfluencerMarketingTechBrandsPage() {
               <Link href="/blog/tech-influencer-rates-2026" className={linkClass}>
                 tech influencer rates
               </Link>
-              . If you run campaigns yourself on the Infoishai marketplace, there is no fee at all: the self-serve
-              platform is free for brands and creators, and you pay creators directly.
+              . Prefer to run campaigns yourself? The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
             </p>
           </section>
 

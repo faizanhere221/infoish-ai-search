@@ -557,7 +557,7 @@ export default function MultiCountryTechInfluencerCampaignPage() {
                 Browse creators
               </Link>{' '}
               by country and niche, message them directly and run each pairing through offers, contracts and
-              deliverables. The marketplace is free for brands and creators, with no platform fees.
+              deliverables. The marketplace is free for brands and creators. Managed campaigns have a 10% fee.
             </p>
             <p className="text-gray-700 leading-relaxed">
               Want a team to plan the waves, find creators in each market and coordinate briefs and reviews? Our{' '}

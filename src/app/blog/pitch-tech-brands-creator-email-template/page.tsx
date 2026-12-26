@@ -456,7 +456,7 @@ export default function PitchTechBrandsCreatorEmailTemplatePage() {
               <Link href="/campaigns" className={linkClass}>open brand campaigns</Link> and apply to the ones which fit.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              There are no platform fees for creators or brands. Payments are made directly between brand and creator, and Infoishai keeps the record. To get started,{' '}
+              Free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator, and Infoishai keeps the record. To get started,{' '}
               <Link href="/signup/creator" className={linkClass}>join as a creator</Link>. It is free.
             </p>
           </section>
@@ -482,7 +482,7 @@ export default function PitchTechBrandsCreatorEmailTemplatePage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Join as a creator (free)</h2>
           <p className="text-blue-800 mb-6">
-            Build a profile tech brands browse, get messages and deal proposals, and apply to campaigns. Infoishai is free for brands and creators. There are no platform fees.
+            Build a profile tech brands browse, get messages and deal proposals, and apply to campaigns. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

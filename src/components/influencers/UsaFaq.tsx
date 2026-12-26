@@ -22,7 +22,7 @@ const faqs = [
   {
     question: 'Do I need a budget to use Infoishai?',
     answer:
-      'Searching and messaging creators on Infoishai is free. You pay creators directly based on agreed rates. Infoishai is free for brands and creators. There are no platform fees. Infoishai tracks contracts and payments for each campaign.',
+      'You pay creators directly based on agreed rates. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts. Infoishai tracks contracts and payments for each campaign.',
   },
   {
     question: 'What types of tech influencers are available in the USA?',

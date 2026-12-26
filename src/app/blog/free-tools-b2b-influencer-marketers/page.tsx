@@ -488,8 +488,7 @@ export default function FreeToolsB2BInfluencerMarketersPage() {
                 Infoishai creator marketplace
               </Link>{' '}
               lists tech creators on YouTube, LinkedIn, X, TikTok and Instagram across nine countries, and the
-              campaign tracker described above is part of it. Both are free for brands and creators, with no
-              platform fees.
+              campaign tracker described above is part of it. Both are free for brands and creators. Managed campaigns have a 10% fee.
             </p>
             <p className="text-gray-700 leading-relaxed">
               Infoishai does not offer fake follower checks, link tracking or a CRM, which is why this list points

@@ -433,7 +433,7 @@ export default function FindRightInfluencersPage() {
               Get Started Free
             </Link>
           </div>
-          <p className="text-sm text-green-700 mt-4">Infoishai is free for brands and creators. There are no platform fees.</p>
+          <p className="text-sm text-green-700 mt-4">Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.</p>
         </div>
         <SeoExtras path="/blog/find-right-pakistani-influencers-brand" />
       </article>

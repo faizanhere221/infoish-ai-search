@@ -550,7 +550,7 @@ export default function SaasInfluencerMarketingPlaybookPage() {
             <p className="text-gray-700 leading-relaxed mb-6">
               You have two routes. To run it yourself,{' '}
               <Link href="/creators" className={linkClass}>browse verified tech creators</Link> on the free marketplace and message them directly, or post a brief through our{' '}
-              <Link href="/campaigns" className={linkClass}>campaign management tools</Link> and let creators apply. Once a creator joins, you track the offer, contract, deliverables and payment records in one place. There are no platform fees. Payments are made directly between brand and creator. Infoishai keeps the record.
+              <Link href="/campaigns" className={linkClass}>campaign management tools</Link> and let creators apply. Once a creator joins, you track the offer, contract, deliverables and payment records in one place. Free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator. Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
               To hand the work to a team, use our{' '}

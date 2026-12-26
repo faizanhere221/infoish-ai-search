@@ -557,7 +557,7 @@ export default function FintechInfluencerMarketingCompliancePage() {
               record your compliance team needs.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is free for brands and creators. There are no platform fees. Payments are made directly
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly
               between brand and creator, and Infoishai keeps the record. Infoishai does not give legal advice or
               approve financial promotions; your compliance team or an authorised approver does. To hand the
               campaign work off, our{' '}

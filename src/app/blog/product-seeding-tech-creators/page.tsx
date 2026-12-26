@@ -589,7 +589,7 @@ export default function ProductSeedingTechCreatorsPage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Running seeding on Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
               Infoishai is a free marketplace for tech creators on YouTube, LinkedIn, X, TikTok and Instagram.
-              Brands and creators pay no platform fees. You browse creators by niche and country, message them
+              The marketplace is free for brands and creators. Managed campaigns have a 10% fee. You browse creators by niche and country, message them
               directly with your seeding pitch, and, when a creator does strong work, move to a paid deal or invite
               them to a campaign using our{' '}
               <Link href="/campaigns" className={linkClass}>
@@ -630,8 +630,7 @@ export default function ProductSeedingTechCreatorsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Find creators for seeding</h2>
           <p className="text-blue-800 mb-6">
-            Browse tech creators by platform, niche and country, then message them directly. Free for brands, no
-            platform fees.
+            Browse tech creators by platform, niche and country, then message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

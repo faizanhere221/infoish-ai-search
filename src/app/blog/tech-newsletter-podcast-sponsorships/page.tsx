@@ -567,7 +567,7 @@ export default function TechNewsletterPodcastSponsorshipsPage() {
               <Link href="/blog/how-to-find-tech-influencers-b2b-2026" className={linkClass}>
                 how to find B2B tech influencers
               </Link>{' '}
-              covers search and outreach. Infoishai is free for brands and creators. There are no platform fees.
+              covers search and outreach. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
               Payments are made directly between brand and creator, and Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
@@ -603,7 +603,7 @@ export default function TechNewsletterPodcastSponsorshipsPage() {
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Find tech creators for your next campaign</h2>
           <p className="text-blue-800 mb-6">
             Browse verified tech creators on YouTube, LinkedIn, X, TikTok and Instagram, and message them directly.
-            No platform fees for brands or creators.
+            Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

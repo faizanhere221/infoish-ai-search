@@ -484,7 +484,7 @@ export default function TechYoutuberCampaignPlaybookPage() {
               <Link href="/campaigns" className={linkClass}>post a campaign</Link> and let creators apply. Once a creator joins, our campaign management tools track the offer, contract, deliverables and payment records for each creator in one place.
             </p>
             <p className="text-gray-700 leading-relaxed mb-6">
-              There are no platform fees for brands or creators. Payments are made directly between brand and creator. Infoishai keeps the record.
+              Free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator. Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
               Want a team to run the campaign for you? Our{' '}
@@ -512,7 +512,7 @@ export default function TechYoutuberCampaignPlaybookPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Start a campaign with YouTube creators</h2>
           <p className="text-blue-800 mb-6">
-            Post your brief, let verified tech YouTubers apply, and track every deliverable in one place. Infoishai is free for brands and creators.
+            Post your brief, let verified tech YouTubers apply, and track every deliverable in one place. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

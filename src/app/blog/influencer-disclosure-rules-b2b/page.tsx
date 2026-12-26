@@ -512,7 +512,7 @@ export default function InfluencerDisclosureRulesB2BPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">How Infoishai fits</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is a free marketplace for tech brands and creators, with no platform fees. Post a brief with our{' '}
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Post a brief with our{' '}
               <Link href="/campaigns" className={linkClass}>campaign management tools</Link> and paste in the disclosure clauses above, or{' '}
               <Link href="/creators" className={linkClass}>browse verified tech creators</Link> and message them directly. Once a creator joins your campaign, the tracker keeps the offer, contract, deliverables and posted links in one place, so your review and screenshots sit next to the deal.
             </p>
@@ -542,7 +542,7 @@ export default function InfluencerDisclosureRulesB2BPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Run your next campaign with clear briefs</h2>
           <p className="text-blue-800 mb-6">
-            Post a campaign, add your disclosure terms, and keep every deliverable in one place. Infoishai is free for brands and creators.
+            Post a campaign, add your disclosure terms, and keep every deliverable in one place. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

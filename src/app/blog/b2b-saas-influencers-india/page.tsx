@@ -553,7 +553,7 @@ export default function B2BSaasInfluencersIndiaPage() {
               <Link href="/influencers/india" className={linkClass}>Indian tech creators</Link> page, read each profile and recent work, and message creators directly.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is free for brands and creators, with no platform fees. You pay creators directly, and Infoishai keeps the record. Want a team to run the work? Our{' '}
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. You pay creators directly, and Infoishai keeps the record. Want a team to run the work? Our{' '}
               <Link href="/pricing" className={linkClass}>managed service</Link> works on a custom quote.
             </p>
           </section>
@@ -578,7 +578,7 @@ export default function B2BSaasInfluencersIndiaPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Browse Indian tech creators</h2>
           <p className="text-blue-800 mb-6">
-            Know the segment you need? See verified tech creators in India and message them directly. Infoishai is free for brands and creators.
+            Know the segment you need? See verified tech creators in India and message them directly. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

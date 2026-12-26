@@ -490,7 +490,7 @@ export default function TrackB2BInfluencerCampaignsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">How Infoishai fits with your tracking</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai does not create UTM links or connect to your CRM. Your analytics stack keeps this job. What Infoishai gives you is a free place to run the work around it, with no platform fees.
+              Infoishai does not create UTM links or connect to your CRM. Your analytics stack keeps this job. What Infoishai gives you is a free place to run the work around it. Managed campaigns have a 10% fee.
             </p>
             <p className="text-gray-700 leading-relaxed mb-6">
               Post a brief with our{' '}
@@ -523,7 +523,7 @@ export default function TrackB2BInfluencerCampaignsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Launch a tracked campaign on Infoishai</h2>
           <p className="text-blue-800 mb-6">
-            Post your brief, add your tagged links and codes, and keep every deliverable in one place. Infoishai is free for brands and creators.
+            Post your brief, add your tagged links and codes, and keep every deliverable in one place. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

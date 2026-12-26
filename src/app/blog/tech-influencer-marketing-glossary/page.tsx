@@ -727,7 +727,7 @@ export default function TechInfluencerMarketingGlossaryPage() {
               </Link>{' '}
               lists verified tech creators on YouTube, LinkedIn, X, TikTok and Instagram. You message creators
               directly, send offers and keep each contract, deliverable and payment record in one tracker per
-              campaign. Infoishai is free for brands and creators. There are no platform fees. Payments are made
+              campaign. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made
               directly between brand and creator, and Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">

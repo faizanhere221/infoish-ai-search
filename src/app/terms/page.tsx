@@ -96,7 +96,7 @@ export default function TermsOfService() {
             </p>
             <ul className="list-disc pl-6 text-gray-700 space-y-2">
               <li>Infoishai charges fees only on managed deals.</li>
-              <li>The brand pays the creator fee plus a 10% Infoishai fee.</li>
+              <li>The brand pays the creator fee plus a 10% Infoishai fee, with a minimum Infoishai fee of $100 per managed deal.</li>
               <li>Infoishai also keeps 10% of the creator fee at payout.</li>
               <li>Example: for a creator fee of $1,000, the brand pays $1,100 and the creator receives $900.</li>
               <li>The brand pays {LEGAL_COMPANY_NAME}, and {LEGAL_COMPANY_NAME} pays the creator within 3 business days of each brand payment, by bank transfer, Wise, or Payoneer.</li>

@@ -446,7 +446,7 @@ export default function LinkedInTechCreatorRatesPage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">How to book LinkedIn tech creators with Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
               You have two routes. To run the campaign yourself,{' '}
-              <Link href="/creators" className={linkClass}>browse verified tech creators</Link> on the free marketplace, message them, and send offers. There are no platform fees. Payments are made directly between brand and creator. Infoishai keeps the record.
+              <Link href="/creators" className={linkClass}>browse verified tech creators</Link> on the free marketplace, message them, and send offers. Free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator. Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
               To hand the work to a team, our{' '}

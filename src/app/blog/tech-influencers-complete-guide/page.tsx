@@ -127,7 +127,7 @@ const faqs = [
   {
     question: 'Is Infoishai free for brands?',
     answer:
-      'Yes. Infoishai is free for brands and creators. There are no platform fees. Brands browse and message creators, send offers, or post campaigns for creators to apply to. Payments are made directly between brand and creator. Infoishai keeps the record.',
+      'Yes. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts. Brands browse and message creators, send offers, or post campaigns for creators to apply to. Payments are made directly between brand and creator. Infoishai keeps the record.',
   },
 ]
 
@@ -646,7 +646,7 @@ export default function TechInfluencersCompleteGuidePage() {
               Browse{' '}
               <Link href="/creators" className={linkClass}>the Infoishai creator marketplace</Link>, or{' '}
               <Link href="/campaigns" className={linkClass}>post a campaign</Link>{' '}
-              and let creators apply to you. Infoishai is free for brands and creators. There are no platform fees.
+              and let creators apply to you. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
             </p>
           </section>
 
@@ -668,7 +668,7 @@ export default function TechInfluencersCompleteGuidePage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h3 className="text-2xl font-bold text-blue-900 mb-4">Find Tech Creators for Your Brand</h3>
           <p className="text-blue-800 mb-6">
-            Browse tech creators on Infoishai by niche, platform, and country, and message them directly. There are no platform fees.
+            Browse tech creators on Infoishai by niche, platform, and country, and message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

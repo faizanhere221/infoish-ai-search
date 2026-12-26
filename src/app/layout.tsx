@@ -31,7 +31,7 @@ export function generateMetadata(): Metadata {
       default: 'Infoishai - Tech Creator Sponsorship Marketplace',
       template: '%s | Infoishai',
     },
-    description: 'The marketplace where AI, SaaS, and tech brands find verified content creators for authentic sponsorships. Free for brands and creators.',
+    description: 'The marketplace where AI, SaaS, and tech brands find verified content creators for authentic sponsorships. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
     applicationName: 'Infoishai',
     keywords: [
       'tech creator marketplace',
@@ -68,7 +68,7 @@ export function generateMetadata(): Metadata {
       url: 'https://infoishai.com',
       siteName: 'Infoishai',
       title: 'Infoishai - Tech Creator Sponsorship Marketplace',
-      description: 'Connect with verified tech creators for authentic sponsorships. Free for brands and creators.',
+      description: 'Connect with verified tech creators for authentic sponsorships. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
       images: [
         {
           url: 'https://infoishai.com/og-image.jpg',

@@ -2,7 +2,7 @@ import { Metadata } from 'next'
 
 export const metadata: Metadata = {
   title: 'Sign Up',
-  description: 'Join Infoishai as a brand or a tech creator. Free for brands and creators, with no platform fees.',
+  description: 'Join Infoishai as a brand or a tech creator. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   robots: {
     index: false,
     follow: true,

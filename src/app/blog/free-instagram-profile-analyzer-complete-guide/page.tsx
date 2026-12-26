@@ -661,7 +661,7 @@ export default function FreeInstagramProfileAnalyzerGuide() {
               👉 Search All Creators
             </Link>
           </div>
-          <p className="text-sm text-purple-700 mt-4">Free for brands and creators. No platform fees.</p>
+          <p className="text-sm text-purple-700 mt-4">Free marketplace for brands and creators. Managed campaigns have a 10% fee.</p>
         </div>
 
         {/* Related Articles */}

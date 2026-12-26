@@ -493,7 +493,7 @@ export default function TypesOfB2BTechInfluencersPage() {
               <Link href="/creators" className={linkClass}>browse verified tech creators</Link>, filter by niche and platform, and message them directly. Our profiles do not use these six labels, so read each profile and recent work to judge the type.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai is free for brands and creators, with no platform fees. You pay creators directly, and Infoishai keeps the record. Want a team to run the work? Our{' '}
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. You pay creators directly, and Infoishai keeps the record. Want a team to run the work? Our{' '}
               <Link href="/pricing" className={linkClass}>managed service</Link> works on a custom quote.
             </p>
           </section>
@@ -518,7 +518,7 @@ export default function TypesOfB2BTechInfluencersPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Filter creators by niche and platform</h2>
           <p className="text-blue-800 mb-6">
-            Know the type you need? Search verified tech creators and message them directly. Infoishai is free for brands and creators.
+            Know the type you need? Search verified tech creators and message them directly. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

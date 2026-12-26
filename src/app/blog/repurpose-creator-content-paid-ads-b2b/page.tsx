@@ -519,7 +519,7 @@ export default function RepurposeCreatorContentPaidAdsPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Plan a creator and paid campaign with Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is free for brands and creators, with no platform fees. Find tech creators, message them
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Find tech creators, message them
               and agree usage rights before they post. Our{' '}
               <Link href="/campaigns" className={linkClass}>
                 campaign management tools

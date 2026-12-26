@@ -566,7 +566,7 @@ export default function MicroVsMacroTechInfluencersPage() {
               </Link>{' '}
               on YouTube, LinkedIn, X, TikTok and Instagram, filter by follower range, platform, niche and country,
               and sort by most followers. Message creators directly, send a deal proposal, or post a campaign
-              creators apply to. Infoishai is free for brands and creators. There are no platform fees. Payments are
+              creators apply to. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are
               made directly between brand and creator, and Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
@@ -601,8 +601,7 @@ export default function MicroVsMacroTechInfluencersPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Filter creators by audience size</h2>
           <p className="text-blue-800 mb-6">
-            Find nano, micro and larger tech creators in one place, and message them directly. No platform fees for
-            brands or creators.
+            Find nano, micro and larger tech creators in one place, and message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

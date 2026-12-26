@@ -586,8 +586,7 @@ export default function B2BInfluencerMarketingRoiPage() {
                 campaign management tools
               </Link>{' '}
               keep offers, contracts, deliverables and payment records for each creator in one tracker, so your
-              cost side of the ROI sheet is ready when you need it. Infoishai is free for brands and creators.
-              There are no platform fees. Payments are made directly between brand and creator, and Infoishai keeps
+              cost side of the ROI sheet is ready when you need it. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator, and Infoishai keeps
               the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
@@ -622,7 +621,7 @@ export default function B2BInfluencerMarketingRoiPage() {
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Start a measured pilot</h2>
           <p className="text-blue-800 mb-6">
             Post a campaign, pick tech creators, and keep every offer, deliverable and payment record in one place.
-            No platform fees for brands or creators.
+            Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

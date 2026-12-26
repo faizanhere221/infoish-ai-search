@@ -496,7 +496,7 @@ export default function FreeVsEnterpriseInfluencerPlatformsPage() {
               compares these models.
             </p>
             <p className="text-gray-700 leading-relaxed">
-              Infoishai offers both sides. The marketplace is free for brands and creators, with no platform fees.
+              Infoishai offers both sides. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
               You search tech creators on YouTube, LinkedIn, X, TikTok and Instagram, message them, send offers or
               post campaigns creators apply to, then track contracts, deliverables and payments per creator.
               Payments are made directly between brand and creator, and Infoishai keeps the record. What it does
@@ -531,7 +531,7 @@ export default function FreeVsEnterpriseInfluencerPlatformsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Sign up free as a brand</h2>
           <p className="text-blue-800 mb-6">
-            Find tech creators, send offers and track every deal in one place. No subscription, no platform fees.
+            Find tech creators, send offers and track every deal in one place. No subscription. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

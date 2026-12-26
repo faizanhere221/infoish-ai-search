@@ -669,7 +669,7 @@ export default function GermanyInfluencersPage() {
           <p className="text-white/90 max-w-2xl mx-auto mb-8 text-base leading-relaxed">
             Join brands across Europe using Infoishai to connect with verified German tech
             creators. Reach the DACH region. Search by niche, platform, language, and audience
-            size. Free for brands and creators.
+            size. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
             <Link

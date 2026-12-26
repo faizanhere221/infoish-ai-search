@@ -431,8 +431,7 @@ export default function TechInfluencerCostCalculatorPage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Get a precise quote</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
               A calculator gets you to a range. A real quote needs a real creator. On Infoishai you message
-              verified tech creators directly, ask for their rates and send offers. Infoishai is free for brands
-              and creators. There are no platform fees. Payments are made directly between brand and creator,
+              verified tech creators directly, ask for their rates and send offers. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator,
               and Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">

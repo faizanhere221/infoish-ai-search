@@ -478,7 +478,7 @@ export default function VetTechInfluencersScorecardPage() {
           <section className="mb-12">
             <h2 className="text-3xl font-bold text-gray-900 mb-6">How to run this scorecard inside Infoishai</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
-              Infoishai is a free marketplace for tech brands and tech creators, with no platform fees. You run the review, and the marketplace holds the steps in one place.
+              Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee. You run the review, and the marketplace holds the steps in one place.
             </p>
             <ol className="list-decimal list-inside text-gray-700 space-y-2 mb-6">
               <li>

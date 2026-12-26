@@ -436,7 +436,7 @@ export default function TechInfluencerCampaignBudgetPage() {
             <h2 className="text-3xl font-bold text-gray-900 mb-6">Where Infoishai fits in your budget</h2>
             <p className="text-gray-700 leading-relaxed mb-6">
               Infoishai is a free marketplace for tech creators. You{' '}
-              <Link href="/creators" className={linkClass}>browse verified tech creators</Link> on YouTube, LinkedIn, X, TikTok and Instagram, message them directly and send offers. There are no platform fees for brands or creators, so every dollar of your creator budget goes to creators. Payments are made directly between brand and creator. Infoishai keeps the record.
+              <Link href="/creators" className={linkClass}>browse verified tech creators</Link> on YouTube, LinkedIn, X, TikTok and Instagram, message them directly and send offers. The marketplace is free for brands and creators, so every dollar of a self-serve creator budget goes to creators. Managed campaigns have a 10% fee. Payments are made directly between brand and creator. Infoishai keeps the record.
             </p>
             <p className="text-gray-700 leading-relaxed">
               Short on team time? Our{' '}
@@ -464,7 +464,7 @@ export default function TechInfluencerCampaignBudgetPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h2 className="text-2xl font-bold text-blue-900 mb-4">Get a quote for your campaign</h2>
           <p className="text-blue-800 mb-6">
-            Tell us your goal and budget, and our team will send a custom quote for a managed campaign. Prefer to run it yourself? Infoishai is free for brands and creators.
+            Tell us your goal and budget, and our team will send a custom quote for a managed campaign. Prefer to run it yourself? Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

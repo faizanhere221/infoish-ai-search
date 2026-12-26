@@ -219,7 +219,7 @@ export default function ManagedServicePage() {
       {/* Managed fees, then the self-serve option */}
       <section className="pb-20">
         <p className="mx-auto max-w-2xl px-4 text-center text-sm text-gray-600">
-          On a managed campaign, you pay the creator fee plus a 10% Infoishai fee. Infoishai also
+          On a managed campaign, you pay the creator fee plus a 10% Infoishai fee ($100 minimum). Infoishai also
           keeps 10% of the creator fee at payout. We confirm every amount in writing before work
           starts.
         </p>

@@ -25,7 +25,7 @@ export const revalidate = 86400
 const baseMetadata: Metadata = {
   title: { absolute: 'Indian Tech Influencers | Rates from INR 5,000 | Infoishai' },
   description:
-    'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free messaging. No platform fees.',
+    'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   keywords: [
     'tech influencers India',
     'Indian tech creators',
@@ -41,7 +41,7 @@ const baseMetadata: Metadata = {
   openGraph: {
     title: 'Indian Tech Influencers | Rates from INR 5,000 | Infoishai',
     description:
-      'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free messaging. No platform fees.',
+      'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
     url: 'https://infoishai.com/influencers/india',
     siteName: 'Infoishai',
     type: 'website',
@@ -51,7 +51,7 @@ const baseMetadata: Metadata = {
     card: 'summary_large_image',
     title: 'Indian Tech Influencers | Rates from INR 5,000 | Infoishai',
     description:
-      'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free messaging. No platform fees.',
+      'Browse verified Indian tech influencers. Filter by niche, platform, budget. Compare rates in INR. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
   alternates: {
     canonical: 'https://infoishai.com/influencers/india',
@@ -631,7 +631,7 @@ export default function IndiaInfluencersPage() {
           </h2>
           <p className="text-white/90 max-w-2xl mx-auto mb-8 text-base leading-relaxed">
             Join brands worldwide using Infoishai to connect with verified Indian tech creators.
-            Search by niche, platform, language, and audience size. Free for brands and creators.
+            Search by niche, platform, language, and audience size. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
             <Link

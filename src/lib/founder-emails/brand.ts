@@ -79,7 +79,7 @@ export function brandWelcomeTemplate(
     paragraph(`${escapeHtml(founderIntro(sender))} ${escapeHtml(thanks)}`) +
     paragraph('There are two ways to work with tech creators here:') +
     paragraph(
-      `<strong>1. Do it yourself, free.</strong> Browse creators at <a href="${creatorsUrl}" style="${linkStyle}">infoishai.com/creators</a>, message the ones you like, or <a href="${campaignUrl}" style="${linkStyle}">post a campaign</a> and let creators apply. Infoishai is free for brands and creators. There are no platform fees.`
+      `<strong>1. Do it yourself, free.</strong> Browse creators at <a href="${creatorsUrl}" style="${linkStyle}">infoishai.com/creators</a>, message the ones you like, or <a href="${campaignUrl}" style="${linkStyle}">post a campaign</a> and let creators apply. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.`
     ) +
     paragraph(
       `<strong>2. Let us run it.</strong> With our managed service, we find the right creators, handle outreach and contracts, and run the campaign for you. <a href="${pricingUrl}" style="${linkStyle}">See the managed service</a>`
@@ -93,7 +93,7 @@ export function brandWelcomeTemplate(
     `${greeting}\n\n` +
     `${founderIntro(sender)} ${thanks}\n\n` +
     'There are two ways to work with tech creators here:\n\n' +
-    `1. Do it yourself, free. Browse creators at ${creatorsUrl}, message the ones you like, or post a campaign (${campaignUrl}) and let creators apply. Infoishai is free for brands and creators. There are no platform fees.\n\n` +
+    `1. Do it yourself, free. Browse creators at ${creatorsUrl}, message the ones you like, or post a campaign (${campaignUrl}) and let creators apply. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.\n\n` +
     `2. Let us run it. With our managed service, we find the right creators, handle outreach and contracts, and run the campaign for you. ${pricingUrl}\n\n` +
     'Not sure which fits? Book a free strategy call with me and we will plan your first campaign together.'
 

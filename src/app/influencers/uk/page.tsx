@@ -25,7 +25,7 @@ export const revalidate = 86400
 const baseMetadata: Metadata = {
   title: { absolute: 'UK Tech Influencers | Rates from GBP 200 | Infoishai' },
   description:
-    'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Message creators free. No platform fees.',
+    'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   keywords: [
     'tech influencers UK',
     'British tech creators',
@@ -40,7 +40,7 @@ const baseMetadata: Metadata = {
   openGraph: {
     title: 'UK Tech Influencers | Rates from GBP 200 | Infoishai',
     description:
-      'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Message creators free. No platform fees.',
+      'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
     url: 'https://infoishai.com/influencers/uk',
     siteName: 'Infoishai',
     type: 'website',
@@ -50,7 +50,7 @@ const baseMetadata: Metadata = {
     card: 'summary_large_image',
     title: 'UK Tech Influencers | Rates from GBP 200 | Infoishai',
     description:
-      'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Message creators free. No platform fees.',
+      'Browse verified UK tech influencers. Filter by niche, platform, budget. Compare rates in GBP. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
   alternates: {
     canonical: 'https://infoishai.com/influencers/uk',
@@ -551,7 +551,7 @@ export default function UkInfluencersPage() {
           </h2>
           <p className="text-white/90 max-w-2xl mx-auto mb-8 text-base leading-relaxed">
             Join brands across Europe using Infoishai to connect with verified British tech
-            creators. Search by niche, platform, and audience size. Free for brands and creators.
+            creators. Search by niche, platform, and audience size. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
             <Link

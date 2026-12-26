@@ -25,7 +25,7 @@ export const revalidate = 86400
 const baseMetadata: Metadata = {
   title: { absolute: 'US Tech Influencers | Free Search & Messaging | Infoishai' },
   description:
-    'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Message creators free. No platform fees.',
+    'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   keywords: [
     'tech influencers USA',
     'American tech creators',
@@ -40,7 +40,7 @@ const baseMetadata: Metadata = {
   openGraph: {
     title: 'US Tech Influencers | Free Search & Messaging | Infoishai',
     description:
-      'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Message creators free. No platform fees.',
+      'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
     url: 'https://infoishai.com/influencers/usa',
     siteName: 'Infoishai',
     type: 'website',
@@ -50,7 +50,7 @@ const baseMetadata: Metadata = {
     card: 'summary_large_image',
     title: 'US Tech Influencers | Free Search & Messaging | Infoishai',
     description:
-      'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Message creators free. No platform fees.',
+      'Browse verified tech influencers in the USA. Filter by niche, platform, budget. Compare rates. Free marketplace for brands and creators. Managed campaigns have a 10% fee.',
   },
   alternates: {
     canonical: 'https://infoishai.com/influencers/usa',
@@ -312,7 +312,7 @@ export default function UsaInfluencersPage() {
             Find Tech Influencers in the United States
           </h1>
           <p className="text-lg text-gray-800 font-medium leading-relaxed mb-6 pb-6 border-b border-gray-200">
-            American tech influencers reach the world&apos;s largest SaaS market ($195 billion) across YouTube, LinkedIn, Twitter, and TikTok. A mid-tier US tech creator charges $500-$3,000 per sponsored video. Infoishai lists verified US tech creators. Brands search free, filter by niche and platform, and message creators directly. There are no platform fees.
+            American tech influencers reach the world&apos;s largest SaaS market ($195 billion) across YouTube, LinkedIn, Twitter, and TikTok. A mid-tier US tech creator charges $500-$3,000 per sponsored video. Infoishai lists verified US tech creators. Brands search free, filter by niche and platform, and message creators directly. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
           </p>
           <p className="text-base sm:text-lg text-gray-600 leading-relaxed mb-8">
             Connect with verified American tech creators across YouTube, LinkedIn, X (Twitter), TikTok, and Instagram. Browse by niche, audience size, and engagement rate. Free to search.
@@ -544,7 +544,7 @@ export default function UsaInfluencersPage() {
           </h2>
           <p className="text-white/90 max-w-2xl mx-auto mb-8 text-base leading-relaxed">
             Use Infoishai to connect with verified American tech creators. Search
-            by niche, platform, and audience size. Free for brands and creators.
+            by niche, platform, and audience size. The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center items-center">
             <Link

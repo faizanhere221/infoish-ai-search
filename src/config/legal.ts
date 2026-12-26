@@ -13,7 +13,7 @@ export const LEGAL_OPERATOR = `${LEGAL_COMPANY_NAME}, a company registered in ${
 export const LEGAL_FOOTER_LINE = `${LEGAL_COMPANY_NAME} · Company no. ${LEGAL_COMPANY_NUMBER} · Registered in ${LEGAL_JURISDICTION}`
 
 // "Last updated" on the Privacy Policy and Terms of Service.
-export const LEGAL_LAST_UPDATED = 'December 13, 2026'
+export const LEGAL_LAST_UPDATED = 'December 26, 2026'
 
 export const YOUTUBE_TERMS_URL = 'https://www.youtube.com/t/terms'
 export const GOOGLE_PRIVACY_URL = 'https://policies.google.com/privacy'

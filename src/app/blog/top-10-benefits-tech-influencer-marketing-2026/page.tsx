@@ -319,7 +319,7 @@ export default function Top10BenefitsTechInfluencerMarketingPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h3 className="text-2xl font-bold text-blue-900 mb-4">Find Tech Influencers on Infoishai</h3>
           <p className="text-blue-800 mb-6">
-            Ready to grow your brand with tech influencer marketing? Infoishai is a tech influencer marketplace with verified tech creators, filters for niche, platform, and budget, direct messaging, and deal management. There are no platform fees.
+            Ready to grow your brand with tech influencer marketing? Infoishai is a tech influencer marketplace with verified tech creators, filters for niche, platform, and budget, direct messaging, and deal management. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link

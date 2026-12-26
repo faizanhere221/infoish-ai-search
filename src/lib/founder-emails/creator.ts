@@ -155,7 +155,7 @@ export function creatorWelcomeTemplate(
     `<pre style="${codeBlockStyle}">${escapeHtml(snippet)}</pre>` +
     paragraph(`<a href="${previewUrl}" style="${linkStyle}">See how the badge looks</a>`) +
     ratesHtml +
-    paragraph('Infoishai is free for creators, with no platform fees.') +
+    paragraph('The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.') +
     paragraph('If you have a question or an idea, reply to this email. It comes straight to me.') +
     signature.html
 
@@ -168,7 +168,7 @@ export function creatorWelcomeTemplate(
     `2. Put the Infoishai badge on your website. Paste this HTML:\n${snippet}\n\n` +
     `See how the badge looks: ${previewUrl}\n\n` +
     ratesText +
-    'Infoishai is free for creators, with no platform fees.\n\n' +
+    'The Infoishai marketplace is free for brands and creators. You find, message and work with each other directly, with no sign-up or listing fees. When Infoishai runs a campaign for you, brands pay a 10% fee ($100 minimum) and creators pay 10% of their fee. We confirm fees in writing before work starts.\n\n' +
     'If you have a question or an idea, reply to this email. It comes straight to me.\n\n' +
     signature.text
 

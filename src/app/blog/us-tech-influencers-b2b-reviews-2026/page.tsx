@@ -670,7 +670,7 @@ export default function UsTechInfluencersB2bReviewsPage() {
               Browse{' '}
               <Link href="/influencers/usa" className="text-blue-600 hover:text-blue-700 font-medium">US tech creators on Infoishai</Link>, message them for free, or{' '}
               <Link href="/campaigns" className="text-blue-600 hover:text-blue-700 font-medium">post a campaign</Link>{' '}
-              and let creators apply to you. Infoishai is free for brands and creators. There are no platform fees.
+              and let creators apply to you. Infoishai is a free marketplace for brands and creators. Managed campaigns have a 10% fee.
             </p>
           </section>
 
@@ -692,7 +692,7 @@ export default function UsTechInfluencersB2bReviewsPage() {
         <div className="bg-gradient-to-r from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-8 text-center mt-12">
           <h3 className="text-2xl font-bold text-blue-900 mb-4">Find US Tech Creators for Your Brand</h3>
           <p className="text-blue-800 mb-6">
-            Browse US tech creators on Infoishai by niche and platform, and message them directly. There are no platform fees.
+            Browse US tech creators on Infoishai by niche and platform, and message them directly. Free marketplace for brands and creators. Managed campaigns have a 10% fee.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link
