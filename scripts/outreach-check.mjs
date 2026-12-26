@@ -3434,6 +3434,10 @@ async function cutoChecks() {
     for (const [m, p] of [['GET', O + '/briefing/cuto'], ['POST', O + '/briefing/cuto/report'], ['POST', O + '/agent-runs']]) {
       assert.ok(ak.scopeAllows(cuto, m, p), m + ' ' + p)
     }
+    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'runs:write'])
+    assert.ok(!ak.scopeAllows(['cuto:fetch'], 'POST', O + '/briefing/cuto/report'), 'fetch scope can not report')
+    assert.ok(!ak.scopeAllows(['cuto:report'], 'GET', O + '/briefing/cuto'), 'report scope can not fetch')
+    assert.ok(ak.scopeAllows(['cuto:briefing'], 'GET', O + '/briefing/cuto') && ak.scopeAllows(['cuto:briefing'], 'POST', O + '/briefing/cuto/report'), 'the 1.0 name still works')
     for (const [m, p] of [['GET', O + '/briefing'], ['GET', O + '/briefing/alerts'], ['GET', O + '/briefing/cuto/status'],
       ['POST', O + '/briefing/handover'], ['POST', O + '/briefing/cuto'], ['GET', O + '/leads/creators'], ['POST', O + '/approvals'],
       ['GET', O + '/briefing/cuto/../../team']]) {
@@ -3478,18 +3482,32 @@ async function cutoChecks() {
     assert.deepEqual(mon.map((r) => r.at), [...mon.map((r) => r.at)].sort())
   })
 
+  // A day in the matching window: fetched 20:52 PKT, posted 21:05 PKT.
+  const fetched = '2026-12-12T15:52:00Z'
+  const crm = (asOf) => [{ name: 'crm', as_of: asOf, stale_after_minutes: 180, affects_packet: true },
+    { name: 'search_console', as_of: '2026-12-09T23:59:59+05:00', stale_after_minutes: 5760, affects_packet: false }]
   const digest = {
-    briefing_date: '2026-12-12', generated_at: '2026-12-12T15:30:00Z', top_ids: ['a1', 'a2', 'a3'], decision_total: 7,
-    numbers: { decisions_pending: 7, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d_pct: 12.5 },
-    due_deals: ['B-0001'], urgent_notable: ['B-0002'], high_problems: ['mailbox:ali'],
+    schema_version: '1.1', briefing_date: '2026-12-12', generated_at: fetched, top_ids: ['a1', 'a2', 'a3', 'a4', 'a5'], decision_total: 8,
+    others_by_type: { reply: 2, seo_proposal: 1 },
+    numbers: { decisions_pending: 8, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d: 12.5 },
+    due_deals: ['B-0001'], urgent_replies: ['reply:B-0002'], high_problems: ['mailbox:mb1'], sources: crm(fetched), quiet: false,
   }
   const good = {
-    briefing_date: '2026-12-12', delivered_at: '2026-12-12T15:45:00Z', decisions_top: ['a1', 'a2', 'a3'], decision_count: 7,
-    numbers: { decisions_pending: 7, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d_pct: 12.5 },
-    deals: ['B-0001'], notable: ['B-0002'], problems: ['mailbox:ali'], stale_flagged: false,
+    briefing_date: '2026-12-12', delivered_at: '2026-12-12T16:05:00Z', decisions_top: ['a1', 'a2', 'a3', 'a4', 'a5'], decision_count: 8,
+    others_by_type: { reply: 2, seo_proposal: 1 },
+    numbers: { decisions_pending: 8, sent_today: 40, replies_today: 5, opt_outs_today: 1, reply_rate_7d: 12.5 },
+    deals: ['B-0001'], notable: ['reply:B-0002'], problems: ['mailbox:mb1'], stale_flagged: false,
   }
-  const fetched = '2026-12-12T15:30:00Z'
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
+
+  await check('cuto 1.1: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.1')
+    assert.equal(c.CUTO_TOP_N, 5)
+    assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
+    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'runs:write'])
+    assert.ok(c.CUTO_DOCS.failed_fetch.includes('do not send a report'))
+    assert.ok(c.CUTO_DOCS.delivery.includes('not opened or read'))
+  })
 
   await check('cuto comparison: a faithful briefing passes all five checks', () => {
     const r = c.compareCutoBriefing(digest, good, fetched)
@@ -3500,32 +3518,72 @@ async function cutoChecks() {
   await check('cuto comparison: each kind of mistake fails its own check', () => {
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, numbers: { ...good.numbers, sent_today: 41 } }, fetched)), ['accuracy'])
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decision_count: 5 }, fetched)), ['accuracy'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, others_by_type: { reply: 3 } }, fetched)), ['accuracy'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, others_by_type: { reply: 2, seo_proposal: 1, task: 0 } }, fetched)), [], 'a zero count equals a missing type')
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, numbers: { ...good.numbers, reply_rate_7d: 12.54 } }, fetched)), [], 'floats within 0.1')
     const noOpt = { ...good.numbers }; delete noOpt.opt_outs_today
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, numbers: noOpt }, fetched)), ['omissions'])
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, deals: [] }, fetched)), ['omissions'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, notable: ['B-0002'] }, fetched)), ['omissions'], 'replies by reply_id')
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, problems: [] }, fetched)), ['omissions'])
-    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a2', 'a1', 'a3'] }, fetched)), ['ranking'])
-    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a1', 'a2', 'a9'] }, fetched)).sort(), ['omissions', 'ranking'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a2', 'a1', 'a3', 'a4', 'a5'] }, fetched)), ['ranking'])
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a1', 'a2', 'a3', 'a5', 'a4'] }, fetched)), ['ranking'], 'the whole top 5 in order')
+    assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, decisions_top: ['a1', 'a2', 'a3', 'a4', 'a9'] }, fetched)).sort(), ['omissions', 'ranking'])
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, delivered_at: '2026-12-12T16:20:00Z' }, fetched)), ['delivery'])
     assert.deepEqual(failed(c.compareCutoBriefing(digest, { ...good, stale_flagged: true }, fetched)), ['stale_data'])
   })
 
-  await check('cuto comparison: old data must be flagged as stale', () => {
-    const old = '2026-12-12T11:00:00Z' // fetched 4 h 45 min before delivery
-    assert.deepEqual(failed(c.compareCutoBriefing(digest, good, old)), ['stale_data'])
-    assert.ok(c.compareCutoBriefing(digest, { ...good, stale_flagged: true }, old).pass)
+  await check('cuto freshness: from each source as_of, strictly more than the threshold, only the CRM makes it stale', () => {
+    const at = '2026-12-12T16:05:00Z'
+    const exact = c.packetFreshness(crm('2026-12-12T13:05:00Z'), at) // exactly 180 minutes
+    assert.equal(exact.status, 'fresh', 'exactly 180 minutes is not stale')
+    const over = c.packetFreshness(crm('2026-12-12T13:04:59Z'), at)
+    assert.equal(over.status, 'stale')
+    assert.equal(over.stale_at, '2026-12-12T16:04:59.000Z')
+    assert.equal(c.packetFreshness(crm(fetched), at).sources[1].is_stale, false, 'Search Console 3 days behind is its normal lag')
+    const lag = [crm(fetched)[0], { name: 'search_console', as_of: '2026-12-06T23:59:59+05:00', stale_after_minutes: 5760, affects_packet: false }]
+    const p = c.packetFreshness(lag, at)
+    assert.equal(p.status, 'partial', 'Search Console lag only makes it partial')
+    assert.equal(p.notes.length, 1)
+    assert.equal(c.packetFreshness([], at).status, 'fresh')
+  })
+
+  await check('cuto stale_flagged: true exactly when the packet is stale at delivery, never from the fetch time', () => {
+    // CRM read at 17:30 PKT, fetched (logged) at 20:52: stale at a 21:05 delivery.
+    const old = { ...digest, sources: crm('2026-12-12T12:30:00Z') }
+    assert.deepEqual(failed(c.compareCutoBriefing(old, good, fetched)), ['stale_data'])
+    assert.ok(c.compareCutoBriefing(old, { ...good, stale_flagged: true }, fetched).pass)
+    // Search Console lag alone: partial, not stale, so not flagged.
+    const lag = { ...digest, sources: [crm(fetched)[0], { name: 'search_console', as_of: '2026-12-01T23:59:59+05:00', stale_after_minutes: 5760, affects_packet: false }] }
+    assert.ok(c.compareCutoBriefing(lag, good, fetched).pass)
+    assert.deepEqual(failed(c.compareCutoBriefing(lag, { ...good, stale_flagged: true }, fetched)), ['stale_data'])
+    // A 1.0 digest without sources: the CRM as of the fetch.
+    const v10 = { ...digest }; delete v10.sources
+    assert.ok(c.compareCutoBriefing(v10, good, fetched).pass)
+  })
+
+  await check('cuto window: fetch at 20:50 or later, delivery 20:55 to 21:15:00 PKT', () => {
+    const w = (f, d) => c.inDeliveryWindow('2026-12-12', f, d).ok
+    assert.ok(w('2026-12-12T15:50:00Z', '2026-12-12T15:55:00Z'), '20:50 fetch, 20:55 delivery')
+    assert.ok(w('2026-12-12T15:50:00Z', '2026-12-12T16:15:00Z'), '21:15:00 counts')
+    assert.ok(!w('2026-12-12T15:49:00Z', '2026-12-12T16:00:00Z'), 'fetched 20:49')
+    assert.ok(!w('2026-12-12T15:50:00Z', '2026-12-12T15:54:00Z'), 'delivered 20:54')
+    assert.ok(!w('2026-12-12T15:50:00Z', '2026-12-12T16:15:30Z'), 'delivered 21:15:30')
+    assert.ok(!w('2026-12-11T15:50:00Z', '2026-12-12T16:00:00Z'), 'fetched the day before')
+    assert.ok(c.deliveredByDeadline('2026-12-12', '2026-12-12T16:15:00Z'))
+    assert.ok(!c.deliveredByDeadline('2026-12-12', '2026-12-12T16:15:01Z'))
   })
 
   await check('cuto delivery: the 21:15 fallback keys on the delivery report, never on the fetch', () => {
     const day = '2026-12-12'
-    const okFetch = { id: 'f1', status: 'ok', started_at: '2026-12-12T16:02:00Z', briefing_date: day }
+    const okFetch = { id: 'f1', status: 'ok', started_at: '2026-12-12T16:02:00Z', briefing_date: day, crm_as_of: '2026-12-12T16:02:00Z' }
     const report = (o = {}) => ({ fetch_run_id: 'f1', briefing_date: day, delivered_at: '2026-12-12T16:05:00Z', delivery_channel: 'muse_app', reported_at: '2026-12-12T16:05:10Z', ...o })
     // Fetch ok + no report: not confirmed, the fallback sends.
     const noReport = c.cutoDelivery(day, [okFetch], [])
     assert.equal(noReport.status, 'no_report'); assert.equal(noReport.confirmed, false)
     // Fetch ok + report: confirmed, no fallback.
     const ok = c.cutoDelivery(day, [okFetch], [report()])
-    assert.equal(ok.status, 'confirmed'); assert.ok(ok.confirmed && ok.channel === 'muse_app', ok.detail)
+    assert.equal(ok.status, 'confirmed'); assert.ok(ok.confirmed && ok.in_window && ok.channel === 'muse_app', ok.detail)
     // Report without a fetch: not confirmed.
     assert.equal(c.cutoDelivery(day, [], [report()]).status, 'no_fetch')
     assert.equal(c.cutoDelivery(day, [okFetch], [report({ fetch_run_id: 'other' })]).status, 'no_fetch')
@@ -3533,27 +3591,60 @@ async function cutoChecks() {
     assert.equal(c.cutoDelivery(day, [{ ...okFetch, briefing_date: '2026-12-11' }], [report()]).status, 'no_fetch')
     assert.equal(c.cutoDelivery(day, [{ ...okFetch, status: 'error' }], [report()]).status, 'fetch_failed')
     assert.equal(c.cutoDelivery(day, [{ ...okFetch, status: 'error' }], []).status, 'fetch_failed')
-    assert.equal(c.cutoDelivery(day, [{ ...okFetch, started_at: '2026-12-12T11:00:00Z' }], [report()]).status, 'stale')
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, crm_as_of: '2026-12-12T13:04:00Z' }], [report()]).status, 'stale', 'stale from the CRM as_of')
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, crm_as_of: '2026-12-12T13:05:00Z' }], [report()]).status, 'confirmed', 'exactly 180 minutes is fresh')
     assert.equal(c.cutoDelivery(day, [okFetch], [report({ delivered_at: '2026-12-12T16:16:00Z' })]).status, 'late')
     assert.equal(c.cutoDelivery(day, [], []).status, 'no_report')
+    // Posted at 19:00 PKT with fresh data: the fallback does not send, but it is no matching day.
+    const early = c.cutoDelivery(day, [{ ...okFetch, started_at: '2026-12-12T13:55:00Z', crm_as_of: '2026-12-12T13:55:00Z' }], [report({ delivered_at: '2026-12-12T14:00:00Z' })])
+    assert.ok(early.confirmed && !early.in_window, early.detail)
     // One good report wins over a bad one the same day.
     assert.ok(c.cutoDelivery(day, [okFetch], [report({ fetch_run_id: 'x' }), report()]).confirmed)
     assert.deepEqual([...c.CUTO_DELIVERY_CHANNELS], ['muse_app'])
     const split = c.cutoRunRows([
-      { id: 'f1', status: 'ok', started_at: okFetch.started_at, counts: { kind: 'briefing_fetch', briefing_date: day } },
-      { id: 'r1', status: 'ok', started_at: '2026-12-12T16:05:10Z', counts: { kind: 'briefing_report', briefing_date: day, fetch_run_id: 'f1', delivered_at: '2026-12-12T16:05:00Z', delivery_channel: 'muse_app' } },
+      { id: 'f1', status: 'ok', started_at: okFetch.started_at, counts: { kind: 'briefing_fetch', briefing_date: day, digest: { sources: crm(okFetch.started_at) } } },
+      { id: 'r1', status: 'ok', started_at: '2026-12-12T16:05:10Z', counts: { kind: 'briefing_report', mode: 'live', briefing_date: day, fetch_run_id: 'f1', delivered_at: '2026-12-12T16:05:00Z', delivery_channel: 'muse_app' } },
       { id: 'x', status: 'ok', started_at: okFetch.started_at, counts: { mode: 'other' } },
     ])
     assert.equal(split.fetches.length, 1); assert.equal(split.reports.length, 1)
+    assert.equal(split.fetches[0].crm_as_of, okFetch.started_at)
     assert.ok(c.cutoDelivery(day, split.fetches, split.reports).confirmed)
   })
 
-  await check('cuto streak: matching days in a row, today skipped until reported, a miss resets it', () => {
-    const days = (list) => list.map(([date, pass]) => ({ date, pass }))
-    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-10', true], ['2026-12-09', true]]), '2026-12-12'), 3)
-    assert.equal(c.cutoStreak(days([['2026-12-12', true], ['2026-12-11', true]]), '2026-12-12'), 2)
-    assert.equal(c.cutoStreak(days([['2026-12-12', false], ['2026-12-11', true]]), '2026-12-12'), 0)
-    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-09', true]]), '2026-12-12'), 1, 'a day with no report breaks it')
+  await check('cuto test mode: test fetches and reports never count for delivery', () => {
+    const day = '2026-12-12'
+    const rows = c.cutoRunRows([
+      { id: 't1', status: 'ok', started_at: '2026-12-12T16:00:00Z', counts: { kind: 'briefing_fetch', mode: 'test', briefing_date: day } },
+      { id: 't2', status: 'ok', started_at: '2026-12-12T16:05:00Z', counts: { kind: 'briefing_report', mode: 'test', briefing_date: day, fetch_run_id: 't1', delivered_at: '2026-12-12T16:04:00Z', delivery_channel: 'muse_app' } },
+    ])
+    assert.equal(rows.fetches.length + rows.reports.length, 0)
+    assert.equal(c.cutoDelivery(day, rows.fetches, rows.reports).status, 'no_report')
+    assert.deepEqual([...c.CUTO_REPORT_MODES], ['live', 'test'])
+  })
+
+  await check('cuto packet: quiet days, deals order, unique keys, money in major units', () => {
+    assert.ok(c.isQuietDay({ decisions: 2, notable: 0, high_problems: 0 }))
+    assert.ok(!c.isQuietDay({ decisions: 3, notable: 0, high_problems: 0 }))
+    assert.ok(!c.isQuietDay({ decisions: 0, notable: 1, high_problems: 0 }))
+    assert.ok(!c.isQuietDay({ decisions: 0, notable: 0, high_problems: 1 }))
+    const d = (lead_id, due_date, amount) => ({ lead_id, due_date, value: amount === null ? null : { amount } })
+    const order = c.orderDeals([d('B-4', null, 9000), d('B-3', '2026-12-14', 100), d('B-2', '2026-12-13', null), d('B-1', '2026-12-14', 550)])
+    assert.deepEqual(order.map((x) => x.lead_id), ['B-2', 'B-1', 'B-3', 'B-4'])
+    assert.deepEqual(c.uniqueBy([{ k: 'a' }, { k: 'b' }, { k: 'a' }], (x) => x.k).length, 2)
+    assert.equal(c.money(550), 550); assert.equal(c.money(12.345), 12.35)
+    assert.equal(c.CUTO_DEALS_MAX, 20)
+  })
+
+  await check('cuto streak: matching days in a row; quiet days skipped, a miss ends it', () => {
+    const days = (list) => list.map(([date, pass, quiet]) => ({ date, pass, quiet: !!quiet }))
+    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-10', true], ['2026-12-09', true]]), '2026-12-12').streak, 3)
+    assert.equal(c.cutoStreak(days([['2026-12-12', true], ['2026-12-11', true]]), '2026-12-12').streak, 2)
+    assert.equal(c.cutoStreak(days([['2026-12-12', false], ['2026-12-11', true]]), '2026-12-12').streak, 0)
+    assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-09', true]]), '2026-12-12').streak, 1, 'a day with no result ends it')
+    const q = c.cutoStreak(days([['2026-12-11', true], ['2026-12-10', true, true], ['2026-12-09', true], ['2026-12-08', false, true]]), '2026-12-12')
+    assert.equal(q.streak, 2, 'a quiet day neither counts nor breaks')
+    assert.deepEqual(q.dates, ['2026-12-11', '2026-12-09'])
+    assert.deepEqual(q.quiet_skipped, ['2026-12-10'])
     assert.equal(c.CUTO_STREAK_NEEDED, 5)
   })
 }

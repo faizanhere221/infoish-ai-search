@@ -96,8 +96,18 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
       { method: 'GET', path: new RegExp(`^${O}/briefing/alerts$`) },
     ],
   },
+  'cuto:fetch': {
+    label: "Fetch Cuto's daily briefing (every fetch is logged)",
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/briefing/cuto$`) }],
+  },
+  'cuto:report': {
+    label: "Confirm delivery of Cuto's daily briefing",
+    rules: [{ method: 'POST', path: new RegExp(`^${O}/briefing/cuto/report$`) }],
+  },
+  // Schema 1.0 name for fetch + report together; kept so a key made before
+  // 1.1 keeps working. New keys get cuto:fetch and cuto:report.
   'cuto:briefing': {
-    label: "Read Cuto's daily briefing and report what it delivered",
+    label: "Fetch and report Cuto's daily briefing (schema 1.0 name)",
     rules: [
       { method: 'GET', path: new RegExp(`^${O}/briefing/cuto$`) },
       { method: 'POST', path: new RegExp(`^${O}/briefing/cuto/report$`) },
@@ -191,7 +201,7 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   seo_research: ['seo:seed:read', 'seo:seed:propose', 'runs:write'],
   // Cuto: its briefing and the report on it; every fetch is logged by the
   // briefing route itself, runs:write is for its other runs.
-  cuto: ['cuto:briefing', 'runs:write'],
+  cuto: ['cuto:fetch', 'cuto:report', 'runs:write'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {

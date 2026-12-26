@@ -11,18 +11,23 @@ interface Day {
   fetched_at: string | null
   fetch_ok: boolean | null
   reported_at: string | null
-  delivery: { status: string; confirmed: boolean; delivered_at: string | null; channel: string | null; detail: string }
+  delivery: { status: string; confirmed: boolean; in_window: boolean; delivered_at: string | null; channel: string | null; detail: string }
   checks_pass: boolean | null
   pass: boolean | null
+  quiet: boolean | null
   checks: { key: string; ok: boolean; detail: string }[]
+  suggested_reorder: { ids: string[]; reason: string } | null
 }
 
 interface StatusResponse {
   today: string
   days: Day[]
   streak: number
+  streak_dates: string[]
+  quiet_skipped: string[]
   streak_needed: number
   deadline_pkt: string
+  window: { fetch_from: string; deliver_from: string; deliver_by: string }
   can_hand_over: boolean
   handover: { on: boolean; at: string | null; by: string | null }
   today_fetch: Day | null
@@ -50,6 +55,7 @@ export default function CutoPage() {
   const [loading, setLoading] = useState(true)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
+  const [readConfirmed, setReadConfirmed] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -70,7 +76,7 @@ export default function CutoPage() {
   const switchHandover = async (on: boolean) => {
     setSaving(true)
     const res = await fetch('/api/admin/outreach/briefing/handover', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on, reason }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(on ? { on, reason, read_confirmed: readConfirmed } : { on, reason }),
     })
     const body = await readJson<{ message?: string }>(res)
     setSaving(false)
@@ -80,6 +86,7 @@ export default function CutoPage() {
     }
     toast('success', body.message ?? 'Saved')
     setReason('')
+    setReadConfirmed(false)
     void load()
   }
 
@@ -99,13 +106,20 @@ export default function CutoPage() {
               <p>
                 {data.handover.on
                   ? `Cuto sends the daily briefing since ${data.handover.at?.slice(0, 10) ?? 'a past date'}. The backend sends alerts, and the full briefing by email when Cuto has not confirmed delivery by ${data.deadline_pkt} PKT.`
-                  : `The backend sends the daily briefing. Cuto takes over after its briefing matches the backend facts, with delivery confirmed by ${data.deadline_pkt} PKT, ${data.streak_needed} days in a row and a super admin clicks the button below.`}
+                  : `The backend sends the daily briefing. Cuto takes over after ${data.streak_needed} matching days in a row and a super admin clicks the button below. A day matches when the checks pass, Cuto fetched at ${data.window.fetch_from} or later and posted the briefing between ${data.window.deliver_from} and ${data.window.deliver_by} PKT, and the day is not quiet.`}
               </p>
               <p>
-                Streak: <span className="font-semibold text-white">{data.streak}</span> of {data.streak_needed} days.
+                Streak: <span className="font-semibold text-white">{data.streak}</span> of {data.streak_needed} days{data.streak_dates.length ? ` (${data.streak_dates.join(', ')})` : ''}.
+                {data.quiet_skipped.length > 0 && ` Quiet days skipped: ${data.quiet_skipped.join(', ')}.`}
                 {' '}Today&apos;s fetch: {data.today_fetch?.fetched_at ? `${pkt(data.today_fetch.fetched_at)}${data.today_fetch.fetch_ok ? '' : ' (failed)'}` : 'none yet'}.
                 {' '}Delivery: {data.today_fetch ? (DELIVERY_LABELS[data.today_fetch.delivery.status] ?? data.today_fetch.delivery.status) : 'not confirmed'}.
               </p>
+              {me?.is_super_admin && !data.handover.on && data.can_hand_over && (
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input type="checkbox" checked={readConfirmed} onChange={(e) => setReadConfirmed(e.target.checked)} className="mt-0.5" />
+                  <span>I have read Cuto&apos;s actual briefing text in Muse for {data.streak_dates.join(', ')}.</span>
+                </label>
+              )}
               {me?.is_super_admin && (
                 <div className="flex flex-wrap items-center gap-2">
                   <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason" className={`${inputClass} max-w-sm`} aria-label="Reason" />
@@ -114,7 +128,7 @@ export default function CutoPage() {
                       Give the briefing back to the backend
                     </button>
                   ) : (
-                    <button disabled={saving || !data.can_hand_over || reason.trim().length < 3} onClick={() => void switchHandover(true)} className={buttonClass}>
+                    <button disabled={saving || !data.can_hand_over || !readConfirmed || reason.trim().length < 3} onClick={() => void switchHandover(true)} className={buttonClass}>
                       Hand the briefing to Cuto
                     </button>
                   )}
@@ -147,9 +161,16 @@ export default function CutoPage() {
                       </td>
                       <td className="py-2 pr-4">
                         {d.pass === null ? <span className="text-slate-500">No report</span>
-                          : d.pass ? <span className="text-emerald-400">Matches</span>
-                            : d.checks_pass ? <span className="text-amber-400">Checks pass, delivery not confirmed</span>
-                              : <span className="text-red-400">Does not match</span>}
+                          : d.pass && d.quiet ? <span className="text-slate-400">Quiet day (not counted)</span>
+                            : d.pass ? <span className="text-emerald-400">Matches</span>
+                              : d.checks_pass && d.delivery.confirmed ? <span className="text-amber-400">Checks pass, outside the window</span>
+                                : d.checks_pass ? <span className="text-amber-400">Checks pass, delivery not confirmed</span>
+                                  : <span className="text-red-400">Does not match</span>}
+                        {d.suggested_reorder && (
+                          <span className="mt-1 block text-xs text-slate-400">
+                            Cuto suggests: {d.suggested_reorder.ids.join(', ')}. {d.suggested_reorder.reason}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2">
                         <ul className="space-y-0.5">

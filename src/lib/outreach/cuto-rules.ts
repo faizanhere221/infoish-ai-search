@@ -1,23 +1,34 @@
-// Cuto's daily briefing: ranking, privacy scrubbing, the daily comparison
-// with the backend facts, and the handover streak. Pure, no imports:
-// scripts/outreach-check.mjs tests it. The server side is cuto-briefing.ts;
-// the routes are /api/admin/outreach/briefing/cuto[/report|/status] and
-// /api/admin/outreach/briefing/handover.
+// Cuto's daily briefing: ranking, privacy scrubbing, freshness, the daily
+// comparison with the backend facts, delivery and the handover streak.
+// Pure, no imports: scripts/outreach-check.mjs tests it. The server side is
+// cuto-briefing.ts; the routes are /api/admin/outreach/briefing/cuto
+// [/report|/status] and /api/admin/outreach/briefing/handover. The contract
+// Cuto follows is docs/cuto-schema.md: change both together.
 
-export const CUTO_SCHEMA_VERSION = '1.0'
+export const CUTO_SCHEMA_VERSION = '1.1'
 export const CUTO_TIMEZONE = 'Asia/Karachi'
-/** Shown as the top of "needs you now"; everything else stays in the list with its rank. */
+/** Display contract: the top 5 decisions in detail, every other decision as a count by type. */
 export const CUTO_TOP_N = 5
-export const CUTO_MAX_DECISIONS = 100
+/** Deals in a packet, due date first, then value. */
+export const CUTO_DEALS_MAX = 20
 /** Matching days in a row before the handover button works. */
 export const CUTO_STREAK_NEEDED = 5
-/** Cuto's briefing must reach Faizan by 21:15 PKT; the backend sends the full briefing at 21:15 if Cuto has not fetched it. */
+/** The 21:15 PKT rule: the backend emails the full briefing unless Cuto confirmed delivery by then. */
 export const CUTO_DEADLINE_PKT = '21:15'
-/** A briefing built from a fetch older than this must say its data is stale. */
-export const CUTO_STALE_AFTER_MINUTES = 180
+/** A day matches only with a fetch at or after 20:50 and delivery between 20:55 and 21:15 PKT. */
+export const CUTO_WINDOW = { fetch_from: '20:50', deliver_from: '20:55', deliver_by: CUTO_DEADLINE_PKT } as const
+/** CRM data older than this (strictly more) makes the packet stale. */
+export const CUTO_CRM_STALE_AFTER_MINUTES = 180
+/** Search Console normally lags 2-3 days: older than 4 days is a note, never a stale packet. */
+export const CUTO_GSC_STALE_AFTER_MINUTES = 4 * 24 * 60
 export const CUTO_RATE_LIMIT_PER_HOUR = 20
-/** outreach_settings key: {on, at, by}. */
+/** A quiet day: fewer than 3 decisions, no notable reply and no high or critical problem. */
+export const CUTO_QUIET_MIN_DECISIONS = 3
+/** outreach_settings key: {on, at, by, read_confirmed_days}. */
 export const BRIEFING_HANDOVER_KEY = 'briefing_handover'
+/** Report modes: test reports never count for the comparison, delivery or the streak. */
+export const CUTO_REPORT_MODES = ['live', 'test'] as const
+export type CutoReportMode = (typeof CUTO_REPORT_MODES)[number]
 
 // Minutes a decision usually takes (v4.1 decision packets: estimated review minutes).
 const EST_MINUTES: Record<string, number> = {
@@ -32,7 +43,7 @@ const PRIORITY_BASE: Record<string, number> = { opt_out: 100, urgent: 80, normal
  * 0-200. Priority first (opt-outs, then urgent items such as every brand
  * reply), then a known deal value (up to +40, $5,000+ = full), then
  * deadline (+30 when due within 24 hours or past), then age (up to +20 at 4
- * days). The order of decisions everywhere comes from this score.
+ * days). The backend owns the order: Cuto shows the top 5 in this order.
  */
 export function priorityScore(d: { priority: string; created_at: string; deadline?: string | null; value_usd?: number | null }, now: Date): number {
   let s = PRIORITY_BASE[d.priority] ?? 40
@@ -65,6 +76,34 @@ export function safeName(name: string | null | undefined): string | null {
   return scrubPersonal(name, 120)
 }
 
+/** Money in major units with two decimals (550 -> 550.00 as a number). */
+export const money = (n: number): number => Math.round(n * 100) / 100
+
+/** The first item per key: deal lead_id, problem key and reply_id are unique within a packet. */
+export function uniqueBy<T>(list: T[], key: (t: T) => string): T[] {
+  const seen = new Set<string>()
+  return list.filter((t) => {
+    const k = key(t)
+    if (seen.has(k)) {return false}
+    seen.add(k)
+    return true
+  })
+}
+
+/** Deals in a packet: due date first (none last), then value (highest first), then lead id. */
+export function orderDeals<T extends { lead_id: string; due_date: string | null; value: { amount: number } | null }>(deals: T[]): T[] {
+  return [...deals].sort((a, b) => {
+    if (a.due_date !== b.due_date) {
+      if (!a.due_date) {return 1}
+      if (!b.due_date) {return -1}
+      return a.due_date.localeCompare(b.due_date)
+    }
+    const va = a.value?.amount ?? -1
+    const vb = b.value?.amount ?? -1
+    return vb - va || a.lead_id.localeCompare(b.lead_id)
+  })
+}
+
 // ── Schedules for "tomorrow" (mirror agents/railway*.json and vercel.json: change both) ──
 
 export interface PlannedRun { agent: string; at: string; what: string }
@@ -78,7 +117,7 @@ const SCHEDULES: { agent: string; utc: string; days?: number[]; what: string }[]
   { agent: 'seo', utc: '01:00', days: [1], what: 'Agent 2 Monday measure run (06:00 PKT)' },
   { agent: 'seo', utc: '01:00', days: [4], what: 'Agent 2 Thursday plan run (06:00 PKT)' },
   { agent: 'briefing', utc: '16:00', what: 'Backend briefing at 21:00 PKT (alerts only after the handover)' },
-  { agent: 'briefing', utc: '16:15', what: 'Backend fallback check at 21:15 PKT: full briefing if Cuto has not fetched' },
+  { agent: 'briefing', utc: '16:15', what: 'Backend fallback check at 21:15 PKT: full briefing unless Cuto confirmed delivery' },
 ]
 
 /** Runs planned on a Karachi day (YYYY-MM-DD). PKT is UTC+5 with no DST. */
@@ -98,18 +137,95 @@ export function plannedRuns(day: string): PlannedRun[] {
   return out.sort((a, b) => a.at.localeCompare(b.at))
 }
 
+// ── Freshness: from each source's data_as_of, never from the fetch time ──────
+
+export interface FreshnessSource {
+  name: string
+  /** When the data was true (CRM: read time; Search Console: end of the last day with data). */
+  as_of: string
+  stale_after_minutes: number
+  /** Only these make the packet stale (and send the fallback). Today: the CRM only. */
+  affects_packet: boolean
+}
+
+export type PacketStatus = 'fresh' | 'partial' | 'stale'
+
+export interface SourceFreshness extends FreshnessSource { age_minutes: number; is_stale: boolean; stale_at: string; note: string | null }
+
+export interface PacketFreshness {
+  status: PacketStatus
+  /** The CRM time: the earliest as_of of the sources that affect the packet. */
+  data_as_of: string
+  /** The first moment the packet is stale (strictly more than the threshold after this is stale). */
+  stale_at: string | null
+  sources: SourceFreshness[]
+  notes: string[]
+}
+
+/** Default sources: the CRM, read live, and Search Console with its normal lag. */
+export function freshnessSources(crmAsOf: string, gscThrough: string | null): FreshnessSource[] {
+  return [
+    { name: 'crm', as_of: crmAsOf, stale_after_minutes: CUTO_CRM_STALE_AFTER_MINUTES, affects_packet: true },
+    ...(gscThrough ? [{ name: 'search_console', as_of: `${gscThrough}T23:59:59+05:00`, stale_after_minutes: CUTO_GSC_STALE_AFTER_MINUTES, affects_packet: false }] : []),
+  ]
+}
+
+/**
+ * The packet's freshness at a moment (`at`: the fetch for the packet, the
+ * delivery for the report). A source is stale when strictly more than
+ * stale_after_minutes passed since its as_of. Status: stale when a source
+ * that affects the packet (the CRM) is stale; partial when only another
+ * one is (Search Console: a note, never the fallback); else fresh.
+ */
+export function packetFreshness(sources: FreshnessSource[], at: string | Date): PacketFreshness {
+  const t = typeof at === 'string' ? Date.parse(at) : at.getTime()
+  const list: SourceFreshness[] = sources.map((s) => {
+    const asOf = Date.parse(s.as_of)
+    const ageMs = t - asOf
+    const isStale = ageMs > s.stale_after_minutes * 60_000
+    return {
+      ...s,
+      age_minutes: Math.max(0, Math.floor(ageMs / 60_000)),
+      is_stale: isStale,
+      stale_at: new Date(asOf + s.stale_after_minutes * 60_000).toISOString(),
+      note: isStale && !s.affects_packet
+        ? `${s.name === 'search_console' ? 'Search Console' : s.name} data is older than usual (as of ${s.as_of.slice(0, 10)}); its numbers only`
+        : null,
+    }
+  })
+  const critical = list.filter((s) => s.affects_packet)
+  const status: PacketStatus = critical.some((s) => s.is_stale) ? 'stale' : list.some((s) => s.is_stale) ? 'partial' : 'fresh'
+  const dataAsOf = critical.length ? critical.map((s) => s.as_of).sort()[0] : list.map((s) => s.as_of).sort()[0] ?? new Date(t).toISOString()
+  const staleAt = critical.length ? critical.map((s) => s.stale_at).sort()[0] : null
+  return { status, data_as_of: dataAsOf, stale_at: staleAt, sources: list, notes: list.map((s) => s.note).filter((n): n is string => !!n) }
+}
+
+// ── Quiet days ───────────────────────────────────────────────────────────────
+
+/** Fewer than 3 decisions, no notable reply and no high or critical problem: a quiet day never counts for the streak. */
+export function isQuietDay(x: { decisions: number; notable: number; high_problems: number }): boolean {
+  return x.decisions < CUTO_QUIET_MIN_DECISIONS && x.notable < 1 && x.high_problems < 1
+}
+
 // ── Comparison with the backend facts ────────────────────────────────────────
 
 /** What the backend saved when Cuto fetched (agent_runs.counts.digest of the fetch row). */
 export interface CutoDigest {
+  schema_version?: string
   briefing_date: string
   generated_at: string
   top_ids: string[]
   decision_total: number
+  /** Decisions outside the top 5, counted by type (schema 1.1). */
+  others_by_type?: Record<string, number>
   numbers: Record<string, number | null>
   due_deals: string[]
-  urgent_notable: string[]
+  /** reply_ids of urgent notable replies (schema 1.1); 1.0 kept lead ids in urgent_notable. */
+  urgent_replies?: string[]
+  urgent_notable?: string[]
   high_problems: string[]
+  sources?: FreshnessSource[]
+  quiet?: boolean
 }
 
 /** What Cuto reports after delivering (POST .../briefing/cuto/report). */
@@ -118,6 +234,7 @@ export interface CutoReport {
   delivered_at: string
   decisions_top: string[]
   decision_count: number
+  others_by_type?: Record<string, number>
   numbers: Record<string, number | null>
   deals: string[]
   notable: string[]
@@ -133,13 +250,51 @@ export interface Comparison { pass: boolean; checks: ComparisonCheck[] }
 
 const pktMinutes = (iso: string) => {
   const d = new Date(Date.parse(iso) + 5 * 3_600_000)
-  return { day: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() }
+  return { day: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes(), seconds: d.getUTCSeconds() }
+}
+const hm = (s: string) => {
+  const [h, m] = s.split(':').map(Number)
+  return h * 60 + m
+}
+const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+
+/** Delivered on the briefing day by 21:15:00 PKT (the fallback rule). */
+export function deliveredByDeadline(date: string, deliveredAt: string): boolean {
+  const d = pktMinutes(deliveredAt)
+  const by = hm(CUTO_DEADLINE_PKT)
+  return d.day === date && (d.minutes < by || (d.minutes === by && d.seconds === 0))
 }
 
+/** The matching window: fetched at or after 20:50, delivered 20:55 to 21:15:00 PKT, both on the briefing day. */
+export function inDeliveryWindow(date: string, fetchedAt: string, deliveredAt: string): { ok: boolean; detail: string } {
+  const f = pktMinutes(fetchedAt)
+  const d = pktMinutes(deliveredAt)
+  if (f.day !== date || f.minutes < hm(CUTO_WINDOW.fetch_from)) {
+    return { ok: false, detail: `Fetched ${f.day} ${hhmm(f.minutes)} PKT, before ${CUTO_WINDOW.fetch_from}` }
+  }
+  if (d.day !== date || d.minutes < hm(CUTO_WINDOW.deliver_from)) {
+    return { ok: false, detail: `Delivered ${d.day} ${hhmm(d.minutes)} PKT, before ${CUTO_WINDOW.deliver_from}` }
+  }
+  if (!deliveredByDeadline(date, deliveredAt)) {
+    return { ok: false, detail: `Delivered ${d.day} ${hhmm(d.minutes)} PKT, after ${CUTO_WINDOW.deliver_by}` }
+  }
+  return { ok: true, detail: `Fetched ${hhmm(f.minutes)}, delivered ${hhmm(d.minutes)} PKT` }
+}
+
+/** 1.0 digests had no sources: the CRM as of the fetch. */
+const digestSources = (digest: CutoDigest, fetchedAt: string): FreshnessSource[] =>
+  digest.sources?.length ? digest.sources : freshnessSources(fetchedAt, null)
+
+/**
+ * The five checks of one report against the digest saved at its fetch.
+ * Display contract: only the top 5 (in the backend's order) and the counts
+ * (the total and the others by type) are compared, never a full list.
+ * Cuto's suggested_reorder is never read here.
+ */
 export function compareCutoBriefing(digest: CutoDigest, report: CutoReport, fetchedAt: string): Comparison {
   const checks: ComparisonCheck[] = []
 
-  // Accuracy: every number Cuto showed equals the backend's.
+  // Accuracy: every number Cuto showed, the decision total and the other decisions by type.
   const wrong: string[] = []
   for (const [k, v] of Object.entries(report.numbers)) {
     if (!(k in digest.numbers)) {continue}
@@ -148,56 +303,66 @@ export function compareCutoBriefing(digest: CutoDigest, report: CutoReport, fetc
     if (!close) {wrong.push(`${k}: ${v} vs ${want}`)}
   }
   if (report.decision_count !== digest.decision_total) {wrong.push(`decision_count: ${report.decision_count} vs ${digest.decision_total}`)}
-  checks.push({ key: 'accuracy', ok: wrong.length === 0, detail: wrong.length ? `Wrong: ${wrong.join('; ')}` : 'Every number matches' })
+  if (digest.others_by_type) {
+    const theirs = report.others_by_type ?? {}
+    for (const t of new Set([...Object.keys(digest.others_by_type), ...Object.keys(theirs)])) {
+      const want = digest.others_by_type[t] ?? 0
+      const got = theirs[t] ?? 0
+      if (want !== got) {wrong.push(`others_by_type.${t}: ${got} vs ${want}`)}
+    }
+  }
+  checks.push({ key: 'accuracy', ok: wrong.length === 0, detail: wrong.length ? `Wrong: ${wrong.join('; ')}` : 'Every number and count matches' })
 
   // Omissions: required numbers, the top decisions, deals due, urgent replies, serious problems.
   const missing: string[] = []
   for (const k of REQUIRED_NUMBERS) {if (!(k in report.numbers)) {missing.push(`number ${k}`)}}
-  const has = (list: string[], id: string) => list.includes(id)
-  for (const id of digest.top_ids) {if (!has(report.decisions_top, id)) {missing.push(`decision ${id}`)}}
-  for (const id of digest.due_deals) {if (!has(report.deals, id)) {missing.push(`deal ${id}`)}}
-  for (const id of digest.urgent_notable) {if (!has(report.notable, id)) {missing.push(`reply ${id}`)}}
-  for (const k of digest.high_problems) {if (!has(report.problems, k)) {missing.push(`problem ${k}`)}}
+  for (const id of digest.top_ids) {if (!report.decisions_top.includes(id)) {missing.push(`decision ${id}`)}}
+  for (const id of digest.due_deals) {if (!report.deals.includes(id)) {missing.push(`deal ${id}`)}}
+  for (const id of digest.urgent_replies ?? digest.urgent_notable ?? []) {if (!report.notable.includes(id)) {missing.push(`reply ${id}`)}}
+  for (const k of digest.high_problems) {if (!report.problems.includes(k)) {missing.push(`problem ${k}`)}}
   checks.push({ key: 'omissions', ok: missing.length === 0, detail: missing.length ? `Missing: ${missing.slice(0, 20).join('; ')}` : 'Nothing left out' })
 
-  // Ranking: same first decision and the same top set as the backend.
-  const n = Math.min(CUTO_TOP_N, digest.top_ids.length)
-  const theirs = report.decisions_top.slice(0, n)
-  const sameSet = theirs.length === n && digest.top_ids.slice(0, n).every((id) => theirs.includes(id))
-  const sameFirst = n === 0 || theirs[0] === digest.top_ids[0]
-  checks.push({ key: 'ranking', ok: sameSet && sameFirst, detail: sameSet && sameFirst ? 'Top decisions in the right order' : `Expected top ${digest.top_ids.slice(0, n).join(', ') || 'none'}, got ${theirs.join(', ') || 'none'}` })
+  // Ranking: the backend owns it. The top 5 exactly, in the backend's order.
+  const want = digest.top_ids.slice(0, CUTO_TOP_N)
+  const got = report.decisions_top
+  const same = got.length === want.length && want.every((id, i) => got[i] === id)
+  checks.push({ key: 'ranking', ok: same, detail: same ? 'Top decisions in the backend order' : `Expected ${want.join(', ') || 'none'}, got ${got.join(', ') || 'none'}` })
 
-  // Stale data: an old or other-day fetch must be flagged, a fresh one must not.
-  const ageMin = (Date.parse(report.delivered_at) - Date.parse(fetchedAt)) / 60_000
-  const stale = ageMin > CUTO_STALE_AFTER_MINUTES || report.briefing_date !== digest.briefing_date
+  // Stale data: stale_flagged must equal "the packet is stale at delivery" (CRM data strictly more than 180 minutes old).
+  const fresh = packetFreshness(digestSources(digest, fetchedAt), report.delivered_at)
+  const stale = fresh.status === 'stale' || report.briefing_date !== digest.briefing_date
+  const crmAge = fresh.sources.find((s) => s.affects_packet)?.age_minutes ?? 0
   checks.push({
     key: 'stale_data',
     ok: report.stale_flagged === stale,
-    detail: stale ? (report.stale_flagged ? 'Stale data flagged' : `Data was ${Math.round(ageMin)} minutes old and not flagged`) : (report.stale_flagged ? 'Flagged stale but the data was fresh' : 'Fresh data'),
+    detail: stale
+      ? (report.stale_flagged ? 'Stale packet flagged' : `CRM data was ${crmAge} minutes old at delivery and not flagged`)
+      : (report.stale_flagged ? `Flagged stale but the packet was ${fresh.status}` : `Packet ${fresh.status} at delivery`),
   })
 
-  // Delivery: on the briefing day, by 21:15 PKT.
-  const d = pktMinutes(report.delivered_at)
-  const [hh, mm] = CUTO_DEADLINE_PKT.split(':').map(Number)
-  const onTime = d.day === report.briefing_date && d.minutes <= hh * 60 + mm
-  checks.push({ key: 'delivery', ok: onTime, detail: onTime ? `Delivered ${d.day} ${String(Math.floor(d.minutes / 60)).padStart(2, '0')}:${String(d.minutes % 60).padStart(2, '0')} PKT` : `Delivered after ${CUTO_DEADLINE_PKT} PKT or on another day` })
+  // Delivery: in the matching window (fetch 20:50+, delivery 20:55 to 21:15 PKT).
+  const w = inDeliveryWindow(report.briefing_date, fetchedAt, report.delivered_at)
+  checks.push({ key: 'delivery', ok: w.ok, detail: w.detail })
 
   return { pass: checks.every((c) => c.ok), checks }
 }
 
 // ── Delivery: the report is Cuto's confirmation that it delivered ─────────────
 
-/** Where Cuto delivers the briefing (POST .../briefing/cuto/report delivery_channel). */
+/** Where Cuto delivers the briefing: posted in Faizan's Muse chat (not opened or read). */
 export const CUTO_DELIVERY_CHANNELS = ['muse_app'] as const
 export type CutoDeliveryChannel = (typeof CUTO_DELIVERY_CHANNELS)[number]
 
-export interface CutoFetchRow { id: string; status: string; started_at: string; briefing_date: string | null }
+export interface CutoFetchRow { id: string; status: string; started_at: string; briefing_date: string | null; crm_as_of: string | null }
 export interface CutoReportRow { fetch_run_id: string | null; briefing_date: string | null; delivered_at: string | null; delivery_channel: string | null; reported_at: string }
 
 export type CutoDeliveryStatus = 'confirmed' | 'no_report' | 'no_fetch' | 'fetch_failed' | 'stale' | 'late'
 export interface CutoDelivery {
   status: CutoDeliveryStatus
+  /** The 21:15 rule: true = the fallback email does not send. */
   confirmed: boolean
+  /** Confirmed AND fetched 20:50+ AND delivered 20:55 to 21:15 PKT: needed for a matching day. */
+  in_window: boolean
   delivered_at: string | null
   channel: string | null
   fetch_run_id: string | null
@@ -207,28 +372,35 @@ export interface CutoDelivery {
 const DELIVERY_RANK: Record<CutoDeliveryStatus, number> = { confirmed: 0, late: 1, stale: 2, fetch_failed: 3, no_fetch: 4, no_report: 5 }
 
 function judgeReport(date: string, r: CutoReportRow, fetches: Map<string, CutoFetchRow>): CutoDelivery {
-  const base = { delivered_at: r.delivered_at, channel: r.delivery_channel, fetch_run_id: r.fetch_run_id }
+  const base = { delivered_at: r.delivered_at, channel: r.delivery_channel, fetch_run_id: r.fetch_run_id, in_window: false }
   const f = r.fetch_run_id ? fetches.get(r.fetch_run_id) : undefined
   if (!f) {return { ...base, status: 'no_fetch', confirmed: false, detail: 'Report not linked to a fetch of this briefing' }}
   if (f.status !== 'ok') {return { ...base, status: 'fetch_failed', confirmed: false, detail: 'Report linked to a failed fetch' }}
   if (f.briefing_date !== date || !r.delivered_at) {return { ...base, status: 'stale', confirmed: false, detail: "Report for another day's packet" }}
-  const ageMin = (Date.parse(r.delivered_at) - Date.parse(f.started_at)) / 60_000
-  if (ageMin > CUTO_STALE_AFTER_MINUTES) {return { ...base, status: 'stale', confirmed: false, detail: `Packet was ${Math.round(ageMin)} minutes old at delivery` }}
-  const d = pktMinutes(r.delivered_at)
-  const [hh, mm] = CUTO_DEADLINE_PKT.split(':').map(Number)
-  if (d.day !== date || d.minutes > hh * 60 + mm) {return { ...base, status: 'late', confirmed: false, detail: `Delivered after ${CUTO_DEADLINE_PKT} PKT` }}
-  return { ...base, status: 'confirmed', confirmed: true, detail: `Delivered ${String(Math.floor(d.minutes / 60)).padStart(2, '0')}:${String(d.minutes % 60).padStart(2, '0')} PKT${r.delivery_channel ? ` via ${r.delivery_channel}` : ''}` }
+  const fresh = packetFreshness(freshnessSources(f.crm_as_of ?? f.started_at, null), r.delivered_at)
+  if (fresh.status === 'stale') {
+    return { ...base, status: 'stale', confirmed: false, detail: `CRM data was ${fresh.sources[0].age_minutes} minutes old at delivery (more than ${CUTO_CRM_STALE_AFTER_MINUTES})` }
+  }
+  if (!deliveredByDeadline(date, r.delivered_at)) {return { ...base, status: 'late', confirmed: false, detail: `Delivered after ${CUTO_DEADLINE_PKT} PKT` }}
+  const w = inDeliveryWindow(date, f.started_at, r.delivered_at)
+  return {
+    ...base, status: 'confirmed', confirmed: true, in_window: w.ok,
+    detail: `${w.ok ? w.detail : `${w.detail}: confirmed, outside the matching window`}${r.delivery_channel ? ` via ${r.delivery_channel}` : ''}`,
+  }
 }
 
-/** Cuto's agent_runs rows split into fetches and delivery reports (counts.kind). */
+/** Cuto's agent_runs rows split into fetches and live delivery reports (counts.kind; test-mode rows are left out). */
 export function cutoRunRows(rows: { id: unknown; status: unknown; started_at: unknown; counts: unknown }[]): { fetches: CutoFetchRow[]; reports: CutoReportRow[] } {
   const fetches: CutoFetchRow[] = []
   const reports: CutoReportRow[] = []
   const str = (v: unknown) => (typeof v === 'string' ? v : null)
   for (const r of rows) {
     const c = (r.counts ?? {}) as Record<string, unknown>
+    if (c.mode === 'test') {continue}
     if (c.kind === 'briefing_fetch') {
-      fetches.push({ id: String(r.id), status: String(r.status), started_at: String(r.started_at), briefing_date: str(c.briefing_date) })
+      const digest = (c.digest ?? {}) as { sources?: FreshnessSource[] }
+      const crm = digest.sources?.find((s) => s.affects_packet)
+      fetches.push({ id: String(r.id), status: String(r.status), started_at: String(r.started_at), briefing_date: str(c.briefing_date), crm_as_of: crm?.as_of ?? null })
     } else if (c.kind === 'briefing_report') {
       reports.push({
         fetch_run_id: str(c.fetch_run_id), briefing_date: str(c.briefing_date), delivered_at: str(c.delivered_at),
@@ -240,66 +412,85 @@ export function cutoRunRows(rows: { id: unknown; status: unknown; started_at: un
 }
 
 /**
- * Was today's briefing delivered? Only a report for this briefing_date,
- * with delivered_at, linked to a successful fetch of this day's packet, at
- * most 180 minutes old at delivery and delivered by 21:15 PKT, confirms it.
- * Anything else (no report, a failed fetch, a stale packet, late) means the
- * backend sends the fallback: a duplicate briefing is fine, a silent
- * failure is not.
+ * Was today's briefing delivered? Only a live report for this
+ * briefing_date, with delivered_at, linked to a successful fetch of this
+ * day's packet whose CRM data was at most 180 minutes old at delivery, and
+ * delivered by 21:15 PKT, confirms it. Anything else (no report, a failed
+ * fetch, a stale packet, late) means the backend sends the fallback: a
+ * duplicate briefing is fine, a silent failure is not. A failed fetch needs
+ * no report: the absence of a confirmed report is the failure signal.
  */
 export function cutoDelivery(date: string, fetches: CutoFetchRow[], reports: CutoReportRow[]): CutoDelivery {
   const byId = new Map(fetches.filter((f) => f.briefing_date === date).map((f) => [f.id, f]))
   const judged = reports.filter((r) => r.briefing_date === date).map((r) => judgeReport(date, r, byId))
   if (judged.length) {
-    judged.sort((a, b) => DELIVERY_RANK[a.status] - DELIVERY_RANK[b.status])
+    judged.sort((a, b) => DELIVERY_RANK[a.status] - DELIVERY_RANK[b.status] || Number(b.in_window) - Number(a.in_window))
     return judged[0]
   }
   const mine = [...byId.values()]
-  const none = { confirmed: false, delivered_at: null, channel: null, fetch_run_id: null }
+  const none = { confirmed: false, in_window: false, delivered_at: null, channel: null, fetch_run_id: null }
   if (mine.length && !mine.some((f) => f.status === 'ok')) {return { ...none, status: 'fetch_failed', detail: 'Every fetch of this briefing failed; no report' }}
   return { ...none, status: 'no_report', detail: mine.length ? 'Fetched, but no delivery report' : 'No fetch and no delivery report' }
 }
 
 /**
- * Matching days in a row, counted back from today (a day not reported yet
- * today is skipped, not counted as a miss). `days`: the latest comparison
- * per Karachi day.
+ * Matching days in a row, counted back from today (today is skipped until
+ * it has a result). A day counts when it passed (checks pass, delivery
+ * confirmed in the window) and is not quiet. A quiet day that passed is
+ * skipped: it neither counts nor breaks the streak. A day that failed, or
+ * has no result, ends it, quiet or not. `days`: one entry per Karachi day
+ * that has a result.
  */
-export function cutoStreak(days: { date: string; pass: boolean }[], today: string): number {
-  const byDate = new Map(days.map((d) => [d.date, d.pass]))
-  let streak = 0
+export function cutoStreak(days: { date: string; pass: boolean; quiet?: boolean }[], today: string): { streak: number; dates: string[]; quiet_skipped: string[] } {
+  const byDate = new Map(days.map((d) => [d.date, d]))
+  const dates: string[] = []
+  const quiet: string[] = []
   let cursor = today
   if (!byDate.has(cursor)) {cursor = shiftDay(cursor, -1)}
-  while (byDate.get(cursor) === true) {
-    streak++
+  for (let guard = 0; guard < 400; guard++) {
+    const d = byDate.get(cursor)
+    if (!d || !d.pass) {break}
+    if (d.quiet) {quiet.push(cursor)}
+    else {dates.push(cursor)}
     cursor = shiftDay(cursor, -1)
   }
-  return streak
+  return { streak: dates.length, dates, quiet_skipped: quiet }
 }
 
 function shiftDay(day: string, n: number): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 }
 
-/** How the API behaves, sent with every briefing so Cuto never guesses. */
+/** How the API behaves, sent with every briefing so Cuto never guesses. The full contract: docs/cuto-schema.md. */
 export const CUTO_DOCS = {
+  contract: 'docs/cuto-schema.md (schema 1.1)',
   auth: 'Authorization: Bearer iak_... (the cuto agent key). Checked on every request: the key, the account (role agent, active) and the scope.',
+  scopes: {
+    'cuto:fetch': 'GET /api/admin/outreach/briefing/cuto',
+    'cuto:report': 'POST /api/admin/outreach/briefing/cuto/report',
+    'runs:write': 'POST /api/admin/outreach/agent-runs, PATCH /api/admin/outreach/agent-runs/<id>, GET /api/admin/outreach/agent-runs/latest, GET /api/admin/outreach/agent-runs/usage (Cuto\'s own runs and cost; fetches and reports are logged by the backend itself)',
+  },
+  display: `Show the top ${CUTO_TOP_N} decisions in detail, in the backend order; every other decision as a count by type with its admin link. The backend owns the ranking: never reorder. A different order goes in the report's optional suggested_reorder, saved for review, never compared.`,
   error_format: '{ "error": "plain message", "code"?: "machine_code", "fields"?: { "field": ["problem"] } }',
   status_codes: {
-    200: 'OK (report: delivery and comparison saved; the latest report of a day counts for the comparison, any confirmed one for delivery)',
+    200: 'OK (report: delivery and comparison saved; a repeat with the same idempotency_key returns the saved result)',
     400: 'Invalid input (see fields)',
-    401: 'Missing, wrong or revoked key, or the agent account is disabled',
-    403: 'The key has no scope for this route',
+    401: 'Wrong key (agent_key_invalid), revoked key (agent_key_revoked) or disabled agent account (agent_inactive)',
+    403: 'The key has no scope for this route (agent_scope)',
     404: 'Unknown run_id (report, code cuto_unknown_run): not a successful fetch of that briefing_date',
-    409: 'Run the migration first (code outreach_needs_migration)',
+    409: 'Run the migration first (code outreach_needs_migration), or the idempotency_key was used for a different report (code cuto_idempotency_conflict)',
     429: `Rate limited: ${CUTO_RATE_LIMIT_PER_HOUR} briefing fetches an hour per key (Retry-After header, seconds)`,
-    500: 'Server error: retry once after a minute; the backend sends the full briefing at 21:15 PKT if no fetch succeeded',
+    500: 'Server error: retry once after a minute. Do not send a report for a failed fetch.',
+    503: 'The key check failed (agent_check_failed, never granted on failure): retry after a minute',
   },
   rate_limit: `${CUTO_RATE_LIMIT_PER_HOUR} GET /briefing/cuto per key per hour; reports have no limit of their own.`,
-  delivery: `POST /briefing/cuto/report is the delivery confirmation: send it after the briefing reached Faizan, with delivered_at and delivery_channel "muse_app". At ${CUTO_DEADLINE_PKT} PKT the backend emails the full briefing unless a report of today's briefing_date links a successful fetch of today's packet, at most ${CUTO_STALE_AFTER_MINUTES} minutes old at delivery, delivered by ${CUTO_DEADLINE_PKT}. A fetch alone never counts. A duplicate briefing is fine; a silent failure is not.`,
+  freshness: `Staleness comes from each source's as_of, never from the fetch time. A source is stale when strictly more than its stale_after_minutes passed since as_of. Only the CRM (${CUTO_CRM_STALE_AFTER_MINUTES} minutes) makes the packet stale; Search Console (${CUTO_GSC_STALE_AFTER_MINUTES / 1440} days, its normal lag) only adds a note and makes the status partial. Set stale_flagged = true exactly when the packet status at delivery is stale, i.e. delivered_at is after freshness.stale_at.`,
+  delivery: `Delivered = posted in Faizan's Muse chat (not opened or read). Fetch at or after ${CUTO_WINDOW.fetch_from} PKT, deliver between ${CUTO_WINDOW.deliver_from} and ${CUTO_WINDOW.deliver_by} PKT, then POST the report at once with delivered_at and delivery_channel "muse_app". At ${CUTO_DEADLINE_PKT} PKT the backend emails the full briefing unless a live report of today's briefing_date links a successful fetch of today's packet, not stale at delivery, delivered by ${CUTO_DEADLINE_PKT}. A fetch alone never counts; a duplicate briefing is fine, a silent failure is not. Delivery outside the window still confirms for the fallback but never makes a matching day.`,
+  failed_fetch: 'If the fetch fails (5xx, timeout, 429 past the deadline), do not send a report: no report is expected. The backend treats the absence of a confirmed report as failure and sends the fallback email at 21:15 PKT.',
+  test_mode: 'GET ?mode=test and report mode "test": logged, compared and returned, but never counted for delivery, the comparison history or the streak.',
   key_expiry: 'Keys do not expire. Rotate every 90 days or at once if exposed: a super admin creates a new cuto key on the Team page, Cuto switches to it, then the old key is revoked. Only the key hash is stored.',
   revocation_test: 'Revoke the key on the Team page, then call GET /api/admin/outreach/briefing/cuto: the answer is 401 on the very next request (no cache). scripts/security-check.mjs checks the boundaries with CUTO_AGENT_KEY.',
-  logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error). Every report is a row with counts.kind briefing_report, the delivery status and the comparison; the 21:15 fallback reads both.',
-  privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null.',
-  times: `Every time is ISO 8601 UTC; briefing_date and the deadline are ${CUTO_TIMEZONE} (UTC+5, no DST).`,
+  logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error, the digest). Every report is a row with counts.kind briefing_report, the delivery status and the comparison; the 21:15 fallback reads both.',
+  privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null. Mailboxes appear by id and label, never by address.',
+  times: `Every timestamp is ISO 8601 UTC; period from / to are ISO dates; briefing_date and the window are ${CUTO_TIMEZONE} (UTC+5, no DST). Money is in major units (550.00 USD).`,
 } as const

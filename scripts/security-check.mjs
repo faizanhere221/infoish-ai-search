@@ -124,8 +124,9 @@ const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
 const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
 const SEO_RESEARCH_AGENT_KEY = getEnv('SEO_RESEARCH_AGENT_KEY')
-// CUTO_AGENT_KEY: Cuto's key (cuto:briefing + runs:write). Read-only checks:
-// a bad date and an invalid report body answer 400 before anything is logged.
+// CUTO_AGENT_KEY: Cuto's key (cuto:fetch + cuto:report + runs:write). Read-only
+// checks: a bad date, a bad mode and an invalid report body answer 400, and a
+// well-formed report for an unknown run_id 404, before anything is logged.
 const CUTO_AGENT_KEY = getEnv('CUTO_AGENT_KEY')
 
 const required = { BRAND_A_TOKEN, CREATOR_A_TOKEN, CREATOR_B_TOKEN, CONVERSATION_ID, PRIVATE_CAMPAIGN_ID }
@@ -1390,9 +1391,25 @@ async function main() {
       const res = await request('/api/admin/outreach/briefing/cuto?date=bad', { headers: keyHeaders(CUTO_AGENT_KEY) })
       return { pass: res.status === 400, detail: `status ${res.status}` }
     })
+    await check('Cuto key: GET /briefing/cuto?mode=bad answers 400, nothing logged', async () => {
+      const res = await request('/api/admin/outreach/briefing/cuto?mode=bad', { headers: keyHeaders(CUTO_AGENT_KEY) })
+      return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
     await check('Cuto key reaches POST /api/admin/outreach/briefing/cuto/report (400 on an invalid body, nothing saved)', async () => {
       const res = await request('/api/admin/outreach/briefing/cuto/report', { method: 'POST', headers: keyHeaders(CUTO_AGENT_KEY), body: '{}' })
       return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
+    await check('Cuto key: a well-formed test report for an unknown run_id answers 404 cuto_unknown_run, nothing saved', async () => {
+      const body = {
+        idempotency_key: `security-check-${Date.now()}`, mode: 'test', run_id: 'no-such-run', briefing_date: '2026-01-01',
+        delivered_at: '2026-01-01T16:00:00Z', delivery_channel: 'muse_app', decisions_top: [], decision_count: 0, others_by_type: {},
+        numbers: {}, deals: [], notable: [], problems: [], stale_flagged: false,
+      }
+      const res = await request('/api/admin/outreach/briefing/cuto/report', {
+        method: 'POST', headers: { ...keyHeaders(CUTO_AGENT_KEY), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      })
+      const json = await res.json().catch(() => ({}))
+      return { pass: res.status === 404 && json.code === 'cuto_unknown_run', detail: `status ${res.status} ${json.code ?? ''}` }
     })
     const refused = [
       ['GET', '/api/admin/outreach/briefing'],

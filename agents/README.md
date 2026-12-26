@@ -36,7 +36,7 @@ Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`
 
 ### Railway
 
-Three services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
+Three services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure,technical}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
 
 | Service | Config file | Start command | Cron (UTC) |
 |---|---|---|---|
@@ -75,7 +75,7 @@ Dry runs that call the model are recorded in agent_runs (`counts.dry_run`), so m
 
 Sections (spec order): Needs you now, Deals, Today's numbers, Notable replies (max 5), Problems, Tomorrow, then month-to-date API cost against the budget. Code writes every number, list and link; Haiku writes only the headline and the notable-reply lines.
 
-Cuto handover: Cuto (agent `cuto`, its own key) fetches its briefing from `/api/admin/outreach/briefing/cuto`, and every fetch is logged. A super admin hands the briefing over on `/admin/outreach/cuto` after 5 matching days in a row; it is never automatic. Before the handover the 21:00 run sends the briefing and the 21:15 run sends it only when 21:00 did not. After it the 21:00 run sends nothing, and the 21:15 run sends the full briefing as a "Fallback briefing" unless Cuto confirmed delivery: its report for today, linked to a good fetch of today's packet, delivered by 21:15. A fetch alone never counts. That fallback stays for good, and alerts never move (`briefing/slot.ts`, tested by `briefing:check`).
+Cuto handover: Cuto (agent `cuto`, its own key) fetches its briefing from `/api/admin/outreach/briefing/cuto`, and every fetch is logged. A super admin hands the briefing over on `/admin/outreach/cuto` after 5 matching days in a row (contract: docs/cuto-schema.md, schema 1.1); it is never automatic. Before the handover the 21:00 run sends the briefing and the 21:15 run sends it only when 21:00 did not. After it the 21:00 run sends nothing, and the 21:15 run sends the full briefing as a "Fallback briefing" unless Cuto confirmed delivery: its live report for today, linked to a good fetch of today's packet, not stale at delivery, delivered by 21:15. A fetch alone never counts. That fallback stays for good, and alerts never move (`briefing/slot.ts`, tested by `briefing:check`).
 
 Alerts: run straight after each Agent 5 run (`npm run outreach; npm run briefing:alerts`). The first run only saves a starting point. One email per sender: `[Infoishai] Brand replied: <name>` or `[Infoishai] Opt-out: <name>`; more than `max_alerts_per_run` senders, or the daily limit near, become one summary email. The sender's own limit is `email.max_emails_per_day` (one slot always kept for the 21:00 briefing). Agent 5 never reads this mailbox (`reserved_mailboxes`). Contract, payment and account-warning alerts wait until the CRM records those events.
 
