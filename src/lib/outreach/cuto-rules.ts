@@ -291,7 +291,7 @@ export const CUTO_DOCS = {
     401: 'Missing, wrong or revoked key, or the agent account is disabled',
     403: 'The key has no scope for this route',
     404: 'Unknown run_id (report, code cuto_unknown_run): not a successful fetch of that briefing_date',
-    409: 'Run the migration first (code outreach_migration_needed)',
+    409: 'Run the migration first (code outreach_needs_migration)',
     429: `Rate limited: ${CUTO_RATE_LIMIT_PER_HOUR} briefing fetches an hour per key (Retry-After header, seconds)`,
     500: 'Server error: retry once after a minute; the backend sends the full briefing at 21:15 PKT if no fetch succeeded',
   },
