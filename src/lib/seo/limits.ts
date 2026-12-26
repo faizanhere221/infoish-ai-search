@@ -52,3 +52,23 @@ export function seedIsStale(activatedAt: string | null | undefined, now: Date = 
   if (!activatedAt) {return true}
   return daysBetween(activatedAt, now) > SEED_STALE_DAYS
 }
+
+/**
+ * The weekly report's two 7-day windows. They end on the last day Search
+ * Console has data for (gsc_daily's newest date), not on today minus a fixed
+ * lag: Search Console runs 2 to 4 days behind, and a window past its last
+ * day counts missing days as 0 clicks. With no data yet, today minus
+ * GSC_LAG_DAYS.
+ */
+export function gscWeekWindows(lastDate: string | null, now: Date = new Date()): {
+  this_week: { from: string; to: string }
+  last_week: { from: string; to: string }
+} {
+  const day = 86_400_000
+  const iso = (t: number) => new Date(t).toISOString().slice(0, 10)
+  const end = lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate) ? Date.parse(`${lastDate}T00:00:00Z`) : Date.parse(`${iso(now.getTime() - GSC_LAG_DAYS * day)}T00:00:00Z`)
+  return {
+    this_week: { from: iso(end - 6 * day), to: iso(end) },
+    last_week: { from: iso(end - 13 * day), to: iso(end - 7 * day) },
+  }
+}

@@ -45,7 +45,13 @@ export interface SeoContext {
   /** From schema 3: signups by first landing page (users table), and kinds scored down by their results. */
   landing_signups: { this_week: LandingSignupRow[]; last_week: LandingSignupRow[]; source: string } | null
   scored_down: { kind: string; reason: string }[]
-  gsc: { last_date: string | null; this_week: GscTotals | null; last_week: GscTotals | null }
+  gsc: {
+    last_date: string | null
+    this_week: GscTotals | null
+    last_week: GscTotals | null
+    /** The two 7-day windows, ending on last_date (gscWeekWindows()). Missing before that change. */
+    windows?: { this_week: { from: string; to: string }; last_week: { from: string; to: string } }
+  }
 }
 
 export interface SeedResponse {

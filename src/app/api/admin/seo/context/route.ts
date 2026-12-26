@@ -15,7 +15,6 @@ export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
 
 const DAY = 86_400_000
-const isoDay = (d: Date) => d.toISOString().slice(0, 10)
 
 async function signups(supabase: ReturnType<typeof createServerSupabase>, from: Date, to: Date) {
   const out: Record<string, number> = {}
@@ -86,11 +85,13 @@ export async function GET(request: NextRequest) {
     }
     const tier1Applied = new Set((recentChanges.data ?? []).filter((c) => c.applied_at >= weekAgo.toISOString()).map((c) => c.proposal_id)).size
     const p7 = proposals7d.data ?? []
+    // Ends on Search Console's last day with data, not today minus 3 (gscWeekWindows()).
+    const gscWindows = limits.gscWeekWindows((gscLast.data?.date as string | undefined) ?? null, now)
     const [thisWeek, lastWeek, gscThis, gscPrev, cost, creators] = await Promise.all([
       signups(supabase, weekAgo, now),
       signups(supabase, new Date(now.getTime() - 14 * DAY), weekAgo),
-      supabase.rpc('seo_gsc_totals', { p_from: isoDay(new Date(now.getTime() - 9 * DAY)), p_to: isoDay(new Date(now.getTime() - 3 * DAY)) }),
-      supabase.rpc('seo_gsc_totals', { p_from: isoDay(new Date(now.getTime() - 16 * DAY)), p_to: isoDay(new Date(now.getTime() - 10 * DAY)) }),
+      supabase.rpc('seo_gsc_totals', { p_from: gscWindows.this_week.from, p_to: gscWindows.this_week.to }),
+      supabase.rpc('seo_gsc_totals', { p_from: gscWindows.last_week.from, p_to: gscWindows.last_week.to }),
       monthToDateCost(supabase, now),
       loadCreatorCounts(supabase),
     ])
@@ -143,7 +144,7 @@ export async function GET(request: NextRequest) {
       signups: { this_week: thisWeek, last_week: lastWeek, source: 'users table (first-party)' },
       landing_signups: measurement ? { this_week: measurement[0], last_week: measurement[1], source: 'users.first_landing_page (first-party, visitors who accepted analytics cookies)' } : null,
       scored_down: measurement ? scoredDownKinds(measurement[2]) : [],
-      gsc: { last_date: gscLast.data?.date ?? null, this_week: gscThis.data, last_week: gscPrev.data },
+      gsc: { last_date: gscLast.data?.date ?? null, this_week: gscThis.data, last_week: gscPrev.data, windows: gscWindows },
     })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/seo/context' })

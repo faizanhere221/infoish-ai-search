@@ -136,6 +136,17 @@ await check('values: override paths are public pages only', () => {
   for (const p of ['/admin/seo', '/api/x', '/dashboard', 'blog/x', '/Blog', '/a//b']) {assert.equal(values.isOverridePath(p), false, p)}
 })
 
+await check('weekly report: the 7-day windows end on Search Console\'s last day with data', () => {
+  assert.deepEqual(limits.gscWeekWindows('2026-12-23', new Date('2026-12-28T01:00:00Z')), {
+    this_week: { from: '2026-12-17', to: '2026-12-23' }, last_week: { from: '2026-12-10', to: '2026-12-16' },
+  })
+  // No data yet: today minus the lag.
+  assert.deepEqual(limits.gscWeekWindows(null, new Date('2026-12-28T01:00:00Z')).this_week, { from: '2026-12-19', to: '2026-12-25' })
+  assert.equal(limits.gscWeekWindows('nope', new Date('2026-12-28T01:00:00Z')).this_week.to, '2026-12-25')
+  // A month boundary.
+  assert.deepEqual(limits.gscWeekWindows('2027-01-02').last_week, { from: '2026-12-20', to: '2026-12-26' })
+})
+
 await check('approval card: every Agent 2 item (report included) gets the SEO layout, outreach replies keep sender / draft', () => {
   const report = { type: 'report', agent: 'seo', payload: { proposal_id: 'p1', tier: 0, kind: 'report', title: 'Weekly SEO report 2026-W53' } }
   assert.equal(rules.isSeoAgentItem(report), true)

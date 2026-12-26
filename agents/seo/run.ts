@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { checkTier1Values, isInternalPath, textProblems } from '../../src/lib/seo/values.ts'
-import { GSC_LAG_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
+import { gscWeekWindows, GSC_LAG_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
 import { GSC_DATA_NOTE, measureVerdict, SMALL_SAMPLE } from '../../src/lib/seo/measure.ts'
 import { AdminApi, ApiError } from '../lib/api.ts'
 import { loadSeoConfig, type SeoConfig } from '../lib/config.ts'
@@ -521,6 +521,8 @@ class Run {
 
   async weeklyReport(candidates: Candidate[]) {
     const g = this.ctx.gsc
+    // Ends on Search Console's last day with data (the API's windows; older API: the same rule here).
+    const win = g.windows ?? gscWeekWindows(g.last_date)
     const tw = g.this_week ?? { clicks: 0, impressions: 0 }
     const lw = g.last_week ?? { clicks: 0, impressions: 0 }
     const s = this.ctx.signups
@@ -551,7 +553,7 @@ class Run {
     const byType = (t: string) => candidates.filter((c) => c.type === t).length
     const seed = this.ctx.seed
     const details = [
-      `Search Console, 7 days to ${isoDay(Date.now() - GSC_LAG_DAYS * DAY)} vs the 7 before: ${tw.clicks} clicks (${pct(tw.clicks, lw.clicks)}), ${tw.impressions} impressions (${pct(tw.impressions, lw.impressions)}).`,
+      `Search Console, ${win.this_week.from} to ${win.this_week.to} vs ${win.last_week.from} to ${win.last_week.to}: ${tw.clicks} clicks (${pct(tw.clicks, lw.clicks)}), ${tw.impressions} impressions (${pct(tw.impressions, lw.impressions)}).`,
       `Data through ${this.ctx.gsc.last_date ?? 'no Search Console data yet'}. ${GSC_DATA_NOTE}`,
       `Signups (our users table): ${s.this_week.brand ?? 0} brands, ${s.this_week.creator ?? 0} creators this week; last week ${s.last_week.brand ?? 0} and ${s.last_week.creator ?? 0}.`,
       ...landingLines(this.ctx),
@@ -575,6 +577,15 @@ class Run {
 
   async monday() {
     await this.ingestGsc()
+    // The weekly totals were read before this run's Search Console pull (a
+    // first run saw an empty table: 0 clicks). Read them again now.
+    if (!this.dry) {
+      try {
+        this.ctx.gsc = (await this.seo.context()).gsc
+      } catch (err) {
+        this.notes.push(`Search Console totals not refreshed after the pull: ${(err as Error).message.slice(0, 120)}`)
+      }
+    }
     await this.ingestGa4()
     await this.measure()
     const { candidates, current } = await this.findCandidates()
