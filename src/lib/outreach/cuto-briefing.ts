@@ -2,7 +2,7 @@ import { createServerSupabase } from '@/lib/db'
 import { loadBriefingFacts, type BriefingFacts } from '@/lib/outreach/briefing'
 import {
   CUTO_DEADLINE_PKT, CUTO_DOCS, CUTO_MAX_DECISIONS, CUTO_SCHEMA_VERSION, CUTO_STALE_AFTER_MINUTES, CUTO_TIMEZONE, CUTO_TOP_N,
-  estMinutes, plannedRuns, priorityScore, safeName, scrubPersonal, type CutoDigest,
+  cutoDelivery, cutoRunRows, estMinutes, plannedRuns, priorityScore, safeName, scrubPersonal, type CutoDelivery, type CutoDigest,
 } from '@/lib/outreach/cuto-rules'
 import { addDays } from '@/lib/outreach/rules'
 import { fetchAllRows } from '@/lib/outreach/server'
@@ -388,40 +388,48 @@ export interface CutoDay {
   fetched_at: string | null
   fetch_ok: boolean | null
   reported_at: string | null
+  delivery: CutoDelivery
+  /** The latest report's five checks passed. */
+  checks_pass: boolean | null
+  /** Counts for the streak: checks passed AND delivery confirmed by 21:15 PKT. */
   pass: boolean | null
   checks: { key: string; ok: boolean; detail: string }[]
 }
 
-/** The last `days` Karachi days: Cuto's fetches and the latest comparison per day. */
+/** The last `days` Karachi days: Cuto's fetches, delivery and the latest comparison per day. */
 export async function loadCutoDays(supabase: Supabase, today: string, days = 14): Promise<CutoDay[]> {
-  const from = new Date(Date.parse(`${addDays(today, -(days - 1))}T00:00:00+05:00`)).toISOString()
+  const from = new Date(Date.parse(`${addDays(today, -(days - 1))}T00:00:00+05:00`) - DAY).toISOString()
   const { data, error } = await supabase.from('agent_runs').select('id, status, started_at, counts')
     .eq('agent', CUTO_AGENT).gte('started_at', from).order('started_at', { ascending: true }).limit(2000)
   if (error) {throw error}
-  const map = new Map<string, CutoDay>()
+  const rows = data ?? []
+  const { fetches, reports } = cutoRunRows(rows)
+  const out: CutoDay[] = []
   for (let i = 0; i < days; i++) {
-    const d = addDays(today, -i)
-    map.set(d, { date: d, fetched_at: null, fetch_ok: null, reported_at: null, pass: null, checks: [] })
+    const date = addDays(today, -i)
+    const mine = fetches.filter((f) => f.briefing_date === date)
+    const good = mine.filter((f) => f.status === 'ok').pop()
+    const lastFetch = good ?? mine[mine.length - 1]
+    // The latest report of the day carries the comparison.
+    const rep = rows.filter((r) => {
+      const c = (r.counts ?? {}) as Record<string, unknown>
+      return c.kind === 'briefing_report' && c.briefing_date === date
+    }).pop()
+    const cmp = ((rep?.counts as Record<string, unknown> | undefined)?.comparison ?? null) as { pass?: boolean; checks?: CutoDay['checks'] } | null
+    const delivery = cutoDelivery(date, fetches, reports)
+    const checksPass = rep ? !!cmp?.pass : null
+    out.push({
+      date,
+      fetched_at: lastFetch?.started_at ?? null,
+      fetch_ok: lastFetch ? lastFetch.status === 'ok' : null,
+      reported_at: (rep?.started_at as string | undefined) ?? null,
+      delivery,
+      checks_pass: checksPass,
+      pass: checksPass === null ? null : checksPass && delivery.confirmed,
+      checks: cmp?.checks ?? [],
+    })
   }
-  for (const r of data ?? []) {
-    const c = (r.counts ?? {}) as Record<string, unknown>
-    const date = typeof c.briefing_date === 'string' ? c.briefing_date : null
-    const day = date ? map.get(date) : undefined
-    if (!day) {continue}
-    if (c.kind === 'briefing_fetch') {
-      // A good fetch wins over a failed one the same day.
-      if (r.status === 'ok' || day.fetch_ok !== true) {
-        day.fetched_at = r.started_at as string
-        day.fetch_ok = r.status === 'ok'
-      }
-    } else if (c.kind === 'briefing_report') {
-      const cmp = (c.comparison ?? {}) as { pass?: boolean; checks?: CutoDay['checks'] }
-      day.reported_at = r.started_at as string
-      day.pass = !!cmp.pass
-      day.checks = cmp.checks ?? []
-    }
-  }
-  return Array.from(map.values())
+  return out
 }
 
 export interface HandoverState { on: boolean; at: string | null; by: string | null }

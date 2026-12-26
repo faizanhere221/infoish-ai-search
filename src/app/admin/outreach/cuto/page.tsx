@@ -11,6 +11,8 @@ interface Day {
   fetched_at: string | null
   fetch_ok: boolean | null
   reported_at: string | null
+  delivery: { status: string; confirmed: boolean; delivered_at: string | null; channel: string | null; detail: string }
+  checks_pass: boolean | null
   pass: boolean | null
   checks: { key: string; ok: boolean; detail: string }[]
 }
@@ -28,6 +30,10 @@ interface StatusResponse {
 
 const CHECK_LABELS: Record<string, string> = {
   accuracy: 'Accuracy', omissions: 'Nothing left out', ranking: 'Ranking', stale_data: 'Stale data', delivery: 'On time',
+}
+
+const DELIVERY_LABELS: Record<string, string> = {
+  confirmed: 'Confirmed', no_report: 'Not confirmed', no_fetch: 'Report without a fetch', fetch_failed: 'Fetch failed', stale: 'Stale packet', late: 'After 21:15',
 }
 
 const pkt = (iso: string | null) => iso
@@ -92,12 +98,13 @@ export default function CutoPage() {
             <div className="space-y-3 text-sm text-slate-300">
               <p>
                 {data.handover.on
-                  ? `Cuto sends the daily briefing since ${data.handover.at?.slice(0, 10) ?? 'a past date'}. The backend sends alerts, and the full briefing by email when Cuto has not fetched it by ${data.deadline_pkt} PKT or its fetch failed.`
-                  : `The backend sends the daily briefing. Cuto takes over after its briefing matches the backend facts ${data.streak_needed} days in a row and a super admin clicks the button below.`}
+                  ? `Cuto sends the daily briefing since ${data.handover.at?.slice(0, 10) ?? 'a past date'}. The backend sends alerts, and the full briefing by email when Cuto has not confirmed delivery by ${data.deadline_pkt} PKT.`
+                  : `The backend sends the daily briefing. Cuto takes over after its briefing matches the backend facts, with delivery confirmed by ${data.deadline_pkt} PKT, ${data.streak_needed} days in a row and a super admin clicks the button below.`}
               </p>
               <p>
                 Streak: <span className="font-semibold text-white">{data.streak}</span> of {data.streak_needed} days.
                 {' '}Today&apos;s fetch: {data.today_fetch?.fetched_at ? `${pkt(data.today_fetch.fetched_at)}${data.today_fetch.fetch_ok ? '' : ' (failed)'}` : 'none yet'}.
+                {' '}Delivery: {data.today_fetch ? (DELIVERY_LABELS[data.today_fetch.delivery.status] ?? data.today_fetch.delivery.status) : 'not confirmed'}.
               </p>
               {me?.is_super_admin && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +131,7 @@ export default function CutoPage() {
                   <tr>
                     <th className="py-2 pr-4">Day</th>
                     <th className="py-2 pr-4">Fetched</th>
-                    <th className="py-2 pr-4">Reported</th>
+                    <th className="py-2 pr-4">Delivery</th>
                     <th className="py-2 pr-4">Result</th>
                     <th className="py-2">Checks</th>
                   </tr>
@@ -134,10 +141,15 @@ export default function CutoPage() {
                     <tr key={d.date}>
                       <td className="py-2 pr-4 whitespace-nowrap">{d.date}</td>
                       <td className="py-2 pr-4 whitespace-nowrap">{d.fetched_at ? `${pkt(d.fetched_at)}${d.fetch_ok ? '' : ' (failed)'}` : 'none'}</td>
-                      <td className="py-2 pr-4 whitespace-nowrap">{pkt(d.reported_at)}</td>
+                      <td className="py-2 pr-4">
+                        <span className={d.delivery.confirmed ? 'text-emerald-400' : 'text-amber-400'}>{DELIVERY_LABELS[d.delivery.status] ?? d.delivery.status}</span>
+                        <span className="block text-xs text-slate-500">{d.delivery.detail}</span>
+                      </td>
                       <td className="py-2 pr-4">
                         {d.pass === null ? <span className="text-slate-500">No report</span>
-                          : d.pass ? <span className="text-emerald-400">Matches</span> : <span className="text-red-400">Does not match</span>}
+                          : d.pass ? <span className="text-emerald-400">Matches</span>
+                            : d.checks_pass ? <span className="text-amber-400">Checks pass, delivery not confirmed</span>
+                              : <span className="text-red-400">Does not match</span>}
                       </td>
                       <td className="py-2">
                         <ul className="space-y-0.5">

@@ -185,6 +185,81 @@ export function compareCutoBriefing(digest: CutoDigest, report: CutoReport, fetc
   return { pass: checks.every((c) => c.ok), checks }
 }
 
+// ── Delivery: the report is Cuto's confirmation that it delivered ─────────────
+
+/** Where Cuto delivers the briefing (POST .../briefing/cuto/report delivery_channel). */
+export const CUTO_DELIVERY_CHANNELS = ['muse_app'] as const
+export type CutoDeliveryChannel = (typeof CUTO_DELIVERY_CHANNELS)[number]
+
+export interface CutoFetchRow { id: string; status: string; started_at: string; briefing_date: string | null }
+export interface CutoReportRow { fetch_run_id: string | null; briefing_date: string | null; delivered_at: string | null; delivery_channel: string | null; reported_at: string }
+
+export type CutoDeliveryStatus = 'confirmed' | 'no_report' | 'no_fetch' | 'fetch_failed' | 'stale' | 'late'
+export interface CutoDelivery {
+  status: CutoDeliveryStatus
+  confirmed: boolean
+  delivered_at: string | null
+  channel: string | null
+  fetch_run_id: string | null
+  detail: string
+}
+
+const DELIVERY_RANK: Record<CutoDeliveryStatus, number> = { confirmed: 0, late: 1, stale: 2, fetch_failed: 3, no_fetch: 4, no_report: 5 }
+
+function judgeReport(date: string, r: CutoReportRow, fetches: Map<string, CutoFetchRow>): CutoDelivery {
+  const base = { delivered_at: r.delivered_at, channel: r.delivery_channel, fetch_run_id: r.fetch_run_id }
+  const f = r.fetch_run_id ? fetches.get(r.fetch_run_id) : undefined
+  if (!f) {return { ...base, status: 'no_fetch', confirmed: false, detail: 'Report not linked to a fetch of this briefing' }}
+  if (f.status !== 'ok') {return { ...base, status: 'fetch_failed', confirmed: false, detail: 'Report linked to a failed fetch' }}
+  if (f.briefing_date !== date || !r.delivered_at) {return { ...base, status: 'stale', confirmed: false, detail: "Report for another day's packet" }}
+  const ageMin = (Date.parse(r.delivered_at) - Date.parse(f.started_at)) / 60_000
+  if (ageMin > CUTO_STALE_AFTER_MINUTES) {return { ...base, status: 'stale', confirmed: false, detail: `Packet was ${Math.round(ageMin)} minutes old at delivery` }}
+  const d = pktMinutes(r.delivered_at)
+  const [hh, mm] = CUTO_DEADLINE_PKT.split(':').map(Number)
+  if (d.day !== date || d.minutes > hh * 60 + mm) {return { ...base, status: 'late', confirmed: false, detail: `Delivered after ${CUTO_DEADLINE_PKT} PKT` }}
+  return { ...base, status: 'confirmed', confirmed: true, detail: `Delivered ${String(Math.floor(d.minutes / 60)).padStart(2, '0')}:${String(d.minutes % 60).padStart(2, '0')} PKT${r.delivery_channel ? ` via ${r.delivery_channel}` : ''}` }
+}
+
+/** Cuto's agent_runs rows split into fetches and delivery reports (counts.kind). */
+export function cutoRunRows(rows: { id: unknown; status: unknown; started_at: unknown; counts: unknown }[]): { fetches: CutoFetchRow[]; reports: CutoReportRow[] } {
+  const fetches: CutoFetchRow[] = []
+  const reports: CutoReportRow[] = []
+  const str = (v: unknown) => (typeof v === 'string' ? v : null)
+  for (const r of rows) {
+    const c = (r.counts ?? {}) as Record<string, unknown>
+    if (c.kind === 'briefing_fetch') {
+      fetches.push({ id: String(r.id), status: String(r.status), started_at: String(r.started_at), briefing_date: str(c.briefing_date) })
+    } else if (c.kind === 'briefing_report') {
+      reports.push({
+        fetch_run_id: str(c.fetch_run_id), briefing_date: str(c.briefing_date), delivered_at: str(c.delivered_at),
+        delivery_channel: str(c.delivery_channel), reported_at: String(r.started_at),
+      })
+    }
+  }
+  return { fetches, reports }
+}
+
+/**
+ * Was today's briefing delivered? Only a report for this briefing_date,
+ * with delivered_at, linked to a successful fetch of this day's packet, at
+ * most 180 minutes old at delivery and delivered by 21:15 PKT, confirms it.
+ * Anything else (no report, a failed fetch, a stale packet, late) means the
+ * backend sends the fallback: a duplicate briefing is fine, a silent
+ * failure is not.
+ */
+export function cutoDelivery(date: string, fetches: CutoFetchRow[], reports: CutoReportRow[]): CutoDelivery {
+  const byId = new Map(fetches.filter((f) => f.briefing_date === date).map((f) => [f.id, f]))
+  const judged = reports.filter((r) => r.briefing_date === date).map((r) => judgeReport(date, r, byId))
+  if (judged.length) {
+    judged.sort((a, b) => DELIVERY_RANK[a.status] - DELIVERY_RANK[b.status])
+    return judged[0]
+  }
+  const mine = [...byId.values()]
+  const none = { confirmed: false, delivered_at: null, channel: null, fetch_run_id: null }
+  if (mine.length && !mine.some((f) => f.status === 'ok')) {return { ...none, status: 'fetch_failed', detail: 'Every fetch of this briefing failed; no report' }}
+  return { ...none, status: 'no_report', detail: mine.length ? 'Fetched, but no delivery report' : 'No fetch and no delivery report' }
+}
+
 /**
  * Matching days in a row, counted back from today (a day not reported yet
  * today is skipped, not counted as a miss). `days`: the latest comparison
@@ -211,19 +286,20 @@ export const CUTO_DOCS = {
   auth: 'Authorization: Bearer iak_... (the cuto agent key). Checked on every request: the key, the account (role agent, active) and the scope.',
   error_format: '{ "error": "plain message", "code"?: "machine_code", "fields"?: { "field": ["problem"] } }',
   status_codes: {
-    200: 'OK (report: comparison saved; a second report for the same day replaces the first)',
+    200: 'OK (report: delivery and comparison saved; the latest report of a day counts for the comparison, any confirmed one for delivery)',
     400: 'Invalid input (see fields)',
     401: 'Missing, wrong or revoked key, or the agent account is disabled',
     403: 'The key has no scope for this route',
-    404: 'Unknown run_id (report)',
+    404: 'Unknown run_id (report, code cuto_unknown_run): not a successful fetch of that briefing_date',
     409: 'Run the migration first (code outreach_migration_needed)',
     429: `Rate limited: ${CUTO_RATE_LIMIT_PER_HOUR} briefing fetches an hour per key (Retry-After header, seconds)`,
     500: 'Server error: retry once after a minute; the backend sends the full briefing at 21:15 PKT if no fetch succeeded',
   },
-  rate_limit: `${CUTO_RATE_LIMIT_PER_HOUR} GET /briefing/cuto per key per hour; reports are not limited beyond one per run_id.`,
+  rate_limit: `${CUTO_RATE_LIMIT_PER_HOUR} GET /briefing/cuto per key per hour; reports have no limit of their own.`,
+  delivery: `POST /briefing/cuto/report is the delivery confirmation: send it after the briefing reached Faizan, with delivered_at and delivery_channel "muse_app". At ${CUTO_DEADLINE_PKT} PKT the backend emails the full briefing unless a report of today's briefing_date links a successful fetch of today's packet, at most ${CUTO_STALE_AFTER_MINUTES} minutes old at delivery, delivered by ${CUTO_DEADLINE_PKT}. A fetch alone never counts. A duplicate briefing is fine; a silent failure is not.`,
   key_expiry: 'Keys do not expire. Rotate every 90 days or at once if exposed: a super admin creates a new cuto key on the Team page, Cuto switches to it, then the old key is revoked. Only the key hash is stored.',
   revocation_test: 'Revoke the key on the Team page, then call GET /api/admin/outreach/briefing/cuto: the answer is 401 on the very next request (no cache). scripts/security-check.mjs checks the boundaries with CUTO_AGENT_KEY.',
-  logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error); the 21:15 fallback reads it. Every report is a row with counts.kind briefing_report and the comparison.',
+  logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error). Every report is a row with counts.kind briefing_report, the delivery status and the comparison; the 21:15 fallback reads both.',
   privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null.',
   times: `Every time is ISO 8601 UTC; briefing_date and the deadline are ${CUTO_TIMEZONE} (UTC+5, no DST).`,
 } as const

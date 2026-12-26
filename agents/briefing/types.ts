@@ -74,6 +74,15 @@ export interface BriefingFacts {
   cuto?: {
     handover_on: boolean
     fetch_today: { at: string; ok: boolean } | null
+    // Confirmed only by Cuto's delivery report linked to a good, fresh fetch of today's packet, by 21:15 PKT.
+    delivery: {
+      status: 'confirmed' | 'no_report' | 'no_fetch' | 'fetch_failed' | 'stale' | 'late'
+      confirmed: boolean
+      delivered_at: string | null
+      channel: string | null
+      fetch_run_id: string | null
+      detail: string
+    }
     briefing_sent_today: boolean
   }
 }

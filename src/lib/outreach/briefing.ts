@@ -7,6 +7,7 @@ import { RETENTION_DUE_SOON_DAYS, YT_FAILING_AFTER_DAYS, ytFailingCutoff } from 
 import { fetchAllRows, loadTeam, postgrestList } from '@/lib/outreach/server'
 import { ytNothingToLookUpBrandIds } from '@/lib/outreach/youtube-server'
 import { captureError } from '@/lib/error-tracking'
+import { cutoDelivery, cutoRunRows, type CutoDelivery } from '@/lib/outreach/cuto-rules'
 import { daysBetween, seedIsStale } from '@/lib/seo/limits'
 import { seoSchemaVersion } from '@/lib/seo/server'
 
@@ -107,6 +108,7 @@ export interface BriefingFacts {
 export interface CutoFacts {
   handover_on: boolean // a super admin handed the daily briefing to Cuto
   fetch_today: { at: string; ok: boolean } | null // Cuto's fetch of this day's briefing (a good one wins)
+  delivery: CutoDelivery // confirmed only by a report linked to a good, fresh fetch, by 21:15 PKT (cutoDelivery())
   briefing_sent_today: boolean // the Railway briefing already emailed a full briefing this day
 }
 
@@ -399,30 +401,32 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   }
 }
 
-// Cuto's fetch of this day's briefing (agent_runs, counts.kind briefing_fetch)
-// and the handover switch: the Railway briefing's 21:15 fallback reads them.
+// Cuto's fetches and delivery reports of this day's briefing (agent_runs,
+// counts.kind briefing_fetch / briefing_report) and the handover switch: the
+// Railway briefing's 21:15 fallback sends unless delivery is confirmed.
 // Never breaks the briefing: on any error it is left out, and the runner then
 // sends the full briefing as before the handover.
 async function loadCutoFacts(supabase: Supabase, date: string): Promise<CutoFacts | undefined> {
   try {
     const from = karachiDayStart(date).toISOString()
     const to = karachiDayStart(addDays(date, 1)).toISOString()
-    const [handover, fetches, sent] = await Promise.all([
+    const [handover, cutoRuns, sent] = await Promise.all([
       supabase.from('outreach_settings').select('value').eq('key', 'briefing_handover').maybeSingle(),
-      supabase.from('agent_runs').select('status, started_at').eq('agent', 'cuto').eq('counts->>kind', 'briefing_fetch')
-        .eq('counts->>briefing_date', date).order('started_at', { ascending: false }).limit(50),
+      // Fetches and delivery reports of this briefing_date.
+      supabase.from('agent_runs').select('id, status, started_at, counts').eq('agent', 'cuto').in('counts->>kind', ['briefing_fetch', 'briefing_report'])
+        .eq('counts->>briefing_date', date).order('started_at', { ascending: false }).limit(200),
       supabase.from('agent_runs').select('counts').eq('agent', 'briefing').eq('counts->>mode', 'briefing')
         .gte('started_at', from).lt('started_at', to).limit(100),
     ])
     if (handover.error) {throw handover.error}
-    if (fetches.error) {throw fetches.error}
+    if (cutoRuns.error) {throw cutoRuns.error}
     if (sent.error) {throw sent.error}
-    const rows = fetches.data ?? []
-    const ok = rows.find((r) => r.status === 'ok')
-    const last = ok ?? rows[0]
+    const { fetches, reports } = cutoRunRows(cutoRuns.data ?? [])
+    const last = fetches.find((r) => r.status === 'ok') ?? fetches[0]
     return {
       handover_on: (handover.data?.value as { on?: unknown } | null)?.on === true,
-      fetch_today: last ? { at: last.started_at as string, ok: last.status === 'ok' } : null,
+      fetch_today: last ? { at: last.started_at, ok: last.status === 'ok' } : null,
+      delivery: cutoDelivery(date, fetches, reports),
       briefing_sent_today: (sent.data ?? []).some((r) => (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0) > 0),
     }
   } catch (err) {

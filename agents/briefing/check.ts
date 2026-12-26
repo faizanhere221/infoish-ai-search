@@ -193,27 +193,40 @@ check('slot: 21:00 main run, 21:15 check from the clock', () => {
   assert.equal(slotFromClock(new Date('2026-12-12T09:20:00Z')), 'main')
 })
 
+// delivery as /briefing computes it (cutoDelivery() in src/lib/outreach/cuto-rules.ts, tested by test:outreach)
+const delivery = (status: 'confirmed' | 'no_report' | 'no_fetch' | 'fetch_failed' | 'stale' | 'late') => ({
+  status, confirmed: status === 'confirmed', delivered_at: status === 'confirmed' ? '2026-12-12T16:02:00Z' : null,
+  channel: status === 'confirmed' ? 'muse_app' : null, fetch_run_id: null, detail: status,
+})
+const fetchOk = { at: '2026-12-12T16:01:00Z', ok: true }
+
 check('slot: before the handover 21:00 sends, 21:15 only retries a missed send', () => {
-  const off = { handover_on: false, fetch_today: null, briefing_sent_today: false }
+  const off = { handover_on: false, fetch_today: null, delivery: delivery('no_report'), briefing_sent_today: false }
   assert.deepEqual(decideBriefing('main', off), { send: true, fallback: false, reason: 'Daily briefing' })
   assert.equal(decideBriefing('main', undefined).send, true)
   assert.equal(decideBriefing('fallback', off).send, true)
   assert.equal(decideBriefing('fallback', off).fallback, false)
   assert.equal(decideBriefing('fallback', { ...off, briefing_sent_today: true }).send, false)
-  assert.equal(decideBriefing('fallback', undefined).send, false)
 })
 
-check('slot: after the handover 21:00 is silent, 21:15 sends the fallback unless Cuto fetched', () => {
-  const on = { handover_on: true, fetch_today: null, briefing_sent_today: false }
+check('slot: after the handover 21:00 is silent, 21:15 sends the fallback unless delivery is confirmed', () => {
+  const on = { handover_on: true, fetch_today: fetchOk, delivery: delivery('no_report'), briefing_sent_today: false }
   assert.equal(decideBriefing('main', on).send, false)
-  const missed = decideBriefing('fallback', on)
-  assert.ok(missed.send && missed.fallback && missed.reason.includes('not fetched'))
-  const failed = decideBriefing('fallback', { ...on, fetch_today: { at: '2026-12-12T15:50:00Z', ok: false } })
-  assert.ok(failed.send && failed.fallback && failed.reason.includes('failed'))
-  assert.equal(decideBriefing('fallback', { ...on, fetch_today: { at: '2026-12-12T15:50:00Z', ok: true } }).send, false)
+  // Fetch ok + no report: the fallback sends (a fetch at 21:02 followed by a failed delivery).
+  const noReport = decideBriefing('fallback', on)
+  assert.ok(noReport.send && noReport.fallback, noReport.reason)
+  // Fetch ok + report linked to it: no fallback.
+  assert.equal(decideBriefing('fallback', { ...on, delivery: delivery('confirmed') }).send, false)
+  // Report without a fetch, a failed fetch, a stale packet, a late delivery: the fallback sends.
+  for (const st of ['no_fetch', 'fetch_failed', 'stale', 'late'] as const) {
+    const d = decideBriefing('fallback', { ...on, fetch_today: st === 'no_fetch' ? null : on.fetch_today, delivery: delivery(st) })
+    assert.ok(d.send && d.fallback && d.reason.includes(st), st)
+  }
+  // Facts not readable: send rather than stay silent.
+  assert.ok(decideBriefing('fallback', undefined).send)
   assert.equal(decideBriefing('fallback', { ...on, briefing_sent_today: true }).send, false)
   assert.equal(fallbackSubject('[Infoishai] Briefing 12 Dec: 2 replies'), '[Infoishai] Fallback briefing 12 Dec: 2 replies')
-  assert.ok(!/[\u2014\u2013]/.test(missed.reason))
+  assert.ok(!/[\u2014\u2013]/.test(noReport.reason))
 })
 
 console.log(`\n${passed} passed`)

@@ -3516,6 +3516,38 @@ async function cutoChecks() {
     assert.ok(c.compareCutoBriefing(digest, { ...good, stale_flagged: true }, old).pass)
   })
 
+  await check('cuto delivery: the 21:15 fallback keys on the delivery report, never on the fetch', () => {
+    const day = '2026-12-12'
+    const okFetch = { id: 'f1', status: 'ok', started_at: '2026-12-12T16:02:00Z', briefing_date: day }
+    const report = (o = {}) => ({ fetch_run_id: 'f1', briefing_date: day, delivered_at: '2026-12-12T16:05:00Z', delivery_channel: 'muse_app', reported_at: '2026-12-12T16:05:10Z', ...o })
+    // Fetch ok + no report: not confirmed, the fallback sends.
+    const noReport = c.cutoDelivery(day, [okFetch], [])
+    assert.equal(noReport.status, 'no_report'); assert.equal(noReport.confirmed, false)
+    // Fetch ok + report: confirmed, no fallback.
+    const ok = c.cutoDelivery(day, [okFetch], [report()])
+    assert.equal(ok.status, 'confirmed'); assert.ok(ok.confirmed && ok.channel === 'muse_app', ok.detail)
+    // Report without a fetch: not confirmed.
+    assert.equal(c.cutoDelivery(day, [], [report()]).status, 'no_fetch')
+    assert.equal(c.cutoDelivery(day, [okFetch], [report({ fetch_run_id: 'other' })]).status, 'no_fetch')
+    // A report for yesterday's packet, a failed fetch, a stale packet, after 21:15.
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, briefing_date: '2026-12-11' }], [report()]).status, 'no_fetch')
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, status: 'error' }], [report()]).status, 'fetch_failed')
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, status: 'error' }], []).status, 'fetch_failed')
+    assert.equal(c.cutoDelivery(day, [{ ...okFetch, started_at: '2026-12-12T11:00:00Z' }], [report()]).status, 'stale')
+    assert.equal(c.cutoDelivery(day, [okFetch], [report({ delivered_at: '2026-12-12T16:16:00Z' })]).status, 'late')
+    assert.equal(c.cutoDelivery(day, [], []).status, 'no_report')
+    // One good report wins over a bad one the same day.
+    assert.ok(c.cutoDelivery(day, [okFetch], [report({ fetch_run_id: 'x' }), report()]).confirmed)
+    assert.deepEqual([...c.CUTO_DELIVERY_CHANNELS], ['muse_app'])
+    const split = c.cutoRunRows([
+      { id: 'f1', status: 'ok', started_at: okFetch.started_at, counts: { kind: 'briefing_fetch', briefing_date: day } },
+      { id: 'r1', status: 'ok', started_at: '2026-12-12T16:05:10Z', counts: { kind: 'briefing_report', briefing_date: day, fetch_run_id: 'f1', delivered_at: '2026-12-12T16:05:00Z', delivery_channel: 'muse_app' } },
+      { id: 'x', status: 'ok', started_at: okFetch.started_at, counts: { mode: 'other' } },
+    ])
+    assert.equal(split.fetches.length, 1); assert.equal(split.reports.length, 1)
+    assert.ok(c.cutoDelivery(day, split.fetches, split.reports).confirmed)
+  })
+
   await check('cuto streak: matching days in a row, today skipped until reported, a miss resets it', () => {
     const days = (list) => list.map(([date, pass]) => ({ date, pass }))
     assert.equal(c.cutoStreak(days([['2026-12-11', true], ['2026-12-10', true], ['2026-12-09', true]]), '2026-12-12'), 3)
