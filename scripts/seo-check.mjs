@@ -277,6 +277,20 @@ await check('measurement: first landing page paths and the v4.1 verdicts', async
   assert.equal(m.measureDueAfterDays(2), 59)
 })
 
+await check('shadow page: refusals from recent runs, with the check that refused each', async () => {
+  const sh = await import(tsUrl('src/lib/seo/shadow.ts'))
+  const rows = sh.refusalRows([
+    { id: 'r3', started_at: '2026-12-29T01:00:00Z', counts: { mode: 'collect', refused: 1, refusals: [{ stage: 'tier1_values', check: 'checkTier1Values', tier: 1, kind: 'title', path: '/pricing', title: 'New title', reason: 'title over 60 characters' }] } },
+    { id: 'r2', started_at: '2026-12-28T01:00:00Z', counts: { mode: 'measure', refused: 1 } },
+    { id: 'r1', started_at: '2026-12-27T01:00:00Z', counts: { mode: 'measure', refused: 2, dry_run: true } },
+    { id: 'r0', started_at: '2026-12-26T01:00:00Z', counts: { mode: 'plan', refused: 0, refusals: [] } },
+  ])
+  assert.equal(rows.length, 2)
+  assert.deepEqual([rows[0].run_id, rows[0].stage, rows[0].check, rows[0].path], ['r3', 'tier1_values', 'checkTier1Values', '/pricing'])
+  assert.deepEqual([rows[1].run_id, rows[1].stage, rows[1].check], ['r2', 'unknown', 'not recorded'])
+  assert.match(rows[1].reason, /weekly report/)
+})
+
 await check('shadow mode: the go-live gate (1 week, Monday + Thursday run, 5 scored, 80% good, no pricing / invented fact, rollback test)', async () => {
   const sh = await import(tsUrl('src/lib/seo/shadow.ts'))
   const now = new Date('2027-01-10T12:00:00Z')

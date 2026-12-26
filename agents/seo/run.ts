@@ -66,8 +66,25 @@ function landingLines(ctx: SeoContext): string[] {
 }
 const INGEST_CHUNK = 5000
 
+/**
+ * One refused or dropped item, kept in counts.refusals so /admin/seo/shadow
+ * shows what was refused and by which check. stage: who refused it (the
+ * runner's own check, or the API); check: the rule or the API's error code.
+ */
+export interface Refusal {
+  stage: 'scored_down' | 'tier1_values' | 'batch_result' | 'brief_check' | 'api'
+  check: string
+  tier: number | null
+  kind: string
+  path: string | null
+  title: string | null
+  reason: string
+}
+const MAX_REFUSALS_LOGGED = 50
+
 interface Counts extends Record<string, unknown> {
-  mode: Mode
+  /** collect: --collect, posting a pending batch only (never a Monday / Thursday run for the shadow gate). */
+  mode: Mode | 'collect'
   budget_usd: number
   seo_budget_usd: number
   gsc_days: number
@@ -79,6 +96,7 @@ interface Counts extends Record<string, unknown> {
   proposals: number
   shadow: number
   refused: number
+  refusals: Refusal[]
   briefs: number
   measured: number
   competitors_checked: number
@@ -108,7 +126,7 @@ class Run {
   runId: string | null = null
 
   constructor(
-    readonly mode: Mode,
+    readonly mode: Mode | 'collect',
     readonly dry: boolean,
     readonly cfg: SeoConfig,
     readonly api: AdminApi,
@@ -121,7 +139,7 @@ class Run {
     this.cursor = { ...cursor }
     this.counts = {
       mode, budget_usd: cfg.budget.shared_monthly_usd, seo_budget_usd: cfg.budget.own_monthly_usd,
-      gsc_days: 0, gsc_rows: 0, ga4_days: 0, ga4_rows: 0, ga4_user_type_missing: false, candidates: 0, proposals: 0, shadow: 0, refused: 0,
+      gsc_days: 0, gsc_rows: 0, ga4_days: 0, ga4_rows: 0, ga4_user_type_missing: false, candidates: 0, proposals: 0, shadow: 0, refused: 0, refusals: [],
       briefs: 0, measured: 0, competitors_checked: 0, competitor_errors: 0, web_searches: 0, google_requests: 0, learnings: 0,
       skipped_budget: null, batch: null,
     }
@@ -148,12 +166,22 @@ class Run {
     return true
   }
 
+  /** Counts a refused or dropped item, keeps why (counts.refusals) and adds the report note. */
+  refuse(r: Refusal, note: string) {
+    this.counts.refused++
+    if (this.counts.refusals.length < MAX_REFUSALS_LOGGED) {
+      this.counts.refusals.push({ ...r, path: r.path ? r.path.slice(0, 300) : null, title: r.title ? r.title.slice(0, 300) : null, reason: r.reason.slice(0, 500) })
+    }
+    this.notes.push(note)
+    this.log(`  refused [${r.stage}: ${r.check}] ${r.kind} ${r.path ?? r.title ?? ''}: ${r.reason}`)
+  }
+
   async propose(p: ProposalInput): Promise<boolean> {
     // A kind scored down by its results waits for your review (scoredDownKinds()).
     const down = (this.ctx.scored_down ?? []).find((k) => k.kind === p.kind)
     if (down && p.tier >= 1 && p.tier <= 2) {
-      this.counts.refused++
-      this.notes.push(`Not proposed: ${p.kind} ${p.path ?? p.title} (kind scored down: ${down.reason})`)
+      this.refuse({ stage: 'scored_down', check: 'scored_down_kind', tier: p.tier, kind: p.kind, path: p.path ?? null, title: p.title, reason: down.reason },
+        `Not proposed: ${p.kind} ${p.path ?? p.title} (kind scored down: ${down.reason})`)
       return false
     }
     if (this.dry) {
@@ -167,9 +195,8 @@ class Run {
       this.log(`  ${r.duplicate ? 'already proposed' : r.shadow ? 'shadow' : 'proposed'}: tier ${p.tier} ${p.kind} ${p.path ?? ''} ${p.title}`)
       return true
     }
-    this.counts.refused++
-    this.notes.push(`Refused by the API (${r.code ?? r.status}): ${p.kind} ${p.path ?? p.title}: ${r.error}`)
-    this.log(`  refused (${r.code ?? r.status}): ${p.kind} ${p.path ?? ''}: ${r.error}`)
+    this.refuse({ stage: 'api', check: r.code ?? `http_${r.status}`, tier: p.tier, kind: p.kind, path: p.path ?? null, title: p.title, reason: r.error ?? 'refused' },
+      `Refused by the API (${r.code ?? r.status}): ${p.kind} ${p.path ?? p.title}: ${r.error}`)
     return false
   }
 
@@ -324,6 +351,12 @@ class Run {
     const tier1Slots = Math.max(0, TIER1_PER_WEEK - this.ctx.used.tier1_proposed_7d)
     const cooldown = new Set(this.ctx.cooldown.map((c) => c.path))
     if (!candidates.length) {return}
+    // One batch at a time: a new one would replace the running one in the
+    // cursor and its proposals would be lost.
+    if (this.cursor.pending_batch) {
+      this.notes.push(`Batch ${this.cursor.pending_batch.id} still running: no new proposals this run (npm run seo:collect posts it).`)
+      return
+    }
     if (!this.canSpend()) {
       this.log(`Triage skipped: ${this.counts.skipped_budget ?? 'no model (dry run)'}`)
       return
@@ -417,20 +450,26 @@ class Run {
     await this.postBatch(id, metas)
   }
 
-  async collectPendingBatch() {
+  /** Posts a Batch API job an earlier run left running (cursor.pending_batch). Returns what happened. */
+  async collectPendingBatch(waitMs = 60_000): Promise<'none' | 'posted' | 'running' | 'dropped'> {
     const pb = this.cursor.pending_batch
-    if (!pb || this.dry || !this.model) {return}
-    const ended = await this.model.waitBatch(pb.id, 60_000)
+    if (!pb || this.dry || !this.model) {return 'none'}
+    this.log(`Pending batch ${pb.id} from ${pb.created_at}: ${pb.requests.length} request(s)`)
+    const ended = await this.model.waitBatch(pb.id, waitMs)
     if (!ended) {
       // Batches end within 24 hours; older than that means it is gone.
       if (Date.now() - Date.parse(pb.created_at) > 30 * 3_600_000) {
         this.notes.push(`Batch ${pb.id} never finished; dropped.`)
         this.cursor.pending_batch = null
+        return 'dropped'
       }
-      return
+      this.log(`  still running: the next run collects it`)
+      return 'running'
     }
     await this.postBatch(pb.id, pb.requests as unknown as PendingMeta[])
     this.cursor.pending_batch = null
+    this.counts.batch_collected = pb.id
+    return 'posted'
   }
 
   async postBatch(id: string, metas: PendingMeta[]) {
@@ -439,7 +478,9 @@ class Run {
     for (const m of metas) {
       const r = results.get(m.custom_id)
       if (!r || !r.ok) {
-        this.notes.push(`No proposal for ${m.path} (${m.kind}): ${r && !r.ok ? r.error : 'missing result'}`)
+        const reason = r && !r.ok ? r.error : 'missing result'
+        this.refuse({ stage: 'batch_result', check: 'batch_result', tier: m.kind === 'refresh' ? 2 : 1, kind: m.kind, path: m.path, title: null, reason },
+          `No proposal for ${m.path} (${m.kind}): ${reason}`)
         continue
       }
       await this.postProposal(m, r.value)
@@ -466,8 +507,8 @@ class Run {
       out = fixed
     }
     if (!check.ok) {
-      this.counts.refused++
-      this.notes.push(`Dropped ${m.kind} for ${m.path}: ${check.error}`)
+      this.refuse({ stage: 'tier1_values', check: 'checkTier1Values', tier: 1, kind: m.kind, path: m.path, title: clip(out.card_title, 300), reason: check.error },
+        `Dropped ${m.kind} for ${m.path}: ${check.error}`)
       return
     }
     await this.propose({
@@ -675,8 +716,10 @@ class Run {
       const s = slug(b.slug)
       const problems = textProblems(b.title, { pricingAllowed: true })
       if (!s || known.has(`/blog/${s}`) || problems.length || b.outline.length < 3) {
-        this.counts.refused++
-        this.notes.push(`Dropped brief "${b.title}": ${problems.join('; ') || (b.outline.length < 3 ? 'outline under 3 sections' : 'slug exists')}`)
+        const why = problems.join('; ') || (!s ? 'no usable slug' : b.outline.length < 3 ? 'outline under 3 sections' : 'slug exists')
+        const checkName = problems.length ? 'textProblems' : !s ? 'slug_empty' : b.outline.length < 3 ? 'outline_min_3' : 'slug_exists'
+        this.refuse({ stage: 'brief_check', check: checkName, tier: null, kind: 'brief', path: s ? `/blog/${s}` : null, title: b.title, reason: why },
+          `Dropped brief "${b.title}": ${why}`)
         continue
       }
       const r = await this.seo.brief({
@@ -693,8 +736,8 @@ class Run {
         if (!r.duplicate) {this.counts.briefs++}
         this.log(`  brief: /blog/${s}`)
       } else {
-        this.counts.refused++
-        this.notes.push(`Brief /blog/${s} refused: ${r.error}`)
+        this.refuse({ stage: 'api', check: r.code ?? `http_${r.status}`, tier: null, kind: 'brief', path: `/blog/${s}`, title: b.title, reason: r.error ?? 'refused' },
+          `Brief /blog/${s} refused: ${r.error}`)
       }
     }
 
@@ -770,7 +813,10 @@ async function main() {
     await technicalOnly(cfg, dry)
     return
   }
-  const mode = pickMode(new Date(), { measure: args.has('--measure'), plan: args.has('--plan') })
+  // --collect: post a Batch API job an earlier run left running, now, not at
+  // the next Monday / Thursday run. Waits up to --wait=<minutes> (default 10).
+  const collect = args.has('--collect')
+  const mode = collect ? 'collect' : pickMode(new Date(), { measure: args.has('--measure'), plan: args.has('--plan') })
   if (!mode) {
     console.log('No SEO run today (Monday = measure, Thursday = plan). Use --measure or --plan to run now.')
     return
@@ -790,6 +836,10 @@ async function main() {
 
   const latest = dry ? { run: null } : await api.latestRun()
   const cursor = (latest.run?.cursor ?? {}) as SeoCursor
+  if (collect && !cursor.pending_batch) {
+    console.log(dry ? 'Collect needs a real run (no --dry-run): the pending batch is read from the last run.' : 'No pending batch: nothing to collect.')
+    return
+  }
   const run = new Run(mode, dry, cfg, api, seo, google, model, ctx, cursor)
   console.log(`SEO ${mode}${dry ? ' (dry run: no writes, no model calls)' : ''}; seed v${seed.seed.version}${seed.seed.stale ? ' (research due)' : ''}`)
 
@@ -799,10 +849,16 @@ async function main() {
   }
   let error: string | null = null
   try {
-    await run.learn()
-    await run.collectPendingBatch()
-    if (mode === 'measure') {await run.monday()}
-    else {await run.thursday()}
+    if (mode === 'collect') {
+      const minutes = Math.min(60, Math.max(1, Number([...args].find((a) => a.startsWith('--wait='))?.slice(7)) || 10))
+      const outcome = await run.collectPendingBatch(minutes * 60_000)
+      console.log(`Collect: ${outcome}${outcome === 'running' ? `, still running after ${minutes} min; run --collect again later` : ''}`)
+    } else {
+      await run.learn()
+      await run.collectPendingBatch()
+      if (mode === 'measure') {await run.monday()}
+      else {await run.thursday()}
+    }
   } catch (err) {
     error = (err as Error).message.slice(0, 1000)
     console.error(`Run failed: ${error}`)

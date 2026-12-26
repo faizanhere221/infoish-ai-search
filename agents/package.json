@@ -18,7 +18,8 @@
     "briefing:check": "tsx briefing/check.ts",
     "seo": "tsx seo/run.ts",
     "seo:dry": "tsx seo/run.ts --dry-run",
-    "seo:check": "tsx seo/check.ts"
+    "seo:check": "tsx seo/check.ts",
+    "seo:collect": "tsx seo/run.ts --collect"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

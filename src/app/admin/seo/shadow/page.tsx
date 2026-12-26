@@ -6,7 +6,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useAdminSession } from '@/components/admin/AdminSession'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
-import { SHADOW_FLAG_LABELS, SHADOW_FLAGS, type ShadowFlag } from '@/lib/seo/shadow'
+import { SHADOW_FLAG_LABELS, SHADOW_FLAGS, type RefusalRow, type ShadowFlag } from '@/lib/seo/shadow'
 
 interface Proposal {
   id: string
@@ -36,7 +36,18 @@ interface ShadowState {
   unscored_total: number
   scored: Proposal[]
   briefs: Brief[]
+  refusals?: RefusalRow[]
+  pending_batch?: { id: string; created_at: string | null } | null
   can_switch: boolean
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  api: 'API',
+  tier1_values: 'Tier 1 value check',
+  batch_result: 'Batch result',
+  brief_check: 'Brief check',
+  scored_down: 'Kind scored down',
+  unknown: 'Not recorded',
 }
 
 function show(v: unknown): string {
@@ -213,6 +224,38 @@ export default function SeoShadowPage() {
               </li>
             ))}
           </ul>
+        </Card>
+      )}
+
+      {state?.pending_batch && (
+        <Card title="Batch waiting to be collected">
+          <p className="text-sm text-slate-300">
+            Batch <span className="font-mono text-xs">{state.pending_batch.id}</span>
+            {state.pending_batch.created_at ? `, started ${new Date(state.pending_batch.created_at).toLocaleString()}` : ''}.
+            The next Agent 2 run posts its proposals here (shadow mode). To post them now: <span className="font-mono text-xs">cd agents &amp;&amp; npm run seo:collect</span>.
+          </p>
+        </Card>
+      )}
+
+      {state?.refusals && state.refusals.length > 0 && (
+        <Card title={`Refused or dropped (${state.refusals.length} in the last 10 runs)`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="text-left text-slate-500">
+                <tr><th className="py-1 pr-3">Run</th><th className="py-1 pr-3">Item</th><th className="py-1 pr-3">Refused by</th><th className="py-1">Reason</th></tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {state.refusals.map((r, i) => (
+                  <tr key={`${r.run_id}-${i}`} className="align-top">
+                    <td className="py-1 pr-3 text-slate-400">{new Date(r.started_at).toLocaleString()}{r.mode ? ` · ${r.mode}` : ''}</td>
+                    <td className="py-1 pr-3 text-slate-300">{r.tier !== null ? `Tier ${r.tier} ` : ''}{r.kind}{r.path ? ` ${r.path}` : ''}{r.title ? <span className="block text-slate-500">{r.title}</span> : null}</td>
+                    <td className="py-1 pr-3 text-amber-300">{STAGE_LABELS[r.stage] ?? r.stage}<span className="block font-mono text-slate-500">{r.check}</span></td>
+                    <td className="py-1 text-slate-300">{r.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
       )}
 

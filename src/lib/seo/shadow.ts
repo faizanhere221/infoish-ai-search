@@ -103,3 +103,57 @@ export function expiresAt(from: Date, days: number): string {
 export function parseSeoMode(value: unknown): SeoMode {
   return value === 'live' ? 'live' : 'shadow'
 }
+
+// ─── Refusals (/admin/seo/shadow) ───────────────────────────────────────────
+
+/** One refused or dropped item from Agent 2's runs (agent_runs.counts.refusals). */
+export interface RefusalRow {
+  run_id: string
+  started_at: string
+  mode: string | null
+  stage: string
+  check: string
+  tier: number | null
+  kind: string
+  path: string | null
+  title: string | null
+  reason: string
+}
+
+export const REFUSAL_RUNS = 10
+
+/**
+ * Flattens the refusals of recent runs, newest run first. A run that refused
+ * items before refusal logging existed (counts.refused but no
+ * counts.refusals) gets one row saying where the reasons are.
+ */
+export function refusalRows(runs: { id: string; started_at: string; counts: Record<string, unknown> | null }[]): RefusalRow[] {
+  const out: RefusalRow[] = []
+  for (const r of runs) {
+    const c = r.counts ?? {}
+    if (c.dry_run) {continue}
+    const mode = typeof c.mode === 'string' ? c.mode : null
+    const list = Array.isArray(c.refusals) ? (c.refusals as Record<string, unknown>[]) : null
+    if (list) {
+      for (const x of list) {
+        out.push({
+          run_id: r.id, started_at: r.started_at, mode,
+          stage: String(x.stage ?? 'unknown'), check: String(x.check ?? 'unknown'),
+          tier: typeof x.tier === 'number' ? x.tier : null, kind: String(x.kind ?? ''),
+          path: typeof x.path === 'string' ? x.path : null, title: typeof x.title === 'string' ? x.title : null,
+          reason: String(x.reason ?? ''),
+        })
+      }
+      continue
+    }
+    const n = Number(c.refused) || 0
+    if (n > 0) {
+      out.push({
+        run_id: r.id, started_at: r.started_at, mode, stage: 'unknown', check: 'not recorded', tier: null, kind: '',
+        path: null, title: null,
+        reason: `${n} item(s) refused before reasons were logged: see the Notes at the end of that run's weekly report (SEO approvals) or the Railway log lines starting "refused".`,
+      })
+    }
+  }
+  return out
+}
