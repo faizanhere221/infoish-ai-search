@@ -131,3 +131,23 @@ No agent key reaches `/seeds` (the admin paste page, kept as the manual fallback
 Approvals: approving a Tier 1 `seo_proposal` applies it (`seo_apply_change()`, then the page refreshes); an admin may edit only `after` first. Approving a `brief` makes it readable by the writer. A `rule_change` with `payload.seed_id` activates that research seed, pasted or proposed by key (`payload.source` paste / agent). Every other SEO item is a note for a person: approving it changes nothing on the site.
 
 Statuses: `seo_proposals` pending / approved / rejected / applied / rolled_back / done; `seo_briefs` proposed → approved → drafting (sent back) → drafted → published, or rejected; `blog_posts` pending_review → published, or archived.
+
+### v4.1 names (docs/infoishai-agent-system-hybrid-v4-1-amendment.md)
+
+The amendment names records and approval types that already exist under other names. The names below are the ones in the database and the API; nothing is duplicated.
+
+| v4.1 name | Built as |
+|---|---|
+| `seo_proposals` (page_url, query_cluster, created_by_run_id) | `seo_proposals` (`path`, `query`, `run_id`) |
+| `seo_briefs` statuses draft / pending_approval / approved / claimed / draft_saved / pending_review / published | `seo_briefs` `proposed` (= pending_approval) / `approved` / `drafting` (= claimed, or sent back) / `drafted` (= draft_saved and pending_review) / `published` / `rejected` |
+| `seo_seed_versions` | `seo_seeds` (markdown `content`, one `active`) |
+| `seo_applied_changes` (before_value, after_value, rollback_value) | `seo_changes_log` (`old_value` = before and rollback value, `new_value`, `code_value`) |
+| `seo_measurements` | `seo_changes_log.measure` and `outcome` |
+| `seo_page_locks` | No table: the lock is the latest `seo_changes_log.applied_at` for the path + 28 days, checked by the proposals route and again by `seo_apply_change()`; a rollback keeps it |
+| Approval `seo_tier1_change` | `seo_proposal` with tier 1 (`kind` title / description / faq / internal_links) |
+| Approval `seo_page_candidate` | `seo_proposal` with `kind: page` |
+| Approval `seo_technical_issue` | `seo_proposal` with tier 2 / 3 (`schema`, `broken_link`, `tier3`) or `task` |
+| Approval `seo_brief` | `brief` |
+| Approval `seo_seed` | `rule_change` with `payload.seed_id` |
+| Approval `seo_blog_draft` | No approval item: drafts wait on `/admin/seo/drafts` (publish super admin only) |
+| `directory_submission` | `task` (Tier 4) |
