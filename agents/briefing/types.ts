@@ -61,6 +61,15 @@ export interface BriefingFacts {
     carry_over?: boolean
     deleted_backlog?: { waiting: number; removed_today: number } | null
   }
+  // Agent 2 (seo_agent_migration.sql); absent before it.
+  seo?: {
+    window_end: string
+    clicks: { this_week: number; last_week: number }
+    impressions: { this_week: number; last_week: number }
+    waiting: number
+    drafts_waiting: number
+    seed: { version: number; age_days: number; stale: boolean } | null
+  }
 }
 
 export interface BriefingAlert {

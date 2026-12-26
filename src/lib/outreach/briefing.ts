@@ -6,6 +6,9 @@ import { outreachFeatures } from '@/lib/outreach/schema'
 import { RETENTION_DUE_SOON_DAYS, YT_FAILING_AFTER_DAYS, ytFailingCutoff } from '@/lib/outreach/youtube'
 import { fetchAllRows, loadTeam, postgrestList } from '@/lib/outreach/server'
 import { ytNothingToLookUpBrandIds } from '@/lib/outreach/youtube-server'
+import { captureError } from '@/lib/error-tracking'
+import { daysBetween, seedIsStale } from '@/lib/seo/limits'
+import { seoSchemaVersion } from '@/lib/seo/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -95,6 +98,20 @@ export interface BriefingFacts {
   briefing_emails_today: number // emails Agent 7 sent this Karachi day (its own send limit)
   // Schema 16 (outreach_youtube_refresh_migration.sql); absent before it.
   retention?: RetentionFacts
+  // Agent 2 (seo_agent_migration.sql); absent before it.
+  seo?: SeoBriefingFacts
+}
+
+// The SEO line: Search Console clicks / impressions for the 7 days ending
+// 3 days ago (GSC lags) vs the 7 before, SEO items and blog drafts waiting,
+// and whether the research seed is older than 20 days.
+export interface SeoBriefingFacts {
+  window_end: string
+  clicks: { this_week: number; last_week: number }
+  impressions: { this_week: number; last_week: number }
+  waiting: number
+  drafts_waiting: number
+  seed: { version: number; age_days: number; stale: boolean } | null
 }
 
 export interface RetentionFacts {
@@ -321,6 +338,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
+  const seo = await loadSeoFacts(supabase, now)
 
   return {
     date,
@@ -368,6 +386,41 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     cost,
     briefing_emails_today: briefingEmailsToday,
     ...(retention ? { retention } : {}),
+    ...(seo ? { seo } : {}),
+  }
+}
+
+const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10)
+
+// Never breaks the briefing: before the SEO migration, or on any error, the
+// line is left out.
+async function loadSeoFacts(supabase: Supabase, now: Date): Promise<SeoBriefingFacts | undefined> {
+  try {
+    if ((await seoSchemaVersion(supabase)) < 1) {return undefined}
+    const DAY = 86_400_000
+    const t = now.getTime()
+    const [cur, prev, waiting, drafts, seed] = await Promise.all([
+      supabase.rpc('seo_gsc_totals', { p_from: isoDay(t - 9 * DAY), p_to: isoDay(t - 3 * DAY) }),
+      supabase.rpc('seo_gsc_totals', { p_from: isoDay(t - 16 * DAY), p_to: isoDay(t - 10 * DAY) }),
+      headCount(supabase.from('approvals').select('id', { count: 'exact', head: true }).eq('agent', 'seo').eq('status', 'pending')),
+      headCount(supabase.from('blog_posts').select('id', { count: 'exact', head: true }).eq('status', 'pending_review')),
+      supabase.from('seo_seeds').select('version, activated_at, created_at').eq('status', 'active').maybeSingle(),
+    ])
+    for (const r of [cur, prev, seed]) {if (r.error) {throw r.error}}
+    const c = (cur.data ?? {}) as { clicks?: number; impressions?: number }
+    const p = (prev.data ?? {}) as { clicks?: number; impressions?: number }
+    const activated = seed.data ? (seed.data.activated_at ?? seed.data.created_at) as string : null
+    return {
+      window_end: isoDay(t - 3 * DAY),
+      clicks: { this_week: Number(c.clicks) || 0, last_week: Number(p.clicks) || 0 },
+      impressions: { this_week: Number(c.impressions) || 0, last_week: Number(p.impressions) || 0 },
+      waiting,
+      drafts_waiting: drafts,
+      seed: seed.data && activated ? { version: seed.data.version as number, age_days: daysBetween(activated, now), stale: seedIsStale(activated, now) } : null,
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadSeoFacts' })
+    return undefined
   }
 }
 

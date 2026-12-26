@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing } from './render.ts'
+import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine } from './render.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
 let passed = 0
@@ -169,5 +169,20 @@ for (const [name, fn] of asyncChecks) {
   passed++
   console.log(`PASS  ${name}`)
 }
+
+check('SEO: one line with clicks and impressions week over week, items waiting, research due after 20 days', () => {
+  const seo = { window_end: '2026-12-09', clicks: { this_week: 120, last_week: 100 }, impressions: { this_week: 4000, last_week: 5000 }, waiting: 3, drafts_waiting: 1, seed: { version: 2, age_days: 24, stale: true } }
+  const line = seoLine(seo, 'https://infoishai.com')
+  assert.ok(line.includes('120 clicks (+20%)') && line.includes('4000 impressions (-20%)'), line)
+  assert.ok(line.includes('Waiting: 3 SEO items and 1 blog draft.'), line)
+  assert.ok(line.includes('SEO research due: the seed is 24 days old. https://infoishai.com/admin/seo/research'), line)
+  const fresh = seoLine({ ...seo, waiting: 0, drafts_waiting: 0, clicks: { this_week: 5, last_week: 0 }, seed: { version: 2, age_days: 3, stale: false } }, 'https://infoishai.com')
+  assert.ok(fresh.includes('5 clicks,') && fresh.includes('Nothing waiting.') && !fresh.includes('research due'), fresh)
+  const { text } = renderBriefing({ ...facts, seo }, cfg, { headline: null, notable: [] }, new Date('2026-12-12T16:00:00Z'))
+  const numbers = text.slice(text.indexOf("\nTODAY'S NUMBERS\n"), text.indexOf('\nNOTABLE REPLIES\n'))
+  assert.equal(numbers.split('\n').filter((l) => l.startsWith('- SEO')).length, 1)
+  assert.ok(!renderBriefing(facts, cfg, { headline: null, notable: [] }).text.includes('- SEO'))
+  assert.ok(!/[\u2014\u2013]/.test(text))
+})
 
 console.log(`\n${passed} passed`)

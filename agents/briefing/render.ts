@@ -8,6 +8,16 @@ const PKT_MS = 5 * 3_600_000
 const TYPE_LABELS: Record<string, string> = {
   reply: 'reply draft', question: 'question', status_change: 'status change', database_update: 'Database update',
   partner_link: 'partner', opt_out: 'opt-out', dm: 'DM to send', post: 'post', shortlist: 'shortlist', report: 'report', rule_change: 'rule change',
+  seo_proposal: 'SEO change', brief: 'blog brief', task: 'task for you',
+}
+
+const weekChange = (now: number, before: number) => (before > 0 ? ` (${now >= before ? '+' : ''}${Math.round(((now - before) / before) * 100)}%)` : '')
+
+/** The one SEO line: Search Console week over week, items waiting, research due. */
+export function seoLine(s: NonNullable<BriefingFacts['seo']>, base: string): string {
+  const waiting = [s.waiting ? plural(s.waiting, 'SEO item') : '', s.drafts_waiting ? plural(s.drafts_waiting, 'blog draft') : ''].filter(Boolean).join(' and ')
+  const research = s.seed?.stale ? ` SEO research due: the seed is ${s.seed.age_days} days old. ${base}/admin/seo/research` : s.seed ? '' : ` No research seed yet. ${base}/admin/seo/research`
+  return `- SEO, 7 days to ${pktDate(s.window_end).replace(/^\w+ /, '')}: ${s.clicks.this_week} clicks${weekChange(s.clicks.this_week, s.clicks.last_week)}, ${s.impressions.this_week} impressions${weekChange(s.impressions.this_week, s.impressions.last_week)}. ${waiting ? `Waiting: ${waiting}.` : 'Nothing waiting.'}${research}`
 }
 const STATUS_LABELS: Record<string, string> = { replied: 'replied', call_booked: 'call booked', won: 'won' }
 
@@ -136,6 +146,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
     `- Reply rate, last 7 days: ${rate.pct === null ? 'no sends yet' : `${rate.pct}% (${rate.replies} of ${rate.sent})`}`,
     `- Opt-outs: ${t.opt_outs}. Bounces: ${t.bounces}. Not interested: ${t.not_interested}.`,
     `- Creator Database: ${t.database_creators_added} new, ${t.database_creators_with_rates} with rates`,
+    ...(f.seo ? [seoLine(f.seo, base)] : []),
   ])
 
   // 4. Notable replies
