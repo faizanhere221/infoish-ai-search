@@ -123,6 +123,16 @@ export function SeoApprovalDetails({ type, payload, pending, onChange }: {
   }
   const tier = Number(payload.tier)
   const kind = String(payload.kind ?? '')
+  if (type === 'report' || tier === 0) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-slate-300">
+          {kind === 'measurement' ? 'Monthly results of approved changes.' : 'Weekly SEO report.'} Read-only: approving marks it read, nothing changes on the site. The full report, Notes included, is below.
+        </p>
+        <Evidence evidence={payload.evidence} />
+      </div>
+    )
+  }
   if (type === 'seo_proposal' && tier === 1) {
     const after = isObj(payload.after) ? payload.after : {}
     return (

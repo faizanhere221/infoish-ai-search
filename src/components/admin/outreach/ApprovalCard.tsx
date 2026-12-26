@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import {
   AGENT_STATUS_ACTIONS, appliesOnApprove, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
 } from '@/lib/outreach/approvals'
-import { isSeoItem } from '@/lib/seo/approval-rules'
+import { isSeoAgentItem, seoSummary } from '@/lib/seo/approval-rules'
 import { SeoApprovalDetails } from '@/components/admin/seo/SeoApprovalDetails'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
 import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
@@ -42,6 +42,16 @@ const DB_FIELD_LABELS: Record<string, string> = {
   min_lead_days: 'Days of notice', payment_methods: 'Payment methods (wise, payoneer, bank, paypal, crypto)',
   upfront_pct: 'Upfront %', audience_countries: 'Top audience countries', audience_languages: 'Audience languages',
   past_collabs: 'Past collaborations', followers: 'Followers (platform: count)', tags: 'Tags', notes: 'Notes (added with a date)',
+}
+
+// Agent 2 items: tier, kind and page in one line.
+function seoMetaLine(p: Payload): string | null {
+  const parts = [
+    typeof p.tier === 'number' || typeof p.tier === 'string' ? `Tier ${String(p.tier)}` : null,
+    typeof p.kind === 'string' ? p.kind.replace(/_/g, ' ') : null,
+    typeof p.path === 'string' && p.path ? p.path : typeof p.slug === 'string' ? `/blog/${p.slug}` : null,
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
 }
 
 // Payload editors: what approving does, editable before Edit & approve.
@@ -197,7 +207,12 @@ export function ApprovalCard({ item, onDecide }: {
   const [dialog, setDialog] = useState<'reject' | 'redo' | null>(null)
   const pending = item.status === 'pending'
   const appliesChange = appliesOnApprove(item)
-  const seo = isSeoItem(item)
+  // Agent 2 items (report, seo_proposal, brief, task, seed rule_change):
+  // no sender, no match badges, no reply draft. Before, a `report` was not
+  // an SEO type, so it showed "Unknown sender" and a clipped "Draft (edit
+  // in place)" box that hid the report's Notes.
+  const seo = isSeoAgentItem(item)
+  const seoMeta = seo ? seoMetaLine(item.payload ?? {}) : null
   const draftEdited = draft !== (item.draft ?? '')
   const payloadEdited = useMemo(() => JSON.stringify(payload) !== JSON.stringify(item.payload ?? {}), [payload, item.payload])
   const edited = draftEdited || payloadEdited
@@ -224,24 +239,35 @@ export function ApprovalCard({ item, onDecide }: {
         </button>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{approvalTagLabel(item.priority, item.lead_type, ctx.sender_kind)}</span>
+            {seo
+              ? <span className="rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 font-medium text-violet-300">SEO</span>
+              : <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{approvalTagLabel(item.priority, item.lead_type, ctx.sender_kind)}</span>}
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{APPROVAL_TYPE_LABELS[item.type]}</span>
             <span className="text-slate-500">{item.agent} agent · {new Date(item.created_at).toLocaleString()}</span>
-            {ctx.category && <span className="text-slate-500">· {ctx.category.replace(/_/g, ' ')}</span>}
-            {ctx.confidence && ctx.confidence !== 'high' && <span className="text-amber-300">· {ctx.confidence} confidence</span>}
-            {ctx.match_via?.startsWith('thread') && (
+            {!seo && ctx.category && <span className="text-slate-500">· {ctx.category.replace(/_/g, ' ')}</span>}
+            {!seo && ctx.confidence && ctx.confidence !== 'high' && <span className="text-amber-300">· {ctx.confidence} confidence</span>}
+            {!seo && ctx.match_via?.startsWith('thread') && (
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300" title={ctx.match_via}>Matched by thread</span>
             )}
-            {ctx.match_via?.startsWith('domain') && (
+            {!seo && ctx.match_via?.startsWith('domain') && (
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300" title={ctx.match_via}>Matched by company domain</span>
             )}
           </div>
-          <p className="mt-1 text-sm text-white">
-            {href ? <Link href={href} className="text-violet-300 hover:underline">{item.lead_name ?? item.lead_id}</Link> : <span>{ctx.from ?? 'Unknown sender'}</span>}
-            {item.lead_id && <span className="ml-1 font-mono text-xs text-slate-500">{item.lead_id}</span>}
-            <span className="text-slate-400"> · {approvalSummary(item)}</span>
-          </p>
-          {item.subject && <p className="truncate text-xs text-slate-500">Subject: {item.subject}</p>}
+          {seo ? (
+            <>
+              <p className="mt-1 text-sm text-white">{item.subject ?? seoSummary(item)}</p>
+              {seoMeta && <p className="text-xs text-slate-400">{seoMeta}</p>}
+            </>
+          ) : (
+            <>
+              <p className="mt-1 text-sm text-white">
+                {href ? <Link href={href} className="text-violet-300 hover:underline">{item.lead_name ?? item.lead_id}</Link> : <span>{ctx.from ?? 'Unknown sender'}</span>}
+                {item.lead_id && <span className="ml-1 font-mono text-xs text-slate-500">{item.lead_id}</span>}
+                <span className="text-slate-400"> · {approvalSummary(item)}</span>
+              </p>
+              {item.subject && <p className="truncate text-xs text-slate-500">Subject: {item.subject}</p>}
+            </>
+          )}
           {item.apply_error && (
             <p className="mt-1 flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" /> Not applied: {item.apply_error}</p>
           )}
@@ -257,7 +283,7 @@ export function ApprovalCard({ item, onDecide }: {
       {open && (
         <div className="space-y-4 border-t border-slate-800 px-4 py-4">
           {item.note && (
-            <p className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-sm text-slate-200"><span className="text-slate-400">Agent note: </span>{item.note}</p>
+            <p className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-sm text-slate-200"><span className="text-slate-400">{seo ? 'Why: ' : 'Agent note: '}</span>{item.note}</p>
           )}
           {(ctx.flags ?? []).length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -265,7 +291,7 @@ export function ApprovalCard({ item, onDecide }: {
             </div>
           )}
 
-          {(ctx.thread ?? []).length > 0 && (
+          {!seo && (ctx.thread ?? []).length > 0 && (
             <div>
               <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">
                 Thread{ctx.mailbox ? ` · ${ctx.mailbox}` : ''}{ctx.folder && ctx.folder !== 'INBOX' ? ` (${ctx.folder})` : ''}
@@ -284,7 +310,7 @@ export function ApprovalCard({ item, onDecide }: {
             </div>
           )}
 
-          {ctx.extracted && Object.keys(ctx.extracted).length > 0 && (
+          {!seo && ctx.extracted && Object.keys(ctx.extracted).length > 0 && (
             <div>
               <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">What the agent read from the reply</p>
               <dl className="grid gap-x-4 gap-y-1 text-sm md:grid-cols-2">
@@ -314,13 +340,22 @@ export function ApprovalCard({ item, onDecide }: {
             </div>
           )}
 
-          {(item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
+          {seo && item.draft && (
+            <div>
+              <p className="mb-1 text-xs uppercase tracking-wide text-slate-500">
+                {item.type === 'rule_change' ? 'Diff against the active seed' : item.type === 'report' ? 'Full report (read-only)' : 'Details (read-only)'}
+              </p>
+              <pre data-testid="seo-body" className="whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-950/50 p-3 font-sans text-sm leading-relaxed text-slate-200">{item.draft}</pre>
+            </div>
+          )}
+
+          {!seo && (item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
             <div>
               <p className="mb-1 flex items-center gap-1 text-xs uppercase tracking-wide text-slate-500">
-                <Pencil className="h-3 w-3" /> {seo ? (item.type === 'rule_change' ? 'Diff against the active seed' : 'Details') : item.type === 'question' ? 'Question for you' : 'Draft'}{pending && !seo ? ' (edit in place)' : ''}
+                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : 'Draft'}{pending ? ' (edit in place)' : ''}
               </p>
-              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending || seo} rows={Math.min(seo ? 24 : 14, Math.max(4, draft.split('\n').length + 1))}
-                className={cn(inputClass, seo ? 'font-mono text-xs' : 'font-sans leading-relaxed')} />
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))}
+                className={cn(inputClass, 'font-sans leading-relaxed')} />
               {item.type === 'reply' && pending && (
                 <p className="mt-1 text-xs text-slate-500">Nothing is sent yet: approving marks the draft approved. Copy it into the mailbox to reply.</p>
               )}

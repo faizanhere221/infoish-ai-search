@@ -29,6 +29,16 @@ export function isSeoItem(item: ItemLike): boolean {
   return (SEO_APPROVAL_TYPES as readonly string[]).includes(item.type) || isSeedRuleChange(item)
 }
 
+/**
+ * Any item Agent 2 made, its weekly / monthly `report` included (type
+ * report, agent seo, payload.proposal_id). Its card never shows sender
+ * matching or a reply draft: kind, tier, page, evidence and the body,
+ * read-only. Only outreach replies keep the sender / draft layout.
+ */
+export function isSeoAgentItem(item: ItemLike & { agent?: string | null }): boolean {
+  return item.agent === 'seo' || isSeoItem(item)
+}
+
 /** True when approving changes something (the card says "Approve and apply"). */
 export function seoApplies(item: ItemLike): boolean {
   if (isSeedRuleChange(item) || item.type === 'brief') {return true}
@@ -53,6 +63,7 @@ export function seoSummary(item: ItemLike): string {
   if (item.type === 'brief') {return `Brief: ${String(p.title ?? p.slug ?? '')}`}
   if (item.type === 'task' && Array.isArray(p.issue_ids)) {return `Tier ${String(p.tier ?? 2)} technical fix for a person (never automatic): ${String(p.title ?? '')}`}
   if (item.type === 'task') {return `Tier 4 task: ${String(p.title ?? '')}`}
+  if (item.type === 'report') {return `${p.kind === 'measurement' ? 'Monthly results' : 'Weekly report'}: ${String(p.title ?? '')}`}
   const tier = Number(p.tier)
   if (tier === 1) {return `Tier 1 ${String(p.kind ?? '').replace('_', ' ')} on ${String(p.path ?? '')}`}
   return `Tier ${tier} task for a person: ${String(p.title ?? p.path ?? '')}`

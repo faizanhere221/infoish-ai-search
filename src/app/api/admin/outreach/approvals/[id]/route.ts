@@ -6,7 +6,7 @@ import {
   appliesOnApprove, approvalDecisionSchema, checkApprovalPayload, DECISION_STATUS, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { ApplyError, applyApproval } from '@/lib/outreach/approvals-apply'
-import { isSeoItem } from '@/lib/seo/approval-rules'
+import { isSeoAgentItem, isSeoItem } from '@/lib/seo/approval-rules'
 import { applySeoApproval, closeSeoItem, SeoApplyError } from '@/lib/seo/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
@@ -116,7 +116,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     }
 
     // A rejected or redone SEO item closes its proposal, brief or seed.
-    if ((decision === 'reject' || decision === 'redo') && isSeoItem(decided)) {
+    if ((decision === 'reject' || decision === 'redo') && isSeoAgentItem(decided)) {
       await closeSeoItem(supabase, decided, caller.userId)
     }
 

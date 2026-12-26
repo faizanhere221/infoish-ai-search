@@ -136,6 +136,24 @@ await check('values: override paths are public pages only', () => {
   for (const p of ['/admin/seo', '/api/x', '/dashboard', 'blog/x', '/Blog', '/a//b']) {assert.equal(values.isOverridePath(p), false, p)}
 })
 
+await check('approval card: every Agent 2 item (report included) gets the SEO layout, outreach replies keep sender / draft', () => {
+  const report = { type: 'report', agent: 'seo', payload: { proposal_id: 'p1', tier: 0, kind: 'report', title: 'Weekly SEO report 2026-W53' } }
+  assert.equal(rules.isSeoAgentItem(report), true)
+  for (const type of ['seo_proposal', 'brief', 'task']) {assert.equal(rules.isSeoAgentItem({ type, agent: 'seo', payload: {} }), true, type)}
+  assert.equal(rules.isSeoAgentItem({ type: 'rule_change', agent: null, payload: { seed_id: 's1' } }), true) // a pasted seed
+  assert.equal(rules.isSeoAgentItem({ type: 'reply', agent: 'outreach', payload: {} }), false)
+  assert.equal(rules.isSeoAgentItem({ type: 'report', agent: 'briefing', payload: {} }), false)
+  assert.equal(rules.seoSummary(report), 'Weekly report: Weekly SEO report 2026-W53')
+  assert.equal(rules.seoApplies(report), false) // approving a report changes nothing
+  const card = readFileSync(path.join(REPO_ROOT, 'src/components/admin/outreach/ApprovalCard.tsx'), 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(card.includes('const seo = isSeoAgentItem(item)'))
+  const seoBranch = card.slice(card.indexOf('{seo ? ('), card.indexOf(') : (', card.indexOf('{seo ? (')))
+  assert.ok(!seoBranch.includes('Unknown sender') && !seoBranch.includes('Subject:'), 'the SEO header shows sender matching')
+  assert.ok(card.includes('{!seo && (item.draft !== null'), 'the reply draft box shows on SEO items')
+  assert.ok(/<pre data-testid="seo-body"[^>]*>\{item\.draft\}<\/pre>/.test(card), 'the SEO body is not shown whole and read-only')
+  assert.ok(card.includes('{!seo && (ctx.thread ?? []).length > 0'))
+})
+
 await check('approval rules: only Tier 1, briefs and seeds apply; edits only the Tier 1 value', () => {
   assert.equal(rules.seoApplies({ type: 'seo_proposal', payload: { tier: 1 } }), true)
   for (const tier of [0, 2, 3, 4]) {assert.equal(rules.seoApplies({ type: 'seo_proposal', payload: { tier } }), false, String(tier))}
