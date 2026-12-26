@@ -116,6 +116,12 @@ const PASSWORD_RESET_TEST_NEW_PASSWORD = 'SecurityCheckReset123'
 // Read-only.
 const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 
+// Optional — Agent 2 (SEO) key checks, skipped if blank. Read-only.
+// SEO_AGENT_KEY: the seo agent's iak_ key; WRITER_AGENT_KEY: the writing
+// task's key (briefs:read + briefs:draft).
+const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
+const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
+
 const required = { BRAND_A_TOKEN, CREATOR_A_TOKEN, CREATOR_B_TOKEN, CONVERSATION_ID, PRIVATE_CAMPAIGN_ID }
 const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k)
 if (missing.length > 0) {
@@ -1253,6 +1259,87 @@ async function main() {
     skip('Outreach role access checks', 'OUTREACH_TOKEN not set')
   }
 
+  // ── Agent keys on /api/admin/seo/* (src/lib/agent-access.ts) ───────────────
+  // Middleware checks every iak_ key live: hash, not revoked, the account's
+  // role, then the scope. A key reaches only its own SEO routes; nothing
+  // outside /api/admin/outreach and /api/admin/seo; nothing publishes or
+  // applies. A 403 below is the scope check (bodies are valid or empty).
+
+  await check('A made-up iak_ key gets 401 on /api/admin/seo/seed', async () => {
+    const res = await request('/api/admin/seo/seed', { headers: { Authorization: `Bearer iak_00000000_${'A'.repeat(43)}` } })
+    return { pass: res.status === 401, detail: `status ${res.status}` }
+  })
+  await check('Logged-out caller gets 401 on /api/admin/seo/*', async () => {
+    const res = await request('/api/admin/seo/seed')
+    return { pass: res.status === 401, detail: `status ${res.status}` }
+  })
+  await check('Creator token gets 403 on /api/admin/seo/*', async () => {
+    const res = await request('/api/admin/seo/seed', { headers: authHeaders(CREATOR_A_TOKEN) })
+    return { pass: res.status === 403, detail: `status ${res.status}` }
+  })
+  if (OUTREACH_TOKEN) {
+    await check('Outreach member token gets 403 on /api/admin/seo/seeds', async () => {
+      const res = await request('/api/admin/seo/seeds', { headers: adminCookieHeaders(OUTREACH_TOKEN) })
+      return { pass: res.status === 403, detail: `status ${res.status}` }
+    })
+  }
+
+  const keyHeaders = (key) => ({ Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' })
+  if (SEO_AGENT_KEY) {
+    for (const urlPath of ['/api/admin/seo/seed', '/api/admin/seo/context', '/api/admin/seo/changes?due=1']) {
+      await check(`SEO agent key reaches GET ${urlPath.split('?')[0]} (not 401/403)`, async () => {
+        const res = await request(urlPath, { headers: keyHeaders(SEO_AGENT_KEY) })
+        return { pass: res.status !== 401 && res.status !== 403, detail: `status ${res.status}` }
+      })
+    }
+    const refused = [
+      ['GET', '/api/admin/seo/seeds'],
+      ['POST', '/api/admin/seo/seeds'],
+      ['GET', '/api/admin/seo/briefs'],
+      ['POST', '/api/admin/seo/briefs/x/draft'],
+      ['POST', '/api/admin/seo/changes/rollback'],
+      ['POST', '/api/admin/seo/drafts/x/publish'],
+      ['PATCH', '/api/admin/outreach/approvals/x'],
+      ['GET', '/api/admin/users?limit=1'],
+      ['GET', '/api/admin/outreach/leads/creators?limit=1'],
+    ]
+    for (const [method, urlPath] of refused) {
+      await check(`SEO agent key gets 403 on ${method} ${urlPath.split('?')[0]}`, async () => {
+        const res = await request(urlPath, { method, headers: keyHeaders(SEO_AGENT_KEY), body: method === 'GET' ? undefined : '{}' })
+        return { pass: res.status === 403, detail: `status ${res.status}` }
+      })
+    }
+  } else {
+    skip('SEO agent key checks', 'SEO_AGENT_KEY not set')
+  }
+
+  if (WRITER_AGENT_KEY) {
+    await check('Writer key reaches GET /api/admin/seo/briefs (not 401/403)', async () => {
+      const res = await request('/api/admin/seo/briefs?status=approved', { headers: keyHeaders(WRITER_AGENT_KEY) })
+      return { pass: res.status !== 401 && res.status !== 403, detail: `status ${res.status}` }
+    })
+    const refused = [
+      ['GET', '/api/admin/seo/seed'],
+      ['GET', '/api/admin/seo/context'],
+      ['POST', '/api/admin/seo/proposals'],
+      ['POST', '/api/admin/seo/briefs'],
+      ['POST', '/api/admin/seo/ingest/gsc'],
+      ['POST', '/api/admin/seo/drafts/x/publish'],
+      ['PATCH', '/api/admin/seo/drafts/x'],
+      ['POST', '/api/admin/outreach/approvals'],
+      ['GET', '/api/admin/outreach/leads/creators?limit=1'],
+      ['GET', '/api/admin/users?limit=1'],
+    ]
+    for (const [method, urlPath] of refused) {
+      await check(`Writer key gets 403 on ${method} ${urlPath.split('?')[0]}`, async () => {
+        const res = await request(urlPath, { method, headers: keyHeaders(WRITER_AGENT_KEY), body: method === 'GET' ? undefined : '{}' })
+        return { pass: res.status === 403, detail: `status ${res.status}` }
+      })
+    }
+  } else {
+    skip('Writer key checks', 'WRITER_AGENT_KEY not set')
+  }
+
   await check('Creator token gets 403 on /api/admin/outreach/*', async () => {
     const res = await request('/api/admin/outreach/team', { headers: authHeaders(CREATOR_A_TOKEN) })
     return { pass: res.status === 403, detail: `status ${res.status}` }
@@ -1276,7 +1363,11 @@ async function main() {
       'Content-Type': 'application/json',
     }
 
-    const LOCKED_TABLES = ['users', 'messages', 'creator_payments', 'payout_methods', 'outreach_creators', 'outreach_brands', 'outreach_dnc']
+    const LOCKED_TABLES = [
+      'users', 'messages', 'creator_payments', 'payout_methods', 'outreach_creators', 'outreach_brands', 'outreach_dnc',
+      // supabase/seo_agent_migration.sql (an error is a pass before it runs)
+      'seo_seeds', 'seo_proposals', 'seo_overrides', 'seo_changes_log', 'seo_briefs', 'blog_posts', 'gsc_daily', 'ga4_daily',
+    ]
     for (const table of LOCKED_TABLES) {
       await check(`Anon key gets an error or empty array (never rows) reading public.${table}`, async () => {
         const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*&limit=1`, { headers: anonHeaders })
@@ -1310,6 +1401,9 @@ async function main() {
       // supabase/outreach_migration.sql
       'outreach_log_action', 'outreach_undo_action', 'outreach_import', 'outreach_erase_lead',
       'outreach_mark_no_reply', 'outreach_all_keys', 'outreach_match_keys', 'outreach_filter_values',
+      // supabase/seo_agent_migration.sql
+      'seo_activate_seed', 'seo_apply_change', 'seo_rollback_change', 'seo_publish_post',
+      'seo_gsc_totals', 'seo_refresh_keyword_positions', 'seo_ingest_competitor_pages',
     ]
     for (const fn of RPC_FUNCTIONS) {
       await check(`Anon POST to /rest/v1/rpc/${fn} fails`, async () => {

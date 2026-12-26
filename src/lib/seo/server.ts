@@ -35,6 +35,12 @@ export function getSeoCaller(request: NextRequest): SeoCaller | null {
 
 export const seoUnauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 export const seoForbidden = () => NextResponse.json({ error: 'Admin access required' }, { status: 403 })
+export const seoAgentOnly = () => NextResponse.json({ error: 'Only the SEO agent key can do this' }, { status: 403 })
+
+/** Agent 2's own key (the scopes in agent-access.ts are checked first, in middleware). */
+export const isSeoAgent = (c: SeoCaller) => c.isAgent && c.agentName === 'seo'
+/** The writing task's key (briefs:read + briefs:draft only). */
+export const isWriter = (c: SeoCaller) => c.isAgent && c.agentName === 'writer'
 
 export const NEEDS_SEO_MIGRATION = {
   error: 'Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.',

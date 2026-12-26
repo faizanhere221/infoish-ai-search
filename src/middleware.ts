@@ -187,8 +187,9 @@ export async function middleware(request: NextRequest) {
     // ── Agent keys (src/lib/agent-access.ts) ──────────────────────────────
     // Agents never hold a JWT. A bearer token starting with iak_ is an agent
     // key: hashed, looked up, the account's live role checked and the route
-    // matched against the key's scopes, on every request. Only
-    // /api/admin/outreach/* routes the scopes name are reachable. The route
+    // matched against the key's scopes, on every request. Only the
+    // /api/admin/outreach/* and /api/admin/seo/* routes the scopes name are
+    // reachable (AGENT_API_PREFIXES); everything else is a 403. The route
     // sees x-user-role 'agent' (getOutreachCaller() → isAgent).
     if (authHeader?.startsWith(`Bearer ${AGENT_KEY_PREFIX}`)) {
       const check = await checkAgentKey(authHeader.slice(7).trim(), method, pathname)

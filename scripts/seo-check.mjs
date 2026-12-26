@@ -151,5 +151,33 @@ await check('approval rules: only Tier 1, briefs and seeds apply; edits only the
   assert.equal(rules.checkSeoPayload({ type: 'seo_proposal', payload: { tier: 3, kind: 'tier3' } }, { after: {} }).ok, false)
 })
 
+const access = await import(tsUrl('src/lib/agent-access.ts'))
+
+await check('scopes: the writer reads briefs and saves drafts, nothing else', () => {
+  const s = access.DEFAULT_AGENT_SCOPES.writer
+  assert.deepEqual([...s].sort(), ['briefs:draft', 'briefs:read'])
+  assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/briefs'), true)
+  assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/briefs/abc-123'), true)
+  assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/briefs/abc-123/draft'), true)
+  for (const [m, p] of [['POST', '/api/admin/seo/briefs'], ['POST', '/api/admin/seo/drafts/x/publish'], ['PATCH', '/api/admin/seo/drafts/x'],
+    ['GET', '/api/admin/seo/seed'], ['POST', '/api/admin/seo/proposals'], ['POST', '/api/admin/seo/briefs/a/b/draft'], ['POST', '/api/admin/outreach/approvals']]) {
+    assert.equal(access.scopeAllows(s, m, p), false, `${m} ${p}`)
+  }
+})
+
+await check('scopes: the SEO agent proposes and ingests, never applies, publishes or reads leads', () => {
+  const s = access.DEFAULT_AGENT_SCOPES.seo
+  for (const [m, p] of [['GET', '/api/admin/seo/seed'], ['GET', '/api/admin/seo/context'], ['POST', '/api/admin/seo/ingest/gsc'],
+    ['POST', '/api/admin/seo/proposals'], ['POST', '/api/admin/seo/briefs'], ['POST', '/api/admin/seo/changes/p1/measure'], ['POST', '/api/admin/outreach/agent-runs']]) {
+    assert.equal(access.scopeAllows(s, m, p), true, `${m} ${p}`)
+  }
+  for (const [m, p] of [['PATCH', '/api/admin/outreach/approvals/x'], ['POST', '/api/admin/seo/changes/rollback'], ['POST', '/api/admin/seo/drafts/x/publish'],
+    ['POST', '/api/admin/seo/seeds'], ['GET', '/api/admin/seo/briefs'], ['POST', '/api/admin/seo/briefs/x/draft'], ['GET', '/api/admin/outreach/leads/creators'],
+    ['POST', '/api/admin/seo/ingest/other']]) {
+    assert.equal(access.scopeAllows(s, m, p), false, `${m} ${p}`)
+  }
+  assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

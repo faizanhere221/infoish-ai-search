@@ -2,6 +2,7 @@ import { MetadataRoute } from 'next'
 import { createServerSupabase } from '@/lib/db'
 import { isCreatorPublic } from '@/lib/creators/visibility'
 import { getProfileCompleteness } from '@/lib/profile-completion'
+import { STATIC_PAGES } from '@/lib/seo/static-pages'
 
 // ISR: built once, served from cache, rebuilt at most once an hour (it
 // used to run five queries on every crawler hit). Changes show up at once:
@@ -100,110 +101,12 @@ async function getCreatorRoutes(): Promise<MetadataRoute.Sitemap> {
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const today = new Date()
 
-  const staticRoutes: MetadataRoute.Sitemap = [
-    // Homepage
-    { url: baseUrl, lastModified: today, changeFrequency: 'daily', priority: 1.0 },
-
-    // Core marketplace pages
-    { url: `${baseUrl}/pricing`, lastModified: today, changeFrequency: 'monthly', priority: 0.9 },
-    { url: `${baseUrl}/creators`, lastModified: today, changeFrequency: 'daily', priority: 0.9 },
-    { url: `${baseUrl}/campaigns`, lastModified: today, changeFrequency: 'daily', priority: 0.8 },
-    { url: `${baseUrl}/influencers/usa`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/uk`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/canada`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/india`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/australia`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/pakistan`, lastModified: today, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${baseUrl}/influencers/germany`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/netherlands`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/influencers/singapore`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/about`, lastModified: today, changeFrequency: 'monthly', priority: 0.8 },
-
-    // Tools
-    { url: `${baseUrl}/tools`, lastModified: today, changeFrequency: 'weekly', priority: 0.9 },
-    { url: `${baseUrl}/tools/instagram-hashtag-generator`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-
-    // Blog
-    { url: `${baseUrl}/blog`, lastModified: today, changeFrequency: 'weekly', priority: 0.8 },
-    { url: `${baseUrl}/blog/tech-influencer-cost-calculator`, lastModified: new Date('2026-12-02'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-influencer-marketing-glossary`, lastModified: new Date('2026-12-02'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/influencer-campaign-report-template`, lastModified: new Date('2026-12-01'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/free-tools-b2b-influencer-marketers`, lastModified: new Date('2026-12-01'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/multi-country-tech-influencer-campaign`, lastModified: new Date('2026-11-30'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/evaluate-technical-credibility-tech-influencer`, lastModified: new Date('2026-11-30'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/creators-get-paid-international-brands`, lastModified: new Date('2026-11-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/affiliate-vs-sponsorship-tech-creators`, lastModified: new Date('2026-11-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/founder-led-marketing-plus-creators`, lastModified: new Date('2026-11-28'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/why-b2b-influencer-campaigns-fail`, lastModified: new Date('2026-11-28'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/product-launch-influencer-campaign-timeline`, lastModified: new Date('2026-11-27'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/repurpose-creator-content-paid-ads-b2b`, lastModified: new Date('2026-11-27'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/always-on-creator-programs-b2b`, lastModified: new Date('2026-11-26'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/how-ai-influencer-matching-works`, lastModified: new Date('2026-11-26'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/in-house-vs-agency-influencer-marketing-b2b`, lastModified: new Date('2026-11-25'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/managed-influencer-marketing-tech-brands`, lastModified: new Date('2026-11-25'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/build-tech-influencer-shortlist`, lastModified: new Date('2026-11-24'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/product-seeding-tech-creators`, lastModified: new Date('2026-11-24'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/free-vs-enterprise-influencer-platforms`, lastModified: new Date('2026-11-23'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/what-b2b-brands-look-for-tech-creators`, lastModified: new Date('2026-11-23'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/influencer-pricing-models-compared`, lastModified: new Date('2026-11-22'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/fintech-influencer-marketing-compliance`, lastModified: new Date('2026-11-22'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/devops-cloud-influencer-marketing`, lastModified: new Date('2026-11-21'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tiktok-reels-shorts-tech-brands`, lastModified: new Date('2026-11-21'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-newsletter-podcast-sponsorships`, lastModified: new Date('2026-11-20'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/b2b-influencer-marketing-roi`, lastModified: new Date('2026-11-20'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/micro-vs-macro-tech-influencers`, lastModified: new Date('2026-11-19'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/cybersecurity-influencer-marketing`, lastModified: new Date('2026-11-19'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/devrel-vs-influencer-marketing`, lastModified: new Date('2026-11-18'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/x-developer-influencers-dev-tools`, lastModified: new Date('2026-11-18'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/linkedin-influencer-marketing-b2b-tech`, lastModified: new Date('2026-11-17'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/best-influencer-platforms-saas-tech-brands`, lastModified: new Date('2026-11-16'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/pitch-tech-brands-creator-email-template`, lastModified: new Date('2026-11-15'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-creator-brief-template`, lastModified: new Date('2026-11-14'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-influencer-campaign-budget`, lastModified: new Date('2026-11-13'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-youtuber-campaign-playbook`, lastModified: new Date('2026-11-12'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/influencer-marketing-for-ai-startups`, lastModified: new Date('2026-11-11'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/influencer-marketplace-vs-agency-tech`, lastModified: new Date('2026-11-10'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/saas-influencer-marketing-playbook`, lastModified: new Date('2026-11-09'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/youtube-sponsorship-cost-b2b-saas`, lastModified: new Date('2026-11-08'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/influencer-disclosure-rules-b2b`, lastModified: new Date('2026-11-07'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/b2b-saas-influencers-india`, lastModified: new Date('2026-11-06'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/types-of-b2b-tech-influencers`, lastModified: new Date('2026-11-05'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/track-b2b-influencer-campaigns-utm`, lastModified: new Date('2026-11-04'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/linkedin-tech-creator-rates`, lastModified: new Date('2026-11-03'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/vet-tech-influencers-scorecard`, lastModified: new Date('2026-11-03'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/us-tech-influencers-b2b-reviews-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-influencers-complete-guide`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.8 },
-    { url: `${baseUrl}/blog/best-tech-influencers-to-follow-2026`, lastModified: new Date('2026-10-28'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/top-tech-influencers-singapore-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/uk-tech-influencers-b2b-brands-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/indian-tech-influencer-rates-by-city-2026`, lastModified: new Date('2026-10-26'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/top-indian-tech-youtubers-brand-partnerships-2026`, lastModified: new Date('2026-10-28'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/ways-tech-creators-earn-money-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/creator-media-kit-guide-tech-influencers`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-creator-sponsorship-rates-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/first-tech-influencer-campaign-startup-guide-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/how-to-find-tech-youtubers-product-reviews-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-influencer-rates-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/how-to-find-tech-influencers-india-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/b2c-influencer-marketing-strategies-tech-brands-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/b2b-vs-b2c-influencer-marketing-tech-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/tech-creators-guide-how-to-get-brand-deals-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/top-10-benefits-tech-influencer-marketing-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/how-to-find-tech-influencers-b2b-2026`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/free-instagram-profile-analyzer-complete-guide`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/free-instagram-hashtag-generator-2025`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/complete-guide-influencer-marketing-pakistan-2025`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/find-right-pakistani-influencers-brand`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/ai-powered-influencer-marketing-tools-game-changer`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-    { url: `${baseUrl}/blog/micro-influencers-pakistan-guide`, lastModified: new Date('2026-10-29'), changeFrequency: 'monthly', priority: 0.7 },
-
-    // Support / info pages
-    { url: `${baseUrl}/help`, lastModified: today, changeFrequency: 'monthly', priority: 0.6 },
-    { url: `${baseUrl}/contact`, lastModified: today, changeFrequency: 'monthly', priority: 0.6 },
-
-    // Note: /login, /signup, /signup/brand, /signup/creator, /terms, /privacy
-    // are all set to noindex, so none of them belong in the sitemap.
-  ]
+  const staticRoutes: MetadataRoute.Sitemap = STATIC_PAGES.map((p) => ({
+    url: p.path === '/' ? baseUrl : `${baseUrl}${p.path}`,
+    lastModified: p.lastModified ? new Date(p.lastModified) : today,
+    changeFrequency: p.changeFrequency,
+    priority: p.priority,
+  }))
 
   const creatorRoutes = await getCreatorRoutes()
   const campaignRoutes = await getCampaignRoutes()

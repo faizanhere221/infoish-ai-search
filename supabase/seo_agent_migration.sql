@@ -542,6 +542,113 @@ BEGIN
 END;
 $$;
 
+-- Search Console totals for a date range (the briefing's week over week
+-- line, the weekly report). Aggregated in SQL: PostgREST caps responses at
+-- 1,000 rows.
+CREATE OR REPLACE FUNCTION seo_gsc_totals(p_from DATE, p_to DATE) RETURNS JSONB
+LANGUAGE sql STABLE AS $$
+  SELECT jsonb_build_object(
+    'clicks', coalesce(sum(clicks), 0),
+    'impressions', coalesce(sum(impressions), 0),
+    'days', count(DISTINCT date),
+    'last_date', max(date))
+  FROM gsc_daily WHERE date BETWEEN p_from AND p_to;
+$$;
+
+-- Our position per seed keyword over the last 28 days of gsc_daily:
+-- queries equal to the keyword (case-insensitive), impression-weighted
+-- position, the page with the most impressions. Keywords with a
+-- {country} placeholder are matched per country name by the agent instead.
+CREATE OR REPLACE FUNCTION seo_refresh_keyword_positions() RETURNS INTEGER
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_count INTEGER;
+BEGIN
+  WITH agg AS (
+    SELECT lower(g.query) AS q,
+           sum(g.clicks) AS clicks,
+           sum(g.impressions) AS impressions,
+           CASE WHEN sum(g.impressions) > 0 THEN sum(g.position * g.impressions) / sum(g.impressions) END AS position
+      FROM gsc_daily g
+     WHERE g.date > current_date - 31
+     GROUP BY lower(g.query)
+  ), top_page AS (
+    SELECT DISTINCT ON (lower(g.query)) lower(g.query) AS q, g.page
+      FROM gsc_daily g
+     WHERE g.date > current_date - 31
+     GROUP BY lower(g.query), g.page
+     ORDER BY lower(g.query), sum(g.impressions) DESC
+  )
+  UPDATE seo_keywords k
+     SET gsc_clicks = coalesce(a.clicks, 0),
+         gsc_impressions = coalesce(a.impressions, 0),
+         gsc_position = round(a.position::numeric, 2),
+         gsc_page = t.page,
+         gsc_updated_at = now()
+    FROM seo_keywords k2
+    LEFT JOIN agg a ON a.q = k2.keyword_norm
+    LEFT JOIN top_page t ON t.q = k2.keyword_norm
+   WHERE k.id = k2.id AND k.active AND position('{country}' IN k.keyword) = 0;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+-- One competitor's sitemap / RSS URLs as seen today. p_pages:
+-- [{url, source, title?, lastmod?}]. New URLs are inserted (returned as
+-- `new`), known ones get last_seen_at = now(); a URL not seen for 10 days
+-- is marked removed. Several calls per run are fine (chunks).
+CREATE OR REPLACE FUNCTION seo_ingest_competitor_pages(p_competitor_id VARCHAR, p_pages JSONB) RETURNS JSONB
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_new JSONB;
+  v_seen INTEGER;
+  v_removed INTEGER;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM seo_competitors WHERE id = p_competitor_id) THEN
+    RAISE EXCEPTION 'competitor not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  WITH incoming AS (
+    SELECT DISTINCT ON (p->>'url') p->>'url' AS url,
+           coalesce(nullif(p->>'source', ''), 'sitemap') AS source,
+           nullif(left(p->>'title', 500), '') AS title,
+           CASE WHEN p->>'lastmod' ~ '^\d{4}-\d{2}-\d{2}' THEN (p->>'lastmod')::timestamptz END AS lastmod
+      FROM jsonb_array_elements(coalesce(p_pages, '[]'::jsonb)) p
+     WHERE p->>'url' ~ '^https?://'
+  ), ins AS (
+    INSERT INTO competitor_pages (competitor_id, url, source, title, lastmod)
+    SELECT p_competitor_id, url, source, title, lastmod FROM incoming
+    ON CONFLICT (competitor_id, url) DO NOTHING
+    RETURNING url, title, lastmod
+  )
+  SELECT coalesce(jsonb_agg(jsonb_build_object('url', url, 'title', title, 'lastmod', lastmod)), '[]'::jsonb) INTO v_new FROM ins;
+
+  UPDATE competitor_pages c
+     SET last_seen_at = now(), removed_at = NULL,
+         lastmod = coalesce(i.lastmod, c.lastmod), title = coalesce(i.title, c.title)
+    FROM (SELECT p->>'url' AS url, nullif(left(p->>'title', 500), '') AS title,
+                 CASE WHEN p->>'lastmod' ~ '^\d{4}-\d{2}-\d{2}' THEN (p->>'lastmod')::timestamptz END AS lastmod
+            FROM jsonb_array_elements(coalesce(p_pages, '[]'::jsonb)) p) i
+   WHERE c.competitor_id = p_competitor_id AND c.url = i.url;
+  GET DIAGNOSTICS v_seen = ROW_COUNT;
+
+  UPDATE competitor_pages SET removed_at = now()
+   WHERE competitor_id = p_competitor_id AND removed_at IS NULL AND last_seen_at < now() - interval '10 days';
+  GET DIAGNOSTICS v_removed = ROW_COUNT;
+
+  UPDATE seo_competitors SET last_checked_at = now(), last_error = NULL, updated_at = now() WHERE id = p_competitor_id;
+  RETURN jsonb_build_object('new', v_new, 'seen', v_seen, 'removed', v_removed);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION seo_ingest_competitor_pages(VARCHAR, JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION seo_ingest_competitor_pages(VARCHAR, JSONB) TO service_role;
+REVOKE ALL ON FUNCTION seo_gsc_totals(DATE, DATE) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION seo_refresh_keyword_positions() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION seo_gsc_totals(DATE, DATE) TO service_role;
+GRANT EXECUTE ON FUNCTION seo_refresh_keyword_positions() TO service_role;
+
 REVOKE ALL ON FUNCTION seo_activate_seed(VARCHAR, JSONB, JSONB, VARCHAR) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION seo_apply_change(VARCHAR, JSONB, JSONB, VARCHAR) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION seo_rollback_change(VARCHAR, VARCHAR) FROM PUBLIC, anon, authenticated;

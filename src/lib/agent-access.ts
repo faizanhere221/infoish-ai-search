@@ -7,8 +7,9 @@
 //   1. SHA-256 of the whole key, looked up in agent_keys (only the hash is stored)
 //   2. not revoked
 //   3. the account's LIVE state: role still 'agent', active, not deleted
-//   4. the route is under /api/admin/outreach and one of the key's scopes
-//      allows this method + path (AGENT_SCOPES below)
+//   4. the route is under /api/admin/outreach or /api/admin/seo
+//      (AGENT_API_PREFIXES) and one of the key's scopes allows this
+//      method + path (AGENT_SCOPES below)
 // A failed lookup never grants access (503). Like staff-access.ts this is
 // edge-safe on purpose: Web Crypto + plain fetch to PostgREST, no Node APIs.
 
@@ -16,7 +17,9 @@ export const AGENT_KEY_PREFIX = 'iak_'
 
 // The agents of the spec. A service account's email is <name>@agents.invalid
 // (.invalid never receives mail), so the name is also how the account is found.
-export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo'] as const
+// writer: the scheduled blog-writing task on Faizan's Claude subscription. It
+// only reads approved briefs and saves drafts (pending review); it never publishes.
+export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer'] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
 export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
 
@@ -35,8 +38,13 @@ export function agentFromEmail(email: string | null | undefined): string | null 
 // so that sibling routes (export, assign, bulk, ...) never fall inside a scope.
 
 const O = '/api/admin/outreach'
+const S = '/api/admin/seo'
 const LEAD = '(?:creators/C-\\d+|brands/B-\\d+)'
 const PARTNER = 'P-\\d+'
+const ID = '[A-Za-z0-9-]{1,64}'
+
+/** The only API sections an agent key ever reaches. */
+export const AGENT_API_PREFIXES = [O, S] as const
 
 interface ScopeRule {
   method: 'GET' | 'POST' | 'PATCH'
@@ -101,6 +109,41 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     label: 'Save lessons',
     rules: [{ method: 'POST', path: new RegExp(`^${O}/learnings$`) }],
   },
+  // ── Agent 2 (SEO) ──
+  'seo:read': {
+    label: 'Read the active SEO seed, keywords, competitors, limits and changes due for measuring',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${S}/seed$`) },
+      { method: 'GET', path: new RegExp(`^${S}/context$`) },
+      { method: 'GET', path: new RegExp(`^${S}/changes$`) },
+    ],
+  },
+  'seo:ingest': {
+    label: 'Save Search Console, GA4 and competitor data, and measurement results',
+    rules: [
+      { method: 'POST', path: new RegExp(`^${S}/ingest/(?:gsc|ga4|competitors)$`) },
+      { method: 'POST', path: new RegExp(`^${S}/changes/${ID}/measure$`) },
+    ],
+  },
+  'seo:propose': {
+    label: 'Add SEO proposals, tasks, reports and briefs to Approvals (never applies anything)',
+    rules: [
+      { method: 'POST', path: new RegExp(`^${S}/proposals$`) },
+      { method: 'POST', path: new RegExp(`^${S}/briefs$`) },
+    ],
+  },
+  // ── The writing task ──
+  'briefs:read': {
+    label: 'Read approved blog briefs',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${S}/briefs$`) },
+      { method: 'GET', path: new RegExp(`^${S}/briefs/${ID}$`) },
+    ],
+  },
+  'briefs:draft': {
+    label: 'Save a draft for an approved brief (pending review) and mark the brief drafted; never publishes',
+    rules: [{ method: 'POST', path: new RegExp(`^${S}/briefs/${ID}/draft$`) }],
+  },
 }
 
 export type AgentScope = keyof typeof AGENT_SCOPES
@@ -120,7 +163,10 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   brand_discovery: ['match:read', 'runs:write', 'learnings:write'],
   shortlists: ['database:read', 'leads:read', 'approvals:write', 'runs:write', 'learnings:write'],
   posting: ['approvals:write', 'runs:write', 'learnings:write'],
-  seo: ['approvals:write', 'runs:write', 'learnings:write'],
+  // Agent 2 reads its seed, saves the data it pulls and proposes; it never
+  // applies a change or publishes (people do that in Approvals / Drafts).
+  seo: ['seo:read', 'seo:ingest', 'seo:propose', 'approvals:read', 'approvals:write', 'runs:write', 'learnings:write'],
+  writer: ['briefs:read', 'briefs:draft'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {
@@ -172,8 +218,8 @@ const deny = (status: number, error: string, code: string): AgentKeyCheck => ({ 
 
 export async function checkAgentKey(token: string, method: string, pathname: string): Promise<AgentKeyCheck> {
   if (!isAgentKeyFormat(token)) {return deny(401, 'Invalid agent key', 'agent_key_invalid')}
-  if (!pathname.startsWith(`${O}/`) && pathname !== O) {
-    return deny(403, 'Agent keys only work on the outreach API.', 'agent_scope')
+  if (!AGENT_API_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`))) {
+    return deny(403, 'Agent keys only work on the outreach and SEO APIs.', 'agent_scope')
   }
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
