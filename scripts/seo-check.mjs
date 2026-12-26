@@ -279,7 +279,7 @@ await check('shadow mode: the go-live gate (1 week, Monday + Thursday run, 5 sco
   const sh = await import(tsUrl('src/lib/seo/shadow.ts'))
   const now = new Date('2027-01-10T12:00:00Z')
   const startedAt = '2027-01-02T00:00:00Z'
-  const runs = [{ mode: 'measure', status: 'success', started_at: '2027-01-04T01:00:00Z' }, { mode: 'plan', status: 'partial', started_at: '2027-01-07T01:00:00Z' }]
+  const runs = [{ mode: 'measure', status: 'ok', started_at: '2027-01-04T01:00:00Z' }, { mode: 'plan', status: 'partial', started_at: '2027-01-07T01:00:00Z' }]
   const good = (n) => Array.from({ length: n }, () => ({ verdict: 'good', flags: [] }))
   const ok = { startedAt, now, runs, scores: [...good(4), { verdict: 'bad', flags: ['weak_value'] }], rollbackTestPassedAt: '2027-01-09T10:00:00Z' }
   assert.equal(sh.shadowGate(ok).ok, true)

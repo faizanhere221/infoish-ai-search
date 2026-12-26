@@ -72,7 +72,7 @@ export function shadowGate(input: {
 }): GateResult {
   const started = input.startedAt ? Date.parse(input.startedAt) : NaN
   const days = Number.isFinite(started) ? Math.floor((input.now.getTime() - started) / DAY) : 0
-  const finished = input.runs.filter((r) => (r.status === 'success' || r.status === 'partial') && (!input.startedAt || r.started_at >= input.startedAt))
+  const finished = input.runs.filter((r) => (r.status === 'ok' || r.status === 'partial') && (!input.startedAt || r.started_at >= input.startedAt))
   const monday = finished.some((r) => r.mode === 'measure')
   const thursday = finished.some((r) => r.mode === 'plan')
   const scored = input.scores.length
