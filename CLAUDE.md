@@ -36,6 +36,8 @@ Three standalone black-box scripts cover authorization, concurrency, and creator
 
 `npm run test:cuto -- --confirm=cuto-test` (`scripts/cuto-smoke.mjs`) fetches Cuto's briefing and sends a faithful report in test mode with `CUTO_AGENT_KEY` (never printed), then checks the idempotent replay and the 409 conflict. **It writes two agent_runs rows** (mode test, never counted for delivery or the streak). Point `BASE_URL` at production to smoke-test a deploy.
 
+`npm run test:agent-keys` (`scripts/agent-key-check.mjs`) checks a new agent key is shown whole, once, in `NewKeyModal` on the Team page (server-rendered markup) and that the create-key route returns it with `no-store`; `--http --confirm=agent-keys` (SUPER_ADMIN_TOKEN) makes one key each for seo, writer, seo_research and cuto, checks the response, and revokes it at once. **It writes** revoked agent_keys rows. Keys are never printed.
+
 Expired test tokens: `npm run test:tokens` (`scripts/refresh-test-tokens.mjs`) signs in at `/api/auth/login` with the `TEST_*_EMAIL` / `TEST_*_PASSWORD` accounts in `.env.test.local` and rewrites `BRAND_A_TOKEN`, `CREATOR_A_TOKEN`, `CREATOR_B_TOKEN`, `TEST_CREATOR_TOKEN` there (only tokens missing or expiring within 24 h; `--force` for all). `npm run test:security:fresh` = refresh, then `test:security`. It never prints a token or password. This is a real login, not a minted token, so the rule below still holds. Admin cookies (`ADMIN_TOKEN`, `SUPER_ADMIN_TOKEN`, outreach tokens) are not refreshed by it.
 
 All three just make HTTP calls against `BASE_URL` (default `http://localhost:3000`) — run them against an already-running dev server, don't start a new one for them.

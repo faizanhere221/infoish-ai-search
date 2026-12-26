@@ -49,7 +49,11 @@ export async function POST(request: NextRequest, { params }: { params: { userId:
       request, adminId: caller.userId, action: 'outreach_agent_key_created', targetType: 'agent_key',
       targetId: row.id, reason: parsed.data.reason, after: { agent, key_prefix: row.key_prefix, scopes: row.scopes },
     })
-    return NextResponse.json({ message: 'Key created. Copy it now: it is not shown again.', key, agent_key: row }, { status: 201 })
+    // The full key, once. no-store: no browser or proxy keeps a copy.
+    return NextResponse.json(
+      { message: 'Key created. Copy it now: it is not shown again.', key, agent_key: row },
+      { status: 201, headers: { 'Cache-Control': 'no-store' } },
+    )
   } catch (err) {
     captureError(err, { route: 'POST /api/admin/outreach/agents/[userId]/keys' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

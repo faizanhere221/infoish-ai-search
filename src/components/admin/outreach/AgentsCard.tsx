@@ -1,9 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, Copy, KeyRound, Plus, ShieldOff } from 'lucide-react'
+import { Bot, KeyRound, Plus, ShieldOff } from 'lucide-react'
 import type { AgentAccount, AgentKeyRow } from '@/lib/outreach/agents-server'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
+import { NewKeyModal } from '@/components/admin/outreach/NewKeyModal'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, Card, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 
@@ -19,6 +20,15 @@ type Pending =
   | { kind: 'add'; agent: string }
   | { kind: 'key'; account: AgentAccount; label: string }
   | { kind: 'revoke'; key: AgentKeyRow }
+
+// The full key from POST .../agents/[userId]/keys, or null when the body has
+// none or a cut one (only a whole iak_ key works). Same pattern as
+// AGENT_KEY_PATTERN in src/lib/agent-access.ts, copied because that file
+// holds server code; scripts/agent-key-check.mjs checks the two match.
+const FULL_AGENT_KEY = /^iak_[0-9a-f]{8}_[A-Za-z0-9_-]{43}$/
+function newKeyFromResponse(body: { key?: unknown }): string | null {
+  return typeof body.key === 'string' && FULL_AGENT_KEY.test(body.key) ? body.key : null
+}
 
 // Team page: agent service accounts and their API keys. Admins see them;
 // super admins add agents, make keys (shown once) and revoke keys. A key
@@ -66,24 +76,26 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
       toast('error', body.error ?? 'Failed')
       return
     }
-    if (pending.kind === 'key' && body.key) {setShownKey({ agent: pending.account.agent, key: body.key })}
+    // A new key opens NewKeyModal on top of the page: before, it was a line at
+    // the top of this card, far above the row whose "New key" was clicked, so
+    // the confirm dialog closed onto a toast saying "copy it now" and no key
+    // in view. The modal stays until the person closes it.
+    if (pending.kind === 'key') {
+      const key = newKeyFromResponse(body)
+      if (key) {
+        setShownKey({ agent: pending.account.agent, key })
+      } else {
+        toast('error', 'The key was made but the response did not include it. Revoke it and make a new one.')
+      }
+    }
     // Show the agent that was added (or already existed): its row and keys.
     if (pending.kind === 'add') {
       setHighlight(body.agent ?? pending.agent)
       setPicked('')
     }
-    toast('success', body.message)
+    if (pending.kind !== 'key') {toast('success', body.message)}
     setPending(null)
     await load()
-  }
-
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast('success', 'Key copied')
-    } catch {
-      toast('error', 'Copy failed: select the key and copy it by hand')
-    }
   }
 
   return (
@@ -98,17 +110,6 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
             Agents are service accounts with no password: they never sign in and reach the outreach API only with a key, limited to the routes
             its scopes name. Every key is checked on every request. Keys are shown once; only a hash is stored.
           </p>
-
-          {shownKey && (
-            <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-100">
-              <p className="mb-2">New key for <strong>{shownKey.agent}</strong>. Copy it into agents/.env.local now: it is not shown again.</p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 break-all rounded bg-slate-950 px-2 py-1 text-xs">{shownKey.key}</code>
-                <button onClick={() => void copy(shownKey.key)} className={ghostButtonClass}><Copy className="h-4 w-4" /> Copy</button>
-                <button onClick={() => setShownKey(null)} className={ghostButtonClass}>Done</button>
-              </div>
-            </div>
-          )}
 
           {data.agents.length === 0 && <p className="text-sm text-slate-500">No agents yet.</p>}
           {data.agents.map((a) => {
@@ -192,6 +193,8 @@ export function AgentsCard({ isSuper }: { isSuper: boolean }) {
           onClose={() => setPending(null)}
         />
       )}
+
+      {shownKey && <NewKeyModal agent={shownKey.agent} keyValue={shownKey.key} onClose={() => setShownKey(null)} />}
     </Card>
   )
 }
