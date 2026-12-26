@@ -1,0 +1,56 @@
+// Pure rules for Agent 2 (SEO) items in the approval queue, shared by the
+// routes, src/lib/outreach/approvals.ts and the Approvals card (client).
+// What approving does lives in src/lib/seo/approvals.ts (server).
+//
+//   seo_proposal  payload {proposal_id, tier, kind, path, title, before?, after?, evidence?}
+//                 Tier 1: approving applies `after` and refreshes the page.
+//                 Tier 2 / 3: approving only accepts the task; a person does
+//                 it in code. Nothing Tier 2 or 3 is ever applied.
+//   brief         payload {brief_id, slug, title}: approving lets the writing task read it.
+//   task          payload {proposal_id, title}: a Tier 4 task, approving records it.
+//   rule_change   payload {seed_id, version}: a pasted seed; approving makes
+//                 it active and re-syncs competitors and keywords.
+// These items are created only by the SEO routes and the research page,
+// never through POST /api/admin/outreach/approvals.
+
+import { checkTier1Values } from './values.ts'
+
+export const SEO_APPROVAL_TYPES = ['seo_proposal', 'brief', 'task'] as const
+
+type ItemLike = { type: string; payload?: Record<string, unknown> | null }
+
+export function isSeedRuleChange(item: ItemLike): boolean {
+  return item.type === 'rule_change' && typeof item.payload?.seed_id === 'string'
+}
+
+export function isSeoItem(item: ItemLike): boolean {
+  return (SEO_APPROVAL_TYPES as readonly string[]).includes(item.type) || isSeedRuleChange(item)
+}
+
+/** True when approving changes something (the card says "Approve and apply"). */
+export function seoApplies(item: ItemLike): boolean {
+  if (isSeedRuleChange(item) || item.type === 'brief') {return true}
+  return item.type === 'seo_proposal' && Number(item.payload?.tier) === 1
+}
+
+/** Edits an admin makes in Approvals: only the `after` value of a Tier 1 change. */
+export function checkSeoPayload(item: ItemLike, edited: Record<string, unknown>): { ok: boolean; error?: string; payload?: Record<string, unknown> } {
+  const current = item.payload ?? {}
+  if (item.type !== 'seo_proposal' || Number(current.tier) !== 1) {
+    return { ok: false, error: 'Only the new value of a Tier 1 change can be edited.' }
+  }
+  const check = checkTier1Values(String(current.kind), edited.after)
+  if (!check.ok) {return { ok: false, error: check.error }}
+  return { ok: true, payload: { ...current, after: check.values } }
+}
+
+/** One line: what approving does. */
+export function seoSummary(item: ItemLike): string {
+  const p = item.payload ?? {}
+  if (isSeedRuleChange(item)) {return `Make seed version ${String(p.version ?? '?')} active and re-sync competitors and keywords`}
+  if (item.type === 'brief') {return `Brief: ${String(p.title ?? p.slug ?? '')}`}
+  if (item.type === 'task') {return `Tier 4 task: ${String(p.title ?? '')}`}
+  const tier = Number(p.tier)
+  if (tier === 1) {return `Tier 1 ${String(p.kind ?? '').replace('_', ' ')} on ${String(p.path ?? '')}`}
+  return `Tier ${tier} task for a person: ${String(p.title ?? p.path ?? '')}`
+}

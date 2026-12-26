@@ -3,9 +3,11 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import {
-  APPLY_TYPES, approvalDecisionSchema, checkApprovalPayload, DECISION_STATUS, type ApprovalRow,
+  appliesOnApprove, approvalDecisionSchema, checkApprovalPayload, DECISION_STATUS, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { ApplyError, applyApproval } from '@/lib/outreach/approvals-apply'
+import { isSeoItem } from '@/lib/seo/approval-rules'
+import { applySeoApproval, closeSeoItem, SeoApplyError } from '@/lib/seo/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { adminOnly, getOutreachCaller, unauthorized } from '@/lib/outreach/server'
@@ -92,22 +94,30 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     }
     let decided = claimed as ApprovalRow
 
-    if ((decision === 'approve' || decision === 'edit_approve') && APPLY_TYPES.includes(decided.type)) {
+    if ((decision === 'approve' || decision === 'edit_approve') && appliesOnApprove(decided)) {
       try {
-        const result = await applyApproval(supabase, decided, caller.userId)
+        const result = isSeoItem(decided)
+          ? await applySeoApproval(supabase, decided, caller.userId)
+          : await applyApproval(supabase, decided, caller.userId)
         const { data: done, error: doneError } = await supabase.from('approvals')
           .update({ applied_at: new Date().toISOString(), apply_result: result }).eq('id', decided.id).select('*').single()
         if (doneError) {throw doneError}
         decided = done as ApprovalRow
       } catch (err) {
-        const message = err instanceof ApplyError ? err.message : 'Could not apply this change.'
-        if (!(err instanceof ApplyError)) {captureError(err, { route: 'PATCH /api/admin/outreach/approvals/[id]', step: 'apply', id: decided.id })}
+        const known = err instanceof ApplyError || err instanceof SeoApplyError
+        const message = known ? err.message : 'Could not apply this change.'
+        if (!known) {captureError(err, { route: 'PATCH /api/admin/outreach/approvals/[id]', step: 'apply', id: decided.id })}
         // Back to pending (edits kept), with the reason on the item.
         await supabase.from('approvals').update({
           status: 'pending', decided_by: null, decided_at: null, decision_note: null, apply_error: message, updated_at: new Date().toISOString(),
         }).eq('id', decided.id)
-        return NextResponse.json({ error: message, code: 'approval_apply_failed' }, { status: err instanceof ApplyError ? err.status : 500 })
+        return NextResponse.json({ error: message, code: 'approval_apply_failed' }, { status: known ? err.status : 500 })
       }
+    }
+
+    // A rejected or redone SEO item closes its proposal, brief or seed.
+    if ((decision === 'reject' || decision === 'redo') && isSeoItem(decided)) {
+      await closeSeoItem(supabase, decided, caller.userId)
     }
 
     logAdminAction({

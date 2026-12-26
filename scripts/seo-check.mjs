@@ -104,5 +104,52 @@ await check('migration: seed v1 in the SQL equals docs/seo-agent-seed.md', () =>
   assert.equal(m[1], SEED_MD.replace(/\r\n/g, '\n').trimEnd() + '\n')
 })
 
+const values = await import(tsUrl('src/lib/seo/values.ts'))
+const rules = await import(tsUrl('src/lib/seo/approval-rules.ts'))
+
+await check('values: title / description lengths, banned words, dashes, pricing = Tier 3', () => {
+  assert.equal(values.checkTier1Values('title', { title: 'Tech YouTuber Sponsorship Rates by Niche' }).ok, true)
+  assert.match(values.checkTier1Values('title', { title: 'x'.repeat(71) }).error, /at most 70/)
+  assert.match(values.checkTier1Values('title', { title: 'Unlock the best tech creators today' }).error, /banned words: unlock/)
+  assert.match(values.checkTier1Values('title', { title: 'Tech creators \u2014 the full list here' }).error, /dashes/)
+  assert.match(values.checkTier1Values('title', { title: 'Free marketplace for tech creators' }).error, /Tier 3/)
+  assert.match(values.checkTier1Values('description', { description: 'Sponsor rates for tech YouTubers from $500 per video, by niche and country here.' }).error, /Tier 3/)
+  assert.match(values.checkTier1Values('description', { description: 'Too short' }).error, /at least 50/)
+  // "can" as a word is banned, "scan" is not.
+  assert.deepEqual(values.bannedFound('Scan creators you can trust'), ['can'])
+})
+
+await check('values: FAQ needs questions with "?", links stay on the site', () => {
+  const faq = values.checkTier1Values('faq', { faq: [{ q: 'How do brands find tech creators?', a: 'Search by niche, platform and country, then message creators directly.' }] })
+  assert.equal(faq.ok, true)
+  assert.match(values.checkTier1Values('faq', { faq: [{ q: 'No question mark here', a: 'An answer that is long enough to pass.' }] }).error, /ending in/)
+  assert.equal(values.checkTier1Values('internal_links', { internal_links: [{ href: '/blog/tech-influencer-rates-2026', label: 'Tech creator rates' }] }).ok, true)
+  for (const href of ['https://evil.com', '//evil.com', '/blog/../admin', 'javascript:alert(1)']) {
+    assert.equal(values.checkTier1Values('internal_links', { internal_links: [{ href, label: 'A link label' }] }).ok, false, href)
+  }
+  assert.equal(values.checkTier1Values('page', {}).ok, false)
+})
+
+await check('values: override paths are public pages only', () => {
+  assert.equal(values.isOverridePath('/blog/tech-influencer-rates-2026'), true)
+  assert.equal(values.isOverridePath('/'), true)
+  for (const p of ['/admin/seo', '/api/x', '/dashboard', 'blog/x', '/Blog', '/a//b']) {assert.equal(values.isOverridePath(p), false, p)}
+})
+
+await check('approval rules: only Tier 1, briefs and seeds apply; edits only the Tier 1 value', () => {
+  assert.equal(rules.seoApplies({ type: 'seo_proposal', payload: { tier: 1 } }), true)
+  for (const tier of [0, 2, 3, 4]) {assert.equal(rules.seoApplies({ type: 'seo_proposal', payload: { tier } }), false, String(tier))}
+  assert.equal(rules.seoApplies({ type: 'task', payload: { tier: 4 } }), false)
+  assert.equal(rules.seoApplies({ type: 'brief', payload: {} }), true)
+  assert.equal(rules.seoApplies({ type: 'rule_change', payload: { seed_id: 's1' } }), true)
+  assert.equal(rules.isSeoItem({ type: 'rule_change', payload: {} }), false) // an agent's own rule_change stays as before
+  const item = { type: 'seo_proposal', payload: { tier: 1, kind: 'title', path: '/blog/x', proposal_id: 'p1' } }
+  const ok = rules.checkSeoPayload(item, { after: { title: 'Tech YouTuber Sponsorship Rates by Niche' }, path: '/admin', tier: 3 })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.payload.path, '/blog/x') // only `after` is taken from the edit
+  assert.equal(ok.payload.tier, 1)
+  assert.equal(rules.checkSeoPayload({ type: 'seo_proposal', payload: { tier: 3, kind: 'tier3' } }, { after: {} }).ok, false)
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

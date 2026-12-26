@@ -5,8 +5,10 @@ import Link from 'next/link'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, RotateCcw, ShieldOff, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
-  AGENT_STATUS_ACTIONS, APPLY_TYPES, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
+  AGENT_STATUS_ACTIONS, appliesOnApprove, APPROVAL_TYPE_LABELS, approvalSummary, type ApprovalDecision, type ApprovalRow,
 } from '@/lib/outreach/approvals'
+import { isSeoItem } from '@/lib/seo/approval-rules'
+import { SeoApprovalDetails } from '@/components/admin/seo/SeoApprovalDetails'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
 import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
@@ -194,7 +196,8 @@ export function ApprovalCard({ item, onDecide }: {
   const [busy, setBusy] = useState(false)
   const [dialog, setDialog] = useState<'reject' | 'redo' | null>(null)
   const pending = item.status === 'pending'
-  const appliesChange = APPLY_TYPES.includes(item.type)
+  const appliesChange = appliesOnApprove(item)
+  const seo = isSeoItem(item)
   const draftEdited = draft !== (item.draft ?? '')
   const payloadEdited = useMemo(() => JSON.stringify(payload) !== JSON.stringify(item.payload ?? {}), [payload, item.payload])
   const edited = draftEdited || payloadEdited
@@ -295,7 +298,13 @@ export function ApprovalCard({ item, onDecide }: {
             </div>
           )}
 
-          {appliesChange && (
+          {seo && (
+            <div className="rounded-lg border border-slate-800 p-3">
+              <SeoApprovalDetails type={item.type} payload={payload} pending={pending} onChange={setPayload} />
+            </div>
+          )}
+
+          {appliesChange && !seo && (
             <div className="rounded-lg border border-slate-800 p-3">
               <p className="mb-2 text-xs uppercase tracking-wide text-slate-500">Change to apply when approved</p>
               {pending ? <PayloadEditor item={item} payload={payload} onChange={setPayload} /> : <p className="text-sm text-slate-300">{approvalSummary(item)}</p>}
@@ -308,10 +317,10 @@ export function ApprovalCard({ item, onDecide }: {
           {(item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
             <div>
               <p className="mb-1 flex items-center gap-1 text-xs uppercase tracking-wide text-slate-500">
-                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : 'Draft'}{pending ? ' (edit in place)' : ''}
+                <Pencil className="h-3 w-3" /> {seo ? (item.type === 'rule_change' ? 'Diff against the active seed' : 'Details') : item.type === 'question' ? 'Question for you' : 'Draft'}{pending && !seo ? ' (edit in place)' : ''}
               </p>
-              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))}
-                className={cn(inputClass, 'font-sans leading-relaxed')} />
+              <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending || seo} rows={Math.min(seo ? 24 : 14, Math.max(4, draft.split('\n').length + 1))}
+                className={cn(inputClass, seo ? 'font-mono text-xs' : 'font-sans leading-relaxed')} />
               {item.type === 'reply' && pending && (
                 <p className="mt-1 text-xs text-slate-500">Nothing is sent yet: approving marks the draft approved. Copy it into the mailbox to reply.</p>
               )}

@@ -1,0 +1,166 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import Link from 'next/link'
+import { AlertTriangle, ClipboardPaste, RefreshCw } from 'lucide-react'
+import { useDocumentTitle } from '@/hooks/useDocumentTitle'
+import { Card, buttonClass, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
+import { daysBetween, SEED_STALE_DAYS } from '@/lib/seo/limits'
+
+interface SeedListItem {
+  id: string
+  version: number
+  status: 'proposed' | 'active' | 'superseded' | 'rejected'
+  source: string
+  note: string | null
+  approval_id: string | null
+  created_at: string
+  activated_at: string | null
+}
+
+interface SeedsResponse {
+  ready: boolean
+  active: { id: string; version: number; activated_at: string; content: string } | null
+  seeds: SeedListItem[]
+  counts?: { competitors: number; keywords: number }
+  error?: string
+}
+
+const STATUS_STYLE: Record<SeedListItem['status'], string> = {
+  active: 'bg-emerald-500/15 text-emerald-300',
+  proposed: 'bg-amber-500/15 text-amber-300',
+  superseded: 'bg-slate-800 text-slate-400',
+  rejected: 'bg-red-500/10 text-red-300',
+}
+
+// /admin/seo/research (admins): the twice-monthly research handoff. Paste
+// the updated seo-agent-seed.md; it goes to Approvals as a rule_change with
+// the diff against the active seed. Approving makes it active and re-syncs
+// competitors and keywords. Agent 2 reads only the active seed.
+export default function SeoResearchPage() {
+  useDocumentTitle('SEO research')
+  const [data, setData] = useState<SeedsResponse | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [content, setContent] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [showActive, setShowActive] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    const res = await fetch('/api/admin/seo/seeds')
+    const body = (await res.json().catch(() => ({}))) as SeedsResponse
+    setLoading(false)
+    if (!res.ok) {
+      setMessage({ kind: 'error', text: body.error ?? 'Could not load the seeds' })
+      return
+    }
+    setData(body)
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const submit = async () => {
+    setBusy(true)
+    setMessage(null)
+    const res = await fetch('/api/admin/seo/seeds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, note: note.trim() || null }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string; fields?: Record<string, string[]> }
+    setBusy(false)
+    if (!res.ok) {
+      setMessage({ kind: 'error', text: body.fields?.content?.[0] ?? body.error ?? 'Could not save the seed' })
+      return
+    }
+    setMessage({ kind: 'ok', text: body.message ?? 'Saved' })
+    setContent('')
+    setNote('')
+    void load()
+  }
+
+  const age = data?.active ? daysBetween(data.active.activated_at, new Date()) : null
+  const due = age === null || age > SEED_STALE_DAYS
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-white">SEO research</h1>
+          <p className="text-sm text-slate-400">Paste the updated seed twice a month. Agent 2 reads only the active seed.</p>
+        </div>
+        <button onClick={() => void load()} className={ghostButtonClass} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>
+      </div>
+
+      {data && !data.ready && (
+        <p className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+          <AlertTriangle className="h-4 w-4" /> Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.
+        </p>
+      )}
+
+      {data?.ready && (
+        <Card title="Active seed">
+          {data.active ? (
+            <div className="space-y-2 text-sm text-slate-300">
+              <p>
+                Version {data.active.version}, active since {new Date(data.active.activated_at).toLocaleDateString()} ({age} days).
+                {' '}{data.counts?.competitors ?? 0} competitors and {data.counts?.keywords ?? 0} keywords synced.
+              </p>
+              {due && (
+                <p className="flex items-center gap-2 text-amber-300"><AlertTriangle className="h-4 w-4" /> SEO research due: the seed is older than {SEED_STALE_DAYS} days.</p>
+              )}
+              <button onClick={() => setShowActive(!showActive)} className="text-xs text-violet-300 hover:underline">{showActive ? 'Hide' : 'Show'} the active seed</button>
+              {showActive && <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300">{data.active.content}</pre>}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">No active seed yet.</p>
+          )}
+        </Card>
+      )}
+
+      {data?.ready && (
+        <Card title="Paste an updated seed">
+          <div className="space-y-3">
+            <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={16} placeholder="# SEO agent seed (Agent 2) ..." className={`${inputClass} font-mono text-xs`} />
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional): what changed in this research" className={inputClass} maxLength={500} />
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">Saving sends it to Approvals with a diff. Nothing changes until you approve it there.</p>
+              <button onClick={() => void submit()} disabled={busy || content.trim().length < 200} className={buttonClass}>
+                <ClipboardPaste className="h-4 w-4" /> Send to Approvals
+              </button>
+            </div>
+            {message && (
+              <p className={message.kind === 'ok' ? 'text-sm text-emerald-300' : 'text-sm text-red-300'}>
+                {message.text}
+                {message.kind === 'ok' && <> · <Link href="/admin/outreach/approvals" className="underline">Open Approvals</Link></>}
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {data?.ready && data.seeds.length > 0 && (
+        <Card title="History">
+          <table className="w-full text-left text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr><th className="py-1">Version</th><th className="py-1">Status</th><th className="py-1">Saved</th><th className="py-1">Active since</th><th className="py-1">Note</th></tr>
+            </thead>
+            <tbody className="text-slate-300">
+              {data.seeds.map((s) => (
+                <tr key={s.id} className="border-t border-slate-800">
+                  <td className="py-2">{s.version}</td>
+                  <td className="py-2"><span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[s.status]}`}>{s.status}</span></td>
+                  <td className="py-2">{new Date(s.created_at).toLocaleDateString()}</td>
+                  <td className="py-2">{s.activated_at ? new Date(s.activated_at).toLocaleDateString() : ''}</td>
+                  <td className="py-2 text-slate-400">{s.note}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+    </div>
+  )
+}

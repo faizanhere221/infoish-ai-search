@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createServerSupabase } from '@/lib/db'
+import { parseSeed } from '@/lib/seo/seed'
+
+type Supabase = ReturnType<typeof createServerSupabase>
+
+// Agent 2 (SEO) server helpers. Routes live under /api/admin/seo/*:
+// middleware already limits /api/admin/* to staff with a live role, sends
+// outreach members a 403 there, and checks agent keys (scopes in
+// src/lib/agent-access.ts) on every request.
+
+export interface SeoCaller {
+  userId: string
+  isAdmin: boolean
+  isSuperAdmin: boolean
+  isAgent: boolean
+  agentName: string | null
+  agentKeyId: string | null
+}
+
+export function getSeoCaller(request: NextRequest): SeoCaller | null {
+  const userId = request.headers.get('x-user-id')
+  const role = request.headers.get('x-user-role') ?? ''
+  if (!userId || !['admin', 'super_admin', 'agent'].includes(role)) {return null}
+  const isAgent = role === 'agent'
+  return {
+    userId,
+    isAdmin: role === 'admin' || role === 'super_admin',
+    isSuperAdmin: role === 'super_admin',
+    isAgent,
+    agentName: isAgent ? request.headers.get('x-agent-name') : null,
+    agentKeyId: isAgent ? request.headers.get('x-agent-key-id') : null,
+  }
+}
+
+export const seoUnauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+export const seoForbidden = () => NextResponse.json({ error: 'Admin access required' }, { status: 403 })
+
+export const NEEDS_SEO_MIGRATION = {
+  error: 'Run supabase/seo_agent_migration.sql in the Supabase SQL Editor first.',
+  code: 'seo_migration_needed',
+}
+
+/** 0 until supabase/seo_agent_migration.sql has run. One cheap RPC; no in-memory cache (serverless). */
+export async function seoSchemaVersion(supabase: Supabase): Promise<number> {
+  const { data, error } = await supabase.rpc('seo_schema_version')
+  if (error) {return 0}
+  return typeof data === 'number' ? data : Number(data) || 0
+}
+
+export interface SeedRow {
+  id: string
+  version: number
+  content: string
+  status: 'proposed' | 'active' | 'superseded' | 'rejected'
+  source: string
+  note: string | null
+  approval_id: string | null
+  created_at: string
+  activated_at: string | null
+  synced_at: string | null
+}
+
+/** Parses a seed and makes it the active one, syncing competitors and keywords (seo_activate_seed()). */
+export async function activateSeed(supabase: Supabase, seed: Pick<SeedRow, 'id' | 'content'>, userId: string | null) {
+  const parsed = parseSeed(seed.content)
+  const { data, error } = await supabase.rpc('seo_activate_seed', {
+    p_seed_id: seed.id,
+    p_competitors: parsed.competitors,
+    p_keywords: parsed.keywords,
+    p_user: userId,
+  })
+  if (error) {throw error}
+  return { result: data as Record<string, number>, warnings: parsed.warnings }
+}
+
+/**
+ * The active seed. Seed version 1 comes from the migration with synced_at
+ * NULL: the first read syncs competitors and keywords from it.
+ */
+export async function loadActiveSeed(supabase: Supabase): Promise<SeedRow | null> {
+  const { data, error } = await supabase.from('seo_seeds').select('*').eq('status', 'active').maybeSingle()
+  if (error) {throw error}
+  const seed = data as SeedRow | null
+  if (seed && !seed.synced_at) {
+    await activateSeed(supabase, seed, null)
+    const { data: again, error: againError } = await supabase.from('seo_seeds').select('*').eq('id', seed.id).single()
+    if (againError) {throw againError}
+    return again as SeedRow
+  }
+  return seed
+}

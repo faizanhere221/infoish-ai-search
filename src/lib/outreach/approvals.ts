@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
 import { validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { checkSeoPayload, isSeoItem, seoApplies, seoSummary } from '@/lib/seo/approval-rules'
 
 // The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
 // Agents add items (POST /api/admin/outreach/approvals, scope approvals:write);
@@ -10,6 +11,8 @@ import { validateContactFields, validateLeadField, validatePartnerFields, type P
 export const APPROVAL_TYPES = [
   'reply', 'post', 'dm', 'shortlist', 'question', 'report', 'rule_change',
   'status_change', 'database_update', 'partner_link', 'opt_out',
+  // Agent 2 (SEO), supabase/seo_agent_migration.sql; rules in src/lib/seo/approval-rules.ts
+  'seo_proposal', 'brief', 'task',
 ] as const
 export type ApprovalType = (typeof APPROVAL_TYPES)[number]
 
@@ -17,12 +20,24 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   reply: 'Reply draft', post: 'Post', dm: 'DM to send', shortlist: 'Shortlist', question: 'Question',
   report: 'Report', rule_change: 'Rule change', status_change: 'Status change',
   database_update: 'Creator Database', partner_link: 'Partner', opt_out: 'Opt-out',
+  seo_proposal: 'SEO change', brief: 'Blog brief', task: 'Task for you',
 }
 
 // Approving one of these applies the change, as the approving admin,
 // through the same SQL functions people use (approvals-apply.ts). Every
-// other type is only marked approved in Phase 1 (nothing is sent).
+// other type is only marked approved in Phase 1 (nothing is sent), except
+// the SEO items seoApplies() names (appliesOnApprove()).
 export const APPLY_TYPES: readonly ApprovalType[] = ['status_change', 'database_update', 'partner_link', 'opt_out']
+
+// Created only by the SEO routes / research page, never by POST /approvals.
+export function isSeoOnlyItem(item: { type: string; payload?: Record<string, unknown> | null }): boolean {
+  return isSeoItem(item)
+}
+
+/** True when approving this item applies a change (not only marks it approved). */
+export function appliesOnApprove(item: { type: ApprovalType; payload?: Record<string, unknown> | null }): boolean {
+  return APPLY_TYPES.includes(item.type) || seoApplies(item)
+}
 
 // database_update quality_flags: persona = one person offering several
 // accounts, or a celebrity / fictional name (playbook: flag before pitching).
@@ -195,12 +210,16 @@ function brandContactPart(leadType: string, payload: Record<string, unknown>): {
 }
 
 export function checkApprovalPayload(
-  item: { type: ApprovalType; lead_type?: string | null; lead_id?: string | null },
+  item: { type: ApprovalType; lead_type?: string | null; lead_id?: string | null; payload?: Record<string, unknown> | null },
   payload: Record<string, unknown>,
   lists: PartnerLists,
 ): PayloadCheck {
   const leadType = item.lead_type ?? null
   const leadId = item.lead_id ?? null
+  // SEO items: only the Tier 1 new value is editable (item.payload = what the agent sent).
+  if (isSeoItem({ type: item.type, payload: item.payload ?? payload })) {
+    return item.payload ? checkSeoPayload(item, payload) : { ok: false, error: 'SEO items come from the SEO routes' }
+  }
   switch (item.type) {
     case 'status_change': {
       if (leadType !== 'creator' && leadType !== 'brand') {return { ok: false, error: 'A status change needs a creator or brand lead' }}
@@ -293,6 +312,7 @@ function addEmailLabel(p: Record<string, unknown>): string {
 // One line for the list view: what approving it does.
 export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_id'>): string {
   const p = a.payload ?? {}
+  if (isSeoItem(a)) {return seoSummary(a)}
   switch (a.type) {
     case 'status_change': return `Set ${a.lead_id} to ${String(p.action ?? '?').replace(/_/g, ' ')}${newContactLabel(p)}${addEmailLabel(p)}`
     case 'opt_out': return a.lead_id ? `Opt out ${a.lead_id} (do-not-contact list)${newContactLabel(p)}${addEmailLabel(p)}` : `Add ${String((p.dnc as Record<string, unknown> | undefined)?.value ?? '?')} to the do-not-contact list`

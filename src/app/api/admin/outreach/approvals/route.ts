@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import {
-  APPROVAL_PRIORITIES, APPROVAL_STATUSES, APPROVAL_TYPES, approvalCreateSchema, checkApprovalPayload, type ApprovalRow,
+  APPROVAL_PRIORITIES, APPROVAL_STATUSES, APPROVAL_TYPES, approvalCreateSchema, checkApprovalPayload, isSeoOnlyItem, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
@@ -124,6 +124,11 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase()
     if (!(await outreachFeatures(supabase)).agents) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
     const input = parsed.data
+    // SEO proposals, briefs, Tier 4 tasks and seed changes are created only by
+    // the SEO routes (/api/admin/seo/*), which check tiers and limits first.
+    if (isSeoOnlyItem(input)) {
+      return NextResponse.json({ error: 'Add SEO items through /api/admin/seo/proposals or /api/admin/seo/briefs' }, { status: 400 })
+    }
 
     // The lead must exist and match its type.
     if (input.lead_id) {
@@ -135,7 +140,7 @@ export async function POST(request: NextRequest) {
       if (!data) {return NextResponse.json({ error: 'Lead not found' }, { status: 404 })}
     }
 
-    const check = checkApprovalPayload(input, input.payload, PARTNER_LISTS)
+    const check = checkApprovalPayload({ type: input.type, lead_type: input.lead_type, lead_id: input.lead_id }, input.payload, PARTNER_LISTS)
     if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
 
     if (input.dedupe_key) {
