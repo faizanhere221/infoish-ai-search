@@ -120,7 +120,7 @@ export function analyzePage(url: string, html: string, siteUrl: string): PageFac
   })
 
   // Pricing and fee claims in the visible text.
-  for (const hit of pricingDrift(pageText(html))) {
+  for (const hit of pricingDrift(pageText(html), new URL(url).pathname)) {
     issues.push({ type: 'pricing_drift', url, key: `${hit.rule}:${hit.snippet.slice(0, 120)}`, summary: `Pricing wording (${hit.rule.replace(/_/g, ' ')}): "${hit.snippet.slice(0, 160)}"`, evidence: { rule: hit.rule, snippet: hit.snippet } })
   }
 

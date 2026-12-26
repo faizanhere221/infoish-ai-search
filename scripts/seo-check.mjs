@@ -378,6 +378,20 @@ await check('technical: the pricing scan follows the approved lines', () => {
   assert.deepEqual(tech.pricingDrift('We take a 5% commission.').map((h) => h.rule), ['fee_percent'])
   assert.deepEqual(tech.pricingDrift('Our fee has a $50 minimum.').map((h) => h.rule), ['fee_minimum'])
   assert.deepEqual(tech.pricingDrift('Infoishai keeps your money in escrow.').map((h) => h.rule), ['escrow'])
+  // The admin-approved allowlist: that page, that rule, that phrase only.
+  const post = '/blog/free-vs-enterprise-influencer-platforms'
+  const s1 = 'On a free marketplace with no platform fee, the tool costs nothing.'
+  const s2 = 'Price No subscription and, on  some marketplaces, no platform fee Annual subscription, often quoted by sales'
+  assert.deepEqual(tech.pricingDrift(s1, post), [])
+  assert.deepEqual(tech.pricingDrift(s2, post), [])
+  assert.deepEqual(tech.pricingDrift(s1, `${post}/`), [])
+  assert.deepEqual(tech.pricingDrift(s1).map((h) => h.rule), ['no_platform_fees']) // no path: flagged
+  assert.deepEqual(tech.pricingDrift(s1, '/pricing').map((h) => h.rule), ['no_platform_fees']) // other page: flagged
+  assert.deepEqual(tech.pricingDrift('Infoishai has no platform fees.', post).map((h) => h.rule), ['no_platform_fees']) // other words on that page: flagged
+  for (const a of tech.PRICING_ALLOWLIST) {
+    assert.ok(a.approved_by && /^\d{4}-\d{2}-\d{2}$/.test(a.approved_on) && a.reason && a.phrase.length >= 20, `allowlist entry needs an approver, date, reason and a real phrase: ${a.phrase}`)
+    assert.ok(a.path.startsWith('/') && !a.path.endsWith('/'))
+  }
 })
 
 await check('technical: the seo key reports issues; no other agent does, and nothing reads them but admins', () => {

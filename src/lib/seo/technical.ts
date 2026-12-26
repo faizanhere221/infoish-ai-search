@@ -81,8 +81,45 @@ export interface PricingHit { rule: 'no_platform_fees' | 'escrow' | 'fee_percent
 
 const OURS = /\b(infoishai|we|our|us)\b/i
 
-/** Sentences on a public page that break the approved pricing wording. Other platforms' fees are left alone. */
-export function pricingDrift(text: string): PricingHit[] {
+/**
+ * Sentences an admin read and approved: they match a rule but describe
+ * other platforms, not Infoishai. Each entry is one page, one rule and one
+ * exact phrase (case and spacing ignored), so the same words anywhere else
+ * are still flagged. Add an entry only with the approving admin's name, in a
+ * commit they approve; nothing adds one automatically.
+ */
+export interface PricingAllow { path: string; rule: PricingHit['rule']; phrase: string; reason: string; approved_by: string; approved_on: string }
+
+export const PRICING_ALLOWLIST: readonly PricingAllow[] = [
+  {
+    path: '/blog/free-vs-enterprise-influencer-platforms', rule: 'no_platform_fees',
+    phrase: 'No subscription and, on some marketplaces, no platform fee',
+    reason: 'Comparison table cell about free marketplaces in general, not Infoishai.',
+    approved_by: 'Faizan (super admin)', approved_on: '2026-12-27',
+  },
+  {
+    path: '/blog/free-vs-enterprise-influencer-platforms', rule: 'no_platform_fees',
+    phrase: 'On a free marketplace with no platform fee, the tool costs nothing.',
+    reason: 'Describes free marketplaces in general, not Infoishai.',
+    approved_by: 'Faizan (super admin)', approved_on: '2026-12-27',
+  },
+]
+
+const squash = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim()
+
+/** True when an admin approved this hit on this page (PRICING_ALLOWLIST). */
+export function pricingAllowed(path: string | null, hit: PricingHit, list: readonly PricingAllow[] = PRICING_ALLOWLIST): boolean {
+  if (!path) {return false}
+  const p = path.replace(/\/+$/, '') || '/'
+  return list.some((a) => a.path === p && a.rule === hit.rule && squash(hit.snippet).includes(squash(a.phrase).slice(0, 200)))
+}
+
+/**
+ * Sentences on a public page that break the approved pricing wording. Other
+ * platforms' fees are left alone; with a path, hits on PRICING_ALLOWLIST are
+ * dropped.
+ */
+export function pricingDrift(text: string, path: string | null = null): PricingHit[] {
   const hits: PricingHit[] = []
   const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/)
   for (const raw of sentences) {
@@ -99,5 +136,5 @@ export function pricingDrift(text: string): PricingHit[] {
       if (Number(m[1].replace(/,/g, '')) !== 100) {hits.push({ rule: 'fee_minimum', snippet })}
     }
   }
-  return hits
+  return hits.filter((h) => !pricingAllowed(path, h))
 }
