@@ -34,6 +34,8 @@ Three standalone black-box scripts cover authorization, concurrency, and creator
 
 `npm run test:seo` (`scripts/seo-check.mjs`) covers Agent 2's pure rules (seed parsing, hard limits, Tier 1 values, scopes, blog blocks, every static page on the overrides hook), no writes; `cd agents && npm run seo:check` covers the runner's rules.
 
+`npm run test:cuto -- --confirm=cuto-test` (`scripts/cuto-smoke.mjs`) fetches Cuto's briefing and sends a faithful report in test mode with `CUTO_AGENT_KEY` (never printed), then checks the idempotent replay and the 409 conflict. **It writes two agent_runs rows** (mode test, never counted for delivery or the streak). Point `BASE_URL` at production to smoke-test a deploy.
+
 Expired test tokens: `npm run test:tokens` (`scripts/refresh-test-tokens.mjs`) signs in at `/api/auth/login` with the `TEST_*_EMAIL` / `TEST_*_PASSWORD` accounts in `.env.test.local` and rewrites `BRAND_A_TOKEN`, `CREATOR_A_TOKEN`, `CREATOR_B_TOKEN`, `TEST_CREATOR_TOKEN` there (only tokens missing or expiring within 24 h; `--force` for all). `npm run test:security:fresh` = refresh, then `test:security`. It never prints a token or password. This is a real login, not a minted token, so the rule below still holds. Admin cookies (`ADMIN_TOKEN`, `SUPER_ADMIN_TOKEN`, outreach tokens) are not refreshed by it.
 
 All three just make HTTP calls against `BASE_URL` (default `http://localhost:3000`) — run them against an already-running dev server, don't start a new one for them.

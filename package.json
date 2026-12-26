@@ -13,6 +13,7 @@
     "test:tokens": "node scripts/refresh-test-tokens.mjs",
     "test:outreach": "node scripts/outreach-check.mjs",
     "test:seo": "node scripts/seo-check.mjs",
+    "test:cuto": "node scripts/cuto-smoke.mjs",
     "check:schema": "node scripts/check-schema.mjs"
   },
   "dependencies": {
