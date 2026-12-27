@@ -130,7 +130,7 @@ async function main() {
       }
       let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
       if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {
-        claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model }, prices_per_mtok: cfg.prices_per_mtok }, system, requireEnv('ANTHROPIC_API_KEY'))
+        claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model } }, system, requireEnv('ANTHROPIC_API_KEY'))
         try {
           const l = await claude.run('classify', linesSchema, [
             'Write the headline and the notable-reply lines for today\'s briefing from these facts only.',

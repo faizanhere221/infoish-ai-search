@@ -1,5 +1,6 @@
 import type { BriefingConfig } from '../lib/config.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
+import { budgetLines, type LaneStatus } from '../../src/lib/costs/budget.ts'
 
 // Pure rendering for Agent 7: every number, list and link comes from the
 // facts; the model adds only the headline and the notable-reply lines.
@@ -202,6 +203,8 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   }
   const c = f.cost
   out.push('', `API cost this month: $${c.spent_usd.toFixed(2)} of $${c.budget_usd} (${c.pct}%)${c.paused_non_urgent ? '. Non-urgent agent work is paused.' : '.'}`)
+  // Cost ledger: one line per lane (and the shared cap) at 70% or more.
+  out.push(...budgetLines((c.lanes ?? []) as LaneStatus[]))
 
   const subjectBits = [a.pending ? plural(a.pending, 'approval') : '', a.by_priority.urgent ? `${a.by_priority.urgent} urgent` : '', `${t.replies} replies`]
   return { subject: `[Infoishai] Briefing ${pktDate(f.date)}: ${subjectBits.filter(Boolean).join(', ')}`, text: noDashes(out.join('\n')) + '\n' }
@@ -225,6 +228,18 @@ export function groupAlerts(alerts: BriefingAlert[]): BriefingAlert[][] {
 export function renderAlert(group: BriefingAlert[], base: string): { subject: string; text: string } {
   const a = group[0]
   const name = a.name ?? a.from ?? a.lead_id ?? 'unknown sender'
+  if (a.kind === 'budget') {
+    return {
+      subject: `[Infoishai] Budget ${a.category}%: ${name}`,
+      text: noDashes([
+        `${a.note ?? name}.`,
+        a.category === '100'
+          ? 'Its paid model steps have stopped until next month. Opt-outs, bounces, alerts and logging keep running.'
+          : 'At 100% its paid model steps stop until next month. Opt-outs, bounces, alerts and logging keep running.',
+        `Spend: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`,
+      ].join('\n')) + '\n',
+    }
+  }
   if (a.kind === 'seo_issue') {
     const where = a.note ?? ''
     return {
@@ -254,10 +269,11 @@ export function renderAlertDigest(groups: BriefingAlert[][], base: string): { su
   const brands = groups.filter((g) => g[0].kind === 'brand_reply').length
   const optOuts = groups.filter((g) => g[0].kind === 'opt_out').length
   const seo = groups.filter((g) => g[0].kind === 'seo_issue').length
-  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', seo ? plural(seo, 'critical SEO issue') : ''].filter(Boolean).join(', ')}`
+  const budget = groups.filter((g) => g[0].kind === 'budget').length
+  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', seo ? plural(seo, 'critical SEO issue') : '', budget ? plural(budget, 'budget alert') : ''].filter(Boolean).join(', ')}`
   const lines = groups.map((g) => {
     const a = g[0]
-    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
+    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : a.kind === 'budget' ? 'Budget' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
   })
   return { subject, text: noDashes([...lines, '', `Approvals: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`].join('\n')) + '\n' }
 }

@@ -54,11 +54,13 @@ export async function POST(request: NextRequest) {
     }
     const supabase = createServerSupabase()
     if (!(await outreachFeatures(supabase)).agents) {return NextResponse.json(NEEDS_AGENTS_MIGRATION, { status: 409 })}
+    // counts.ledger is the server's to set (agent-runs/costs/reserve), never the agent's.
+    const { ledger: _ignored, ...counts } = parsed.data.counts
     const { data, error } = await supabase.from('agent_runs').insert({
       agent: caller.agentName,
       key_id: caller.agentKeyId,
       draft_only: parsed.data.draft_only,
-      counts: parsed.data.dry_run ? { ...parsed.data.counts, dry_run: true } : parsed.data.counts,
+      counts: parsed.data.dry_run ? { ...counts, dry_run: true } : counts,
     }).select('id, agent, started_at, status, draft_only').single()
     if (error) {throw error}
     return NextResponse.json({ message: 'Run started', run: data }, { status: 201 })

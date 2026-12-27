@@ -17,6 +17,9 @@ import { verifiedFor } from './types.ts'
 import { analyzePage, duplicateMetadata, linkIssue, robotsIssues, sitemapUrlIssue } from './technical.ts'
 import { checkOAuthScopes, GOOGLE_READONLY_SCOPES, googleCredsFromEnv, shouldFallBack } from './google-auth.ts'
 import { Google, GoogleError } from './google.ts'
+import { estimateItem, Ledger, SCHEMA_OVERHEAD_TOKENS, WEB_SEARCH_PROMPT_TOKENS } from '../lib/ledger.ts'
+import { ApiError, type AdminApi } from '../lib/api.ts'
+import { estimateUsd } from '../../src/lib/costs/prices.ts'
 
 let passed = 0
 function check(name: string, fn: () => void) {
@@ -337,5 +340,47 @@ check('prompt: title and description targets match the limits and the technical 
   assert.ok(analyzePage('https://infoishai.com/x', `<html><head><title>${t61}</title></head></html>`, 'https://infoishai.com').issues.some((i) => i.type === 'title_truncation'))
   assert.ok(!analyzePage('https://infoishai.com/x', `<html><head><title>${'x'.repeat(60)}</title></head></html>`, 'https://infoishai.com').issues.some((i) => i.type === 'title_truncation'))
 })
+
+check('cost ledger: estimates from text sizes, web searches add their worst case', () => {
+  const e = estimateItem({ model: 'claude-sonnet-5-5', systemChars: 25_000, userChars: 5000, maxTokens: 3000, batch: true })
+  assert.equal(e.prompt_tokens, 10_000 + 2000 + SCHEMA_OVERHEAD_TOKENS)
+  assert.equal(e.max_output_tokens, 3000)
+  assert.equal(e.batch, true)
+  const s = estimateItem({ model: 'claude-sonnet-5-5', systemChars: 0, userChars: 0, maxTokens: 2000, webSearches: 1 })
+  assert.equal(s.prompt_tokens, SCHEMA_OVERHEAD_TOKENS + WEB_SEARCH_PROMPT_TOKENS)
+  assert.ok((estimateUsd([s]) ?? 0) >= 0.01)
+  // No prices in any agent config: one versioned table (src/lib/costs/prices.ts).
+  for (const a of ['seo', 'outreach', 'briefing']) {
+    const raw = parse(readFileSync(join(AGENTS_DIR, a, 'config.yaml'), 'utf8')) as Record<string, unknown>
+    assert.equal(raw.prices_per_mtok, undefined, a)
+  }
+})
+
+// The Ledger against a fake API: reserve / defer / before the migration.
+{
+  const calls: string[] = []
+  const fake = (answer: () => unknown) => ({
+    reserveCost: async (b: { step: string }) => { calls.push(`reserve ${b.step}`); return answer() },
+    settleCost: async (id: string) => { calls.push(`settle ${id}`); return { settled: { ok: true, already: false } } },
+  }) as unknown as AdminApi
+  const ok = new Ledger(fake(() => ({ reservation: { ok: true, id: 'r1', estimated_usd: 0.1 } })), 'seo', () => 'run1', true)
+  const r1 = await ok.reserve('plan', [])
+  assert.deepEqual(r1, { ok: true, id: 'r1' })
+  await ok.settle('r1', [])
+  assert.deepEqual(calls, ['reserve plan', 'settle r1'])
+  const deferred = new Ledger(fake(() => ({ reservation: { ok: false, id: 'r2', code: 'lane_cap', reason: 'SEO full' } })), 'seo', () => null, true)
+  const r2 = await deferred.reserve('plan', [])
+  assert.equal(r2.ok, false)
+  assert.equal(deferred.deferred, 1)
+  const before = new Ledger(fake(() => { throw new ApiError(409, 'x', { code: 'cost_migration_needed' }) }), 'seo', () => null, true)
+  assert.deepEqual(await before.reserve('plan', []), { ok: true, id: null })
+  assert.equal(before.enabled, false)
+  const down = new Ledger(fake(() => { throw new ApiError(500, 'x', null) }), 'seo', () => null, true)
+  assert.equal((await down.reserve('plan', [])).ok, false)
+  const off = new Ledger(fake(() => { throw new Error('never called') }), 'seo', () => null, false)
+  assert.deepEqual(await off.reserve('plan', []), { ok: true, id: null })
+  passed++
+  console.log('PASS  cost ledger: reserve goes ahead, defers, can\'t reserve = defer, and works before the migration')
+}
 
 console.log(`\n${passed} passed`)

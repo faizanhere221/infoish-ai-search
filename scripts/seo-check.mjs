@@ -722,5 +722,125 @@ await check('inventory: every column the app reads exists after the original tab
   assert.ok(!/seo_schema_version/.test(fix.replace(/^--.*$/gm, '')), 'the fix leaves the schema version alone')
 })
 
+// ── Cost ledger (step 6, cost_ledger_migration.sql) ─────────────────────────
+const prices = await import(tsUrl('src/lib/costs/prices.ts'))
+const budget = await import(tsUrl('src/lib/costs/budget.ts'))
+const usage = (o) => ({ input_tokens: 0, output_tokens: 0, cache_write_tokens: 0, cache_read_tokens: 0, web_searches: 0, batch: false, ...o })
+// Costs are stored to the millionth of a dollar.
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`)
+
+await check('prices: the confirmed table, versioned with its source and read date', () => {
+  const t = prices.PRICE_TABLE
+  assert.equal(t.read_on, '2026-12-27')
+  assert.match(t.source_url, /^https:\/\/platform\.claude\.com\/docs\/en\/about-claude\/pricing$/)
+  assert.ok(t.version.includes('2026-12-27'))
+  assert.deepEqual(Object.keys(t.models).sort(), ['claude-haiku-5-5', 'claude-sonnet-5-5'])
+  assert.equal(t.batch_factor, 0.5)
+  assert.equal(t.web_search_usd_per_1000, 10)
+  for (const bands of Object.values(t.models)) {
+    for (const b of bands) {near(b.cache_write, b.input * 1.25)}
+  }
+})
+
+await check('prices: Sonnet 5.5 per million tokens', () => {
+  near(prices.callUsd('claude-sonnet-5-5', usage({ input_tokens: 1_000_000 })), 2)
+  near(prices.callUsd('claude-sonnet-5-5', usage({ output_tokens: 1_000_000 })), 10)
+  near(prices.callUsd('claude-sonnet-5-5', usage({ cache_write_tokens: 1_000_000 })), 2.5)
+  near(prices.callUsd('claude-sonnet-5-5', usage({ cache_read_tokens: 1_000_000 })), 0.1)
+  near(prices.callUsd('claude-sonnet-5-5', usage({ input_tokens: 1_000_000, output_tokens: 1_000_000, batch: true })), 6)
+})
+
+await check('prices: Haiku 5.5 in two bands, by input + cache writes + cache reads', () => {
+  // 100,000 prompt tokens exactly: the lower band.
+  near(prices.callUsd('claude-haiku-5-5', usage({ input_tokens: 60_000, cache_read_tokens: 40_000, output_tokens: 1000 })), (60_000 * 0.10 + 40_000 * 0.01 + 1000 * 0.50) / 1e6)
+  // One token more, counted from a cache read: every token at the higher band.
+  near(prices.callUsd('claude-haiku-5-5', usage({ input_tokens: 60_000, cache_read_tokens: 40_001, output_tokens: 1000 })), (60_000 * 0.50 + 40_001 * 0.05 + 1000 * 2.50) / 1e6)
+  near(prices.callUsd('claude-haiku-5-5', usage({ cache_write_tokens: 100_001 })), 100_001 * 0.625 / 1e6)
+  // Batch: half of the band's prices.
+  near(prices.callUsd('claude-haiku-5-5', usage({ input_tokens: 1_000_000, batch: true })), 0.25)
+})
+
+await check('prices: web search $10 per 1,000; unknown models have no price', () => {
+  near(prices.searchUsd(1), 0.01)
+  near(prices.callUsd('claude-sonnet-5-5', usage({ web_searches: 3 })), 0.03)
+  assert.equal(prices.callUsd('claude-opus-5-5', usage({ input_tokens: 10 })), null)
+  assert.equal(prices.estimateUsd([{ model: 'claude-opus-5-5', prompt_tokens: 10, max_output_tokens: 10, batch: false, web_searches: 0, requests: 1 }]), null)
+  // Usage of an unlisted model is still recorded, at the dearest listed band.
+  const w = prices.callUsdOrWorst('claude-opus-5-5', usage({ output_tokens: 1_000_000 }))
+  assert.equal(w.priced, false)
+  near(w.usd, 10)
+})
+
+await check('prices: an estimate is never below the real cost of the same request', () => {
+  const est = prices.estimateUsd([{ model: 'claude-sonnet-5-5', prompt_tokens: 20_000, max_output_tokens: 3000, batch: true, web_searches: 0, requests: 4 }])
+  const real = 4 * prices.callUsd('claude-sonnet-5-5', usage({ cache_write_tokens: 20_000, output_tokens: 3000, batch: true }))
+  assert.ok(est >= real)
+  // Haiku: a prompt estimated over 100,000 tokens takes the higher band.
+  const hi = prices.estimateUsd([{ model: 'claude-haiku-5-5', prompt_tokens: 150_000, max_output_tokens: 0, batch: false, web_searches: 0, requests: 1 }])
+  near(hi, 150_000 * 0.625 / 1e6)
+  assert.ok(prices.tokensFromChars(10_000) >= 10_000 / 3)
+})
+
+await check('budget: subcaps add up to the $50 shared cap', () => {
+  assert.deepEqual(budget.LANE_CAPS, { seo: 8, outreach: 12, discovery: 8, reserve: 18, contingency: 4 })
+  assert.equal(Object.values(budget.LANE_CAPS).reduce((a, b) => a + b, 0), budget.SHARED_CAP_USD)
+  assert.equal(budget.SHARED_CAP_USD, 50)
+})
+
+await check('budget: reserve rules (lane cap, shared cap, 90% pause, reserve purposes, contingency, unknown price)', () => {
+  const s = (o = {}) => ({ ...budget.emptySpend(), ...o })
+  assert.equal(budget.reserveDecision(s(), 'seo', 0.5, null, 'seo').ok, true)
+  assert.equal(budget.reserveDecision(s({ seo: 7.9 }), 'seo', 0.2, null, 'seo').code, 'lane_cap')
+  assert.equal(budget.reserveDecision(s({ seo: 7.9 }), 'seo', 0.1, null, 'seo').ok, true)
+  assert.equal(budget.reserveDecision(s(), 'seo', null, null, 'seo').code, 'price_unknown')
+  assert.equal(budget.reserveDecision(s(), 'outreach', 0.1, null, 'seo').code, 'lane_not_allowed')
+  assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, null, 'outreach').code, 'lane_not_allowed')
+  assert.equal(budget.reserveDecision(s(), 'reserve', 0.1, null, 'outreach').code, 'reserve_purpose')
+  assert.equal(budget.reserveDecision(s(), 'reserve', 0.1, 'brand_reply', 'outreach').ok, true)
+  // Shared at 90%: non-urgent lanes stop, the reserve keeps going.
+  const at90 = s({ seo: 5, outreach: 12, discovery: 8, reserve: 20 })
+  assert.equal(budget.reserveDecision(at90, 'seo', 0.01, null, 'seo').code, 'shared_pause')
+  assert.equal(budget.reserveDecision(at90, 'reserve', 0.5, 'shortlist', 'outreach').code, 'lane_cap')
+  assert.equal(budget.reserveDecision(s({ seo: 5, outreach: 12, discovery: 8, reserve: 17 }), 'reserve', 0.5, 'shortlist', 'outreach').ok, true)
+  assert.equal(budget.reserveDecision(s({ seo: 8, outreach: 12, discovery: 8, reserve: 17.9 }), 'reserve', 0.5, 'urgent_exception', 'outreach').code, 'lane_cap')
+})
+
+await check('budget: alert levels at 70 / 90 / 100 per lane and shared, briefing lines from 70%', () => {
+  const rows = budget.budgetStatus({ ...budget.emptySpend(), seo: 5.6, outreach: 11, reserve: 0, discovery: 8 })
+  const by = Object.fromEntries(rows.map((r) => [r.lane, r]))
+  assert.equal(by.seo.level, 70)
+  assert.equal(by.outreach.level, 90)
+  assert.equal(by.discovery.level, 100)
+  assert.equal(by.reserve.level, 0)
+  assert.equal(by.shared.spent_usd, 24.6)
+  const lines = budget.budgetLines(rows)
+  assert.equal(lines.length, 3)
+  assert.ok(lines.some((l) => l.startsWith('Budget: Discovery at 100%') && l.includes('stop')))
+  for (const l of lines) {assert.ok(!/[\u2013\u2014]/.test(l))}
+  assert.equal(budget.legacyLane('outreach'), 'outreach')
+  assert.equal(budget.legacyLane('briefing'), 'outreach')
+  assert.equal(budget.legacyLane('seo'), 'seo')
+  assert.equal(budget.legacyLane('creator_discovery'), 'discovery')
+})
+
+await check('cost ledger: the migration mirrors the caps, the lanes and the rules', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/cost_ledger_migration.sql'), 'utf8')
+  for (const s of ['SELECT 9', '"seo": 8, "outreach": 12, "discovery": 8, "reserve": 18, "contingency": 4', 'v_shared_cap NUMERIC := 50',
+    "('brand_reply', 'shortlist', 'urgent_exception')", 'v_shared_cap * 0.9', "pg_advisory_xact_lock(hashtext('cost_ledger_reserve'))",
+    "COALESCE(r.counts->>'ledger', 'false') <> 'true'", "WHEN r.agent IN ('seo', 'seo_research', 'writer') THEN 'seo'",
+    "WHEN r.agent IN ('creator_discovery', 'brand_discovery') THEN 'discovery'", "WHEN r.agent = 'shortlists' THEN 'reserve'",
+    'ALTER TABLE cost_ledger ENABLE ROW LEVEL SECURITY', 'ALTER TABLE cost_alerts ENABLE ROW LEVEL SECURITY',
+    'GRANT SELECT, INSERT, UPDATE, DELETE ON public.cost_ledger TO service_role', 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.cost_alerts TO service_role']) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  assert.ok(!/TO (anon|authenticated)/.test(sql.replace(/FROM [^;]*;/g, '')))
+  const server = readFileSync(path.join(REPO_ROOT, 'src/lib/seo/server.ts'), 'utf8')
+  assert.ok(server.includes('costLedger: 9'))
+  const access = readFileSync(path.join(REPO_ROOT, 'src/lib/agent-access.ts'), 'utf8')
+  assert.ok(access.includes('/agent-runs/costs/reserve'))
+  const docker = readFileSync(path.join(REPO_ROOT, 'agents/Dockerfile'), 'utf8')
+  assert.ok(docker.includes('src/lib/costs/prices.ts') && docker.includes('src/lib/costs/budget.ts'))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

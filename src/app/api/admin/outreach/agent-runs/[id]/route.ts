@@ -39,9 +39,16 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     if (curError) {throw curError}
     if (!current) {return NextResponse.json({ error: 'Run not found' }, { status: 404 })}
     const dryRun = (current.counts as Record<string, unknown> | null)?.dry_run === true
+    // counts.ledger is set by the server when the run first reserves
+    // (agent-runs/costs/reserve): its cost then lives in cost_ledger, and
+    // cost_usd stops counting toward the month. An update can't clear it.
+    const onLedger = (current.counts as Record<string, unknown> | null)?.ledger === true
     const update: Record<string, unknown> = { status }
     if (status !== 'running') {update.finished_at = new Date().toISOString()}
-    if (counts) {update.counts = dryRun ? { ...counts, dry_run: true } : counts}
+    if (counts) {
+      const { ledger: _ignored, ...rest } = counts
+      update.counts = { ...rest, ...(dryRun ? { dry_run: true } : {}), ...(onLedger ? { ledger: true } : {}) }
+    }
     if (cursor && !dryRun) {update.cursor = cursor}
     if (cost_usd !== undefined) {update.cost_usd = Math.round(cost_usd * 10_000) / 10_000}
     if (runError !== undefined) {update.error = runError}

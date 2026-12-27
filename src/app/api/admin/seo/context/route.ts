@@ -113,7 +113,9 @@ export async function GET(request: NextRequest) {
       }))
       : null
 
-    const seoSpent = runs.reduce((s, r) => s + (Number(r.cost_usd) || 0), 0)
+    // The SEO lane (cost ledger from schema 9: usage + open reservations, so a
+    // Batch job still running counts at its reserved estimate).
+    const seoSpent = cost.lanes.find((l) => l.lane === 'seo')?.spent_usd ?? runs.reduce((s, r) => s + (Number(r.cost_usd) || 0), 0)
     const webSearches = runs.reduce((s, r) => s + (Number(r.counts?.web_searches) || 0), 0)
 
     return NextResponse.json({
@@ -138,6 +140,8 @@ export async function GET(request: NextRequest) {
         web_searches_month: webSearches,
         seo_spent_usd: Math.round(seoSpent * 10_000) / 10_000,
         shared: cost,
+        // true: reserve each paid step (POST /api/admin/outreach/agent-runs/costs/reserve).
+        ledger: cost.ledger,
       },
       pages: [
         ...STATIC_PAGES.map((p) => ({ path: p.path, kind: p.path.startsWith('/blog/') ? 'post' : 'page' })),

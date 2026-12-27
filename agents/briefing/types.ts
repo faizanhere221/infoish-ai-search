@@ -45,7 +45,11 @@ export interface BriefingFacts {
   runs: { agent: string; started_at: string; finished_at: string | null; status: string; error: string | null; read: number | null; approvals_added: number | null; errors: number | null; mailbox_errors: string[]; cost_usd: number }[]
   last_run: Record<string, string | null>
   followups_due_tomorrow: { creators: number; brands: number }
-  cost: { month: string; spent_usd: number; budget_usd: number; pct: number; paused_non_urgent: boolean; runs: number }
+  cost: {
+    month: string; spent_usd: number; budget_usd: number; pct: number; paused_non_urgent: boolean; runs: number
+    // Per lane and the shared cap (cost ledger); absent from older servers.
+    lanes?: { lane: string; label: string; spent_usd: number; cap_usd: number; pct: number; level: 0 | 70 | 90 | 100 }[]
+  }
   briefing_emails_today: number
   // Schema 17 (outreach_youtube_refresh_migration.sql + outreach_field_sources_migration.sql); absent before it.
   retention?: {
@@ -95,7 +99,7 @@ export interface BriefingFacts {
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out' | 'seo_issue'
+  kind: 'brand_reply' | 'opt_out' | 'seo_issue' | 'budget'
   lead_type: string | null
   lead_id: string | null
   name: string | null

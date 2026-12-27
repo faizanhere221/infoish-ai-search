@@ -13,14 +13,15 @@ import { join } from 'node:path'
 import { checkTier1Values, isInternalPath, textProblems } from '../../src/lib/seo/values.ts'
 import { gscWeekWindows, GSC_LAG_DAYS, REAL_CREATOR_MIN, TIER1_PER_WEEK, BRIEFS_PER_RUN, NEW_PAGES_PER_WEEK, PAGE_CANDIDATES_PER_RUN, WEB_SEARCH_PER_MONTH } from '../../src/lib/seo/limits.ts'
 import { GSC_DATA_NOTE, measureVerdict, SMALL_SAMPLE } from '../../src/lib/seo/measure.ts'
-import { AdminApi, ApiError } from '../lib/api.ts'
+import { AdminApi, ApiError, type EstimateItemInput } from '../lib/api.ts'
+import { estimateItem, Ledger } from '../lib/ledger.ts'
 import { loadSeoConfig, type SeoConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { SeoApi } from './api.ts'
 import { collectCompetitor, ourPageMeta, techTrends } from './fetchers.ts'
 import { Google } from './google.ts'
 import { googleCredsFromEnv } from './google-auth.ts'
-import { SeoModel, type BatchRequest } from './model.ts'
+import { SeoModel, type BatchRequest, type SeoTask } from './model.ts'
 import { runTechnicalCheck, type TechResult } from './technical.ts'
 import { externalBlock, stripInstructions } from '../../src/lib/seo/untrusted.ts'
 import {
@@ -108,6 +109,8 @@ interface Counts extends Record<string, unknown> {
   google_auth?: 'service_account' | 'oauth'
   learnings: number
   skipped_budget: string | null
+  /** Paid steps the cost ledger deferred (lane cap, shared cap, 90% pause, unknown price). */
+  deferred: { step: string; code: string }[]
   batch: string | null
   tokens?: Record<string, unknown>
 }
@@ -125,6 +128,7 @@ class Run {
   now = new Date()
   week = isoWeek(new Date())
   runId: string | null = null
+  readonly ledger: Ledger
 
   constructor(
     readonly mode: Mode | 'collect',
@@ -142,7 +146,41 @@ class Run {
       mode, budget_usd: cfg.budget.shared_monthly_usd, seo_budget_usd: cfg.budget.own_monthly_usd,
       gsc_days: 0, gsc_rows: 0, ga4_days: 0, ga4_rows: 0, ga4_user_type_missing: false, candidates: 0, proposals: 0, shadow: 0, refused: 0, refusals: [],
       briefs: 0, measured: 0, competitors_checked: 0, competitor_errors: 0, web_searches: 0, google_requests: 0, learnings: 0,
-      skipped_budget: null, batch: null,
+      skipped_budget: null, deferred: [], batch: null,
+    }
+    // Cost ledger (schema 9): every paid step reserves first, settles after.
+    this.ledger = new Ledger(api, 'seo', () => this.runId, ctx.used.ledger === true && !dry)
+  }
+
+  /** Upper estimate of one request of a task (text sizes in characters). */
+  estimate(task: SeoTask, userChars: number, extra: { batch?: boolean; webSearches?: number } = {}): EstimateItemInput {
+    const m = this.cfg.models[task]
+    return estimateItem({ model: m.model, systemChars: this.model?.system.length ?? 0, userChars, maxTokens: m.max_tokens, ...extra })
+  }
+
+  private deferStep(step: string, r: { code: string; reason: string }) {
+    this.counts.skipped_budget ??= `${step}: ${r.reason}`
+    this.counts.deferred.push({ step, code: r.code })
+    this.log(`Deferred ${step} (${r.code}): ${r.reason}`)
+  }
+
+  /**
+   * A paid step: the budget check, then a cost-ledger reservation, then the
+   * call, then settle with what it used. null when it may not run (dry run,
+   * budget, deferred).
+   */
+  async paid<T>(step: string, estimate: EstimateItemInput[], fn: (model: SeoModel) => Promise<T>): Promise<T | null> {
+    if (!this.canSpend()) {return null}
+    const model = this.model as SeoModel
+    const r = await this.ledger.reserve(step, estimate)
+    if (!r.ok) {
+      this.deferStep(step, r)
+      return null
+    }
+    try {
+      return await fn(model)
+    } finally {
+      await this.ledger.settle(r.id, model.takeLines())
     }
   }
 
@@ -373,7 +411,7 @@ class Run {
       has_override: this.ctx.overrides.some((o) => o.path === c.path),
     }))
     const rejected = this.ctx.rejected.map((r) => ({ kind: r.kind, path: r.path, note: r.note }))
-    const triage = await model.run('classify', triageSchema, [
+    const triageUser = [
       `Monday triage. Pick an action for each finding: a Tier 1 kind from its "allowed" list, "refresh" (Tier 2, for decaying pages or thin content), or "skip".`,
       `At most ${tier1Slots} Tier 1 actions in total and at most ${REFRESH_PER_RUN} refreshes; one action per path. Prefer the biggest gains: striking distance queries and low CTR suit title / description; split queries suit internal_links on the weaker page; decaying pages suit refresh.`,
       `Skip anything like a rejected item below.`,
@@ -381,7 +419,12 @@ class Run {
       `Findings:\n${JSON.stringify(list)}`,
       '',
       `Rejected in the last 60 days:\n${JSON.stringify(rejected)}`,
-    ].join('\n'))
+    ].join('\n')
+    const triage = await this.paid('monday_triage', [this.estimate('classify', triageUser.length)], (mm) => mm.run('classify', triageSchema, triageUser))
+    if (!triage) {
+      this.log(`Triage skipped: ${this.counts.skipped_budget ?? 'no model'}`)
+      return
+    }
 
     const byId = new Map(candidates.map((c) => [c.id, c]))
     const usedPaths = new Set<string>()
@@ -441,16 +484,29 @@ class Run {
       return
     }
     const requests: BatchRequest[] = metas.map((m) => ({ custom_id: m.custom_id, task: 'write', user: m.user }))
-    const id = await model.startBatch(requests, proposalSchema)
+    // The batch's reservation stays open until its results are collected
+    // (this run or a later one): until then it counts at its estimate.
+    const res = await this.ledger.reserve('monday_batch', requests.map((q) => this.estimate('write', q.user.length, { batch: true })))
+    if (!res.ok) {
+      this.deferStep('monday_batch', res)
+      return
+    }
+    let id: string
+    try {
+      id = await model.startBatch(requests, proposalSchema)
+    } catch (err) {
+      await this.ledger.settle(res.id, model.takeLines())
+      throw err
+    }
     this.counts.batch = id
     this.log(`Batch ${id}: ${requests.length} request(s), waiting up to ${this.cfg.batch_wait_minutes} min`)
     const ended = await model.waitBatch(id, this.cfg.batch_wait_minutes * 60_000)
     if (!ended) {
-      this.cursor.pending_batch = { id, created_at: this.now.toISOString(), requests: metas as unknown as Record<string, unknown>[] }
+      this.cursor.pending_batch = { id, created_at: this.now.toISOString(), requests: metas as unknown as Record<string, unknown>[], reservation_id: res.id }
       this.notes.push(`Batch ${id} still running: the next run posts its proposals.`)
       return
     }
-    await this.postBatch(id, metas)
+    await this.postBatch(id, metas, res.id)
   }
 
   /** Posts a Batch API job an earlier run left running (cursor.pending_batch). Returns what happened. */
@@ -463,21 +519,33 @@ class Run {
       // Batches end within 24 hours; older than that means it is gone.
       if (Date.now() - Date.parse(pb.created_at) > 30 * 3_600_000) {
         this.notes.push(`Batch ${pb.id} never finished; dropped.`)
+        // Nothing came back to bill: the reservation closes at $0.
+        await this.ledger.settle(pb.reservation_id ?? null, [])
         this.cursor.pending_batch = null
         return 'dropped'
       }
       this.log(`  still running: the next run collects it`)
       return 'running'
     }
-    await this.postBatch(pb.id, pb.requests as unknown as PendingMeta[])
+    await this.postBatch(pb.id, pb.requests as unknown as PendingMeta[], pb.reservation_id ?? null)
     this.cursor.pending_batch = null
     this.counts.batch_collected = pb.id
     return 'posted'
   }
 
-  async postBatch(id: string, metas: PendingMeta[]) {
+  async postBatch(id: string, metas: PendingMeta[], reservationId: string | null) {
     const model = this.model as SeoModel
-    const results = await model.batchResults(id, proposalSchema)
+    let results: Map<string, { ok: true; value: ProposalOut } | { ok: false; error: string }>
+    try {
+      results = await model.batchResults(id, proposalSchema)
+    } catch (err) {
+      // Read again by the next run (the cursor keeps the batch); drop the
+      // partial lines so they don't land on another step's reservation.
+      model.takeLines()
+      throw err
+    }
+    // One line per billed request (batch id, custom_id), settled at once.
+    await this.ledger.settle(reservationId, model.takeLines())
     for (const m of metas) {
       const r = results.get(m.custom_id)
       if (!r || !r.ok) {
@@ -503,11 +571,14 @@ class Run {
     let after = pick(out)
     let check = checkTier1Values(m.kind, after)
     // One fix attempt, synchronous, when the value breaks a rule.
-    if (!check.ok && this.canSpend()) {
-      const fixed = await (this.model as SeoModel).run('write', proposalSchema, `${m.user}\n\nYour last answer was refused: ${check.error}. Last answer: ${JSON.stringify(after)}. Fix it and answer again.`)
-      after = pick(fixed)
-      check = checkTier1Values(m.kind, after)
-      out = fixed
+    if (!check.ok) {
+      const fixUser = `${m.user}\n\nYour last answer was refused: ${check.error}. Last answer: ${JSON.stringify(after)}. Fix it and answer again.`
+      const fixed = await this.paid('tier1_fix', [this.estimate('write', fixUser.length)], (mm) => mm.run('write', proposalSchema, fixUser))
+      if (fixed) {
+        after = pick(fixed)
+        check = checkTier1Values(m.kind, after)
+        out = fixed
+      }
     }
     if (!check.ok) {
       this.refuse({ stage: 'tier1_values', check: 'checkTier1Values', tier: 1, kind: m.kind, path: m.path, title: clip(out.card_title, 300), reason: check.error },
@@ -665,21 +736,25 @@ class Run {
     const searchLeft = webSearchesLeft(this.ctx.used.web_searches_month, WEB_SEARCH_PER_MONTH, this.cfg.web_search.per_run)
     const toClassify = newPages.slice(0, this.cfg.competitors.max_new_to_classify)
     let relevantPages: { url: string; cluster: string | null; reason: string }[] = []
-    if (toClassify.length && this.canSpend()) {
-      const rel = await (this.model as SeoModel).run('classify', relevanceSchema, [
-        `New pages on competitors' sites since the last check. Mark a page relevant only when it targets one of our clusters (${clusters}) or a brand / creator search we should answer.`,
-        externalBlock('competitor sitemaps', toClassify.map((p) => ({ url: p.url, title: p.title, competitor: p.competitor.name }))),
-      ].join('\n'))
+    const relUser = toClassify.length ? [
+      `New pages on competitors' sites since the last check. Mark a page relevant only when it targets one of our clusters (${clusters}) or a brand / creator search we should answer.`,
+      externalBlock('competitor sitemaps', toClassify.map((p) => ({ url: p.url, title: p.title, competitor: p.competitor.name }))),
+    ].join('\n') : ''
+    const rel = relUser ? await this.paid('thursday_relevance', [this.estimate('classify', relUser.length)], (mm) => mm.run('classify', relevanceSchema, relUser)) : null
+    if (rel) {
       relevantPages = rel.pages.filter((p) => p.relevant && toClassify.some((t) => t.url === p.url))
       this.log(`Relevant: ${relevantPages.length}; web searches left this run: ${searchLeft}`)
       for (const p of relevantPages) {
-        const model = this.model as SeoModel
-        if (model.webSearches >= searchLeft || !this.canSpend()) {break}
+        if ((this.model?.webSearches ?? 0) >= searchLeft) {break}
         const page = toClassify.find((t) => t.url === p.url)
         if (!page) {continue}
+        // One search: the prompt is the page URL, our clusters and a short instruction.
+        const raw = await this.paid('web_search', [this.estimate('search', p.url.length + clusters.length + 600, { webSearches: 1 })],
+          (mm) => mm.searchPage(p.url, page.competitor.domain, clusters))
+        if (raw == null) {break}
         await this.seo.ingestCompetitor({ competitor_id: page.competitor.id, flag: [p.url] })
         // A web search summary is external text: cleaned before it is stored or reused.
-        const summary = stripInstructions(await model.searchPage(p.url, page.competitor.domain, clusters))
+        const summary = stripInstructions(raw)
         checks.push({ url: p.url, domain: page.competitor.domain, summary })
         await this.seo.ingestCompetitor({ competitor_id: page.competitor.id, checks: [{ url: p.url, summary }] })
       }
@@ -711,7 +786,7 @@ class Run {
       by_niche: Object.fromEntries(Object.entries(this.ctx.creators.by_niche).map(([k, v]) => [k, v.verified])),
       by_country_niche: this.ctx.creators.by_country_niche.filter((r) => r.verified > 0).map((r) => ({ country: r.country, niche: r.niche, verified: r.verified })),
     }
-    const plan = await (this.model as SeoModel).run('plan', planSchema, [
+    const planUser = [
       `Thursday plan. Write up to ${briefSlots} blog briefs (2 or 3 when you have good keywords), up to ${pageSlots} page candidates, up to ${TASKS_PER_RUN} Tier 4 tasks for Faizan and up to ${TIER3_PER_RUN} Tier 3 notes. Fewer is fine. Nothing that repeats a pending or rejected item.`,
       `A page candidate needs ${REAL_CREATOR_MIN} or more verified creators for its country / niche (counts below); below that, write a Tier 4 task to recruit creators instead.`,
       `First-party facts you may put in a brief: public creator profiles ${this.ctx.creators.public}, verified ${this.ctx.creators.verified} (Infoishai, today); signups this week ${JSON.stringify(this.ctx.signups.this_week)} (Infoishai users table). No other numbers.`,
@@ -725,7 +800,12 @@ class Run {
       `Clusters our kept pages already cover (no new brief for these: a Tier 2 refresh of that page instead):\n${JSON.stringify(coveredClusters(this.ctx.inventory ?? []))}`,
       `Pending:\n${JSON.stringify(this.ctx.pending.map((p) => ({ kind: p.kind, path: p.path, title: p.title })))}`,
       `Rejected (with notes):\n${JSON.stringify(this.ctx.rejected)}`,
-    ].join('\n\n'))
+    ].join('\n\n')
+    const plan = await this.paid('thursday_plan', [this.estimate('plan', planUser.length)], (mm) => mm.run('plan', planSchema, planUser))
+    if (!plan) {
+      this.log(`Plan skipped: ${this.counts.skipped_budget}`)
+      return
+    }
 
     const known = new Set(this.ctx.pages.map((p) => p.path))
     for (const b of plan.briefs.slice(0, briefSlots)) {
@@ -883,6 +963,9 @@ async function main() {
   run.counts.google_auth = google.authMode
   run.counts.web_searches = model?.webSearches ?? 0
   if (model) {run.counts.tokens = model.tokens as unknown as Record<string, unknown>}
+  run.counts.ledger_reserved = run.ledger.reserved
+  run.counts.ledger_deferred = run.ledger.deferred
+  run.counts.ledger_settle_errors = run.ledger.settleErrors
   const cost = model?.cost() ?? 0
   console.log(`Done: ${JSON.stringify({ ...run.counts, tokens: undefined })}, cost $${cost.toFixed(4)}`)
   if (run.runId) {

@@ -10,13 +10,6 @@ const modelSchema = z.object({
   max_tokens: z.number().int().min(256).max(32_000).default(2000),
 })
 
-const priceSchema = z.object({
-  input: z.number().min(0),
-  output: z.number().min(0),
-  cache_write: z.number().min(0),
-  cache_read: z.number().min(0),
-})
-
 export const outreachConfigSchema = z.object({
   agent: z.literal('outreach'),
   enabled: z.boolean(),
@@ -31,7 +24,6 @@ export const outreachConfigSchema = z.object({
   }),
   folders: z.array(z.string().min(1)).min(1),
   models: z.object({ classify: modelSchema, extract: modelSchema, draft: modelSchema }),
-  prices_per_mtok: z.record(z.string(), priceSchema),
   budget: z.object({ monthly_usd: z.number().min(1), pause_at_pct: z.number().min(1).max(100) }),
   signatures: z.object({
     default: z.string().min(1),
@@ -48,7 +40,6 @@ export const briefingConfigSchema = z.object({
   agent: z.literal('briefing'),
   enabled: z.boolean(),
   model: modelSchema,
-  prices_per_mtok: z.record(z.string(), priceSchema),
   budget: z.object({ monthly_usd: z.number().min(1) }),
   // Sent through the Resend HTTPS API (RESEND_API_KEY); from must be on a domain verified in Resend.
   email: z.object({
@@ -75,9 +66,8 @@ export const seoConfigSchema = z.object({
   site_url: z.string().url(),
   user_agent: z.string().min(3),
   models: z.object({ classify: modelSchema, write: modelSchema, plan: modelSchema, search: modelSchema }),
-  prices_per_mtok: z.record(z.string(), priceSchema),
-  // Batch API requests cost half (prices above x batch_discount).
-  batch_discount: z.number().min(0.1).max(1).default(0.5),
+  // Prices (and the Batch API half price) live in src/lib/costs/prices.ts,
+  // one versioned table for the app and every agent; none in config.
   budget: z.object({
     shared_monthly_usd: z.number().min(1),
     pause_at_pct: z.number().min(1).max(90),

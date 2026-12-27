@@ -13,12 +13,7 @@ model:
   effort: low
   max_tokens: 4000
 
-prices_per_mtok:
-  claude-haiku-5-5:
-    input: 0.10
-    output: 0.50
-    cache_write: 0.125
-    cache_read: 0.01
+# Prices: src/lib/costs/prices.ts (one versioned table, shared with the app).
 
 budget:
   monthly_usd: 50

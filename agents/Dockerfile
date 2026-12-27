@@ -12,6 +12,8 @@ COPY docs/playbook.md docs/agent-admin-map.md ./docs/
 # Tier 1 value rules, measurement): no imports beyond each other.
 COPY src/lib/outreach/database.ts ./src/lib/outreach/database.ts
 COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts src/lib/seo/technical.ts src/lib/seo/untrusted.ts ./src/lib/seo/
+# The versioned price table and the budget lanes (cost ledger): every agent prices and estimates with them.
+COPY src/lib/costs/prices.ts src/lib/costs/budget.ts ./src/lib/costs/
 WORKDIR /app/agents
 # Default command (Agent 5). Each Railway service sets its own start command and cron.
 CMD ["npm", "run", "outreach"]

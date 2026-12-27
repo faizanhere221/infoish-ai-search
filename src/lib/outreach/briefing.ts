@@ -11,6 +11,8 @@ import { cutoDelivery, cutoRunRows, type CutoDelivery } from '@/lib/outreach/cut
 import { daysBetween, seedIsStale } from '@/lib/seo/limits'
 import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
 import { loadTechAlerts, loadTechFacts, type TechTop } from '@/lib/seo/technical-server'
+import { budgetStatus, LANE_LABELS, type Lane } from '@/lib/costs/budget'
+import { costAlertsSince, costLedgerReady, monthSpend, syncCostAlerts, utcMonth } from '@/lib/costs/ledger-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -491,7 +493,7 @@ export async function briefingEmailsToday(supabase: Supabase, now = new Date()):
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out' | 'seo_issue'
+  kind: 'brand_reply' | 'opt_out' | 'seo_issue' | 'budget'
   lead_type: string | null
   lead_id: string | null
   name: string | null
@@ -543,6 +545,26 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
     }
   } catch (err) {
     captureError(err, { where: 'loadBriefingAlerts seo issues' })
+  }
+  // Budget (cost ledger, schema 9): a lane or the shared cap at 90% or 100%,
+  // once a month each. Crossings are recorded here too, so spend from runs
+  // not on the ledger yet (Agent 5) alerts by its next alerts run.
+  try {
+    if (await costLedgerReady(supabase)) {
+      const now = new Date()
+      await syncCostAlerts(supabase, utcMonth(now), budgetStatus(await monthSpend(supabase, now, true)))
+      for (const b of await costAlertsSince(supabase, new Date(since))) {
+        const label = b.lane === 'shared' ? 'All agents' : LANE_LABELS[b.lane as Lane] ?? b.lane
+        out.push({
+          id: `budget:${b.month}:${b.lane}:${b.level}`, kind: 'budget', lead_type: null, lead_id: null, name: label, from: null, mailbox: null,
+          category: String(b.level),
+          note: `${label} at ${b.level}% of its monthly cap ($${b.spent_usd.toFixed(2)} of $${b.cap_usd})`,
+          created_at: b.crossed_at,
+        })
+      }
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadBriefingAlerts budget' })
   }
   return out.sort((a, b) => a.created_at.localeCompare(b.created_at))
 }

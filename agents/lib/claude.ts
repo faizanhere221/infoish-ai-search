@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import type { z } from 'zod'
 import type { OutreachConfig } from './config.ts'
+import { callUsdOrWorst } from '../../src/lib/costs/prices.ts'
 
 // One wrapper for every model call. The system prompt (agent prompt +
 // playbook + admin map) is the same on every call of a run and sits behind
@@ -27,8 +28,9 @@ export class Claude {
   private client: Anthropic
   readonly tokens: Record<string, TokenTotals> = {}
   retries = 0 // answers that failed to parse and were asked again
+  private usd = 0
 
-  constructor(private config: Pick<OutreachConfig, 'models' | 'prices_per_mtok'>, private system: string, apiKey: string) {
+  constructor(private config: Pick<OutreachConfig, 'models'>, private system: string, apiKey: string) {
     this.client = new Anthropic({ apiKey })
   }
 
@@ -64,20 +66,20 @@ export class Claude {
     t.cache_write += res.usage.cache_creation_input_tokens ?? 0
     t.cache_read += res.usage.cache_read_input_tokens ?? 0
     t.calls += 1
+    // Priced per request (Haiku 5.5's band depends on this prompt's size).
+    this.usd += callUsdOrWorst(m.model, {
+      input_tokens: res.usage.input_tokens, output_tokens: res.usage.output_tokens,
+      cache_write_tokens: res.usage.cache_creation_input_tokens ?? 0, cache_read_tokens: res.usage.cache_read_input_tokens ?? 0,
+      web_searches: 0, batch: false,
+    }).usd
     if (res.stop_reason === 'refusal') {throw new RefusalError(`${task}: the model declined this message`)}
     if (res.stop_reason === 'max_tokens') {throw new Error(`${task}: the answer was cut off (max_tokens ${m.max_tokens})`)}
     if (res.parsed_output == null) {throw new Error(`${task}: no structured answer`)}
     return res.parsed_output as z.infer<S>
   }
 
-  // Estimated cost in USD from config prices (per million tokens).
+  // Cost in USD from the shared, versioned price table (src/lib/costs/prices.ts).
   cost(): number {
-    let usd = 0
-    for (const [model, t] of Object.entries(this.tokens)) {
-      const p = this.config.prices_per_mtok[model]
-      if (!p) {continue}
-      usd += (t.input * p.input + t.output * p.output + t.cache_write * p.cache_write + t.cache_read * p.cache_read) / 1_000_000
-    }
-    return Math.round(usd * 10_000) / 10_000
+    return Math.round(this.usd * 10_000) / 10_000
   }
 }

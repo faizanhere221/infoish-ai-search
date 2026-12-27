@@ -43,6 +43,8 @@ export interface SeoContext {
     web_searches_month: number
     seo_spent_usd: number
     shared: { month: string; spent_usd: number; budget_usd: number; pct: number; paused_non_urgent: boolean; runs: number }
+    // true once supabase/cost_ledger_migration.sql has run: every paid step reserves first.
+    ledger?: boolean
   }
   pages: { path: string; kind: 'post' | 'page' | 'db_post'; title?: string }[]
   overrides: { path: string; title: string | null; description: string | null; faq: unknown; internal_links: unknown; updated_at: string }[]
@@ -137,7 +139,8 @@ export interface BriefInput {
 
 export interface SeoCursor {
   // A Monday Batch API job still running when the run ended; the next run collects it.
-  pending_batch?: { id: string; created_at: string; requests: Record<string, unknown>[] } | null
+  // reservation_id: its cost-ledger reservation, settled when the results are collected.
+  pending_batch?: { id: string; created_at: string; requests: Record<string, unknown>[]; reservation_id?: string | null } | null
   ga4_through?: string | null
   learned_at?: string | null
   // Measured changes waiting for the monthly measurement report.

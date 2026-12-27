@@ -136,6 +136,20 @@ export default function ApprovalsPage() {
           {cost.paused_non_urgent && (
             <p className="mt-2 text-xs text-red-300">Over 90% of the budget: non-urgent agent work is paused. Reading replies and opt-outs keep running.</p>
           )}
+          {cost.ledger && cost.lanes.length > 0 && (
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              {cost.lanes.filter((l) => l.lane !== 'shared').map((l) => (
+                <li key={l.lane} className="text-xs text-slate-400">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-300">{l.label}</span>
+                    <span className={l.level >= 90 ? 'text-red-300' : l.level >= 70 ? 'text-amber-300' : ''}>${l.spent_usd.toFixed(2)} of ${l.cap_usd}</span>
+                  </div>
+                  <div className="mt-1"><ProgressBar value={l.spent_usd} max={l.cap_usd} state={l.level >= 90 ? 'bad' : l.level >= 70 ? 'warn' : 'ok'} /></div>
+                  {l.level >= 100 && <p className="mt-1 text-red-300">Stopped until next month</p>}
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
       )}
 

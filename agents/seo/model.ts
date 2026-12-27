@@ -2,10 +2,15 @@ import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import type { z } from 'zod'
 import type { SeoConfig } from '../lib/config.ts'
+import type { UsageLineInput } from '../lib/api.ts'
+import { callUsdOrWorst } from '../../src/lib/costs/prices.ts'
 
 // Agent 2's model calls. The system prompt (prompt.md + the active seed +
 // the admin map) is the same on every call and sits behind a cache
 // breakpoint. Monday proposals go through the Batch API (half price).
+// Every paid request leaves a usage line (lines / takeLines()) that the run
+// settles its cost-ledger reservation with; prices come from the shared,
+// versioned table (src/lib/costs/prices.ts), never from config.
 
 export type SeoTask = keyof SeoConfig['models']
 
@@ -20,19 +25,44 @@ export class SeoModel {
   // Keyed `${model}` or `${model}|batch`.
   readonly tokens: Record<string, Tokens> = {}
   webSearches = 0
+  private usd = 0
+  private lines: UsageLineInput[] = []
 
-  constructor(private config: SeoConfig, private system: string, apiKey: string) {
+  constructor(private config: SeoConfig, readonly system: string, apiKey: string) {
     this.client = new Anthropic({ apiKey })
   }
 
-  private add(model: string, u: Usage, batch: boolean) {
+  private add(model: string, u: Usage, batch: boolean, meta: { request_id?: string | null; batch_id?: string | null; outcome_id?: string | null; outcome_type?: string | null } = {}) {
     const t = (this.tokens[batch ? `${model}|batch` : model] ??= { input: 0, output: 0, cache_write: 0, cache_read: 0, calls: 0, batch })
-    t.input += u.input_tokens
-    t.output += u.output_tokens
-    t.cache_write += u.cache_creation_input_tokens ?? 0
-    t.cache_read += u.cache_read_input_tokens ?? 0
+    const line: UsageLineInput = {
+      model,
+      input_tokens: u.input_tokens,
+      output_tokens: u.output_tokens,
+      cache_write_tokens: u.cache_creation_input_tokens ?? 0,
+      cache_read_tokens: u.cache_read_input_tokens ?? 0,
+      web_searches: u.server_tool_use?.web_search_requests ?? 0,
+      batch,
+      request_id: meta.request_id ?? null,
+      batch_id: meta.batch_id ?? null,
+      tier: null,
+      outcome_type: meta.outcome_type ?? null,
+      outcome_id: meta.outcome_id ?? null,
+    }
+    t.input += line.input_tokens
+    t.output += line.output_tokens
+    t.cache_write += line.cache_write_tokens
+    t.cache_read += line.cache_read_tokens
     t.calls += 1
-    this.webSearches += u.server_tool_use?.web_search_requests ?? 0
+    this.webSearches += line.web_searches
+    this.usd += callUsdOrWorst(model, line).usd
+    this.lines.push(line)
+  }
+
+  /** Usage lines since the last call: what the current step settles with. */
+  takeLines(): UsageLineInput[] {
+    const out = this.lines
+    this.lines = []
+    return out
   }
 
   private systemBlocks() {
@@ -48,7 +78,7 @@ export class SeoModel {
       messages: [{ role: 'user', content: user }],
       output_config: { format: zodOutputFormat(schema), effort: m.effort },
     })
-    this.add(m.model, res.usage, false)
+    this.add(m.model, res.usage, false, { request_id: requestId(res), outcome_type: `seo_${task}` })
     if (res.stop_reason === 'refusal') {throw new Error(`${task}: the model declined`)}
     if (res.stop_reason === 'max_tokens') {throw new Error(`${task}: the answer was cut off (max_tokens ${m.max_tokens})`)}
     if (res.parsed_output == null) {throw new Error(`${task}: no structured answer`)}
@@ -71,7 +101,7 @@ export class SeoModel {
         content: `Competitor page: ${url}\n\nSearch for this page (one search). In at most 5 short lines say: its topic, the search intent it targets, which of our clusters it overlaps (${ourTopics}), and anything it covers that we have no page for. Facts from the page only, no guesses. If the search finds nothing, say "Not found".`,
       }],
     })
-    this.add(m.model, res.usage as Usage, false)
+    this.add(m.model, res.usage as Usage, false, { request_id: requestId(res), outcome_type: 'seo_web_search', outcome_id: url.slice(0, 255) })
     const text = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim()
     return (text || 'Not found').slice(0, 2000)
   }
@@ -117,7 +147,7 @@ export class SeoModel {
         continue
       }
       const msg = r.result.message
-      this.add(msg.model, msg.usage as Usage, true)
+      this.add(msg.model, msg.usage as Usage, true, { batch_id: id, outcome_type: 'seo_batch_request', outcome_id: r.custom_id })
       if (msg.stop_reason !== 'end_turn') {
         out.set(r.custom_id, { ok: false, error: `stop_reason ${msg.stop_reason}` })
         continue
@@ -131,17 +161,13 @@ export class SeoModel {
     return out
   }
 
-  /** Estimated cost in USD (batch tokens at the batch discount). */
+  /** Cost so far in USD, each request priced on its own (band, batch, web search). */
   cost(): number {
-    let usd = 0
-    for (const [key, t] of Object.entries(this.tokens)) {
-      const p = this.config.prices_per_mtok[key.split('|')[0]]
-      if (!p) {continue}
-      const f = t.batch ? this.config.batch_discount : 1
-      usd += f * (t.input * p.input + t.output * p.output + t.cache_write * p.cache_write + t.cache_read * p.cache_read) / 1_000_000
-    }
-    // Web search: $10 per 1,000 searches.
-    usd += this.webSearches * 0.01
-    return Math.round(usd * 10_000) / 10_000
+    return Math.round(this.usd * 10_000) / 10_000
   }
+}
+
+function requestId(res: unknown): string | null {
+  const id = (res as { _request_id?: unknown } | null)?._request_id
+  return typeof id === 'string' ? id.slice(0, 255) : null
 }

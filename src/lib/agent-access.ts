@@ -118,9 +118,13 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     rules: [{ method: 'POST', path: new RegExp(`^${O}/approvals$`) }],
   },
   'runs:write': {
-    label: 'Record its runs and read its month-to-date cost',
+    label: 'Record its runs, reserve and settle its API cost, and read the month-to-date cost',
     rules: [
       { method: 'POST', path: new RegExp(`^${O}/agent-runs$`) },
+      // Cost ledger (cost_ledger_migration.sql): reserve before a paid step, settle after.
+      { method: 'POST', path: new RegExp(`^${O}/agent-runs/costs/reserve$`) },
+      { method: 'PATCH', path: new RegExp(`^${O}/agent-runs/costs/[A-Za-z0-9-]+$`) },
+      { method: 'GET', path: new RegExp(`^${O}/agent-runs/costs$`) },
       { method: 'PATCH', path: new RegExp(`^${O}/agent-runs/[A-Za-z0-9-]+$`) },
       { method: 'GET', path: new RegExp(`^${O}/agent-runs/latest$`) },
       { method: 'GET', path: new RegExp(`^${O}/agent-runs/usage$`) },

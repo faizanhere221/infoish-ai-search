@@ -101,6 +101,30 @@ export interface DecidedApproval {
   dedupe_key: string | null
 }
 
+export interface EstimateItemInput {
+  model: string
+  prompt_tokens: number
+  max_output_tokens: number
+  batch: boolean
+  web_searches: number
+  requests: number
+}
+
+export interface UsageLineInput {
+  model: string
+  input_tokens: number
+  output_tokens: number
+  cache_write_tokens: number
+  cache_read_tokens: number
+  web_searches: number
+  batch: boolean
+  request_id: string | null
+  batch_id: string | null
+  tier: number | null
+  outcome_type: string | null
+  outcome_id: string | null
+}
+
 export interface Usage {
   month: string
   spent_usd: number
@@ -189,6 +213,15 @@ export class AdminApi {
 
   usage() {
     return this.call<{ cost: Usage }>('GET', '/agent-runs/usage')
+  }
+
+  // Cost ledger (scope runs:write): reserve before a paid step, settle after.
+  reserveCost(body: { run_id: string | null; lane: string; purpose?: string | null; step: string; estimate: EstimateItemInput[] }) {
+    return this.call<{ reservation: { ok: true; id: string; estimated_usd: number } | { ok: false; id: string; code: string; reason: string } }>('POST', '/agent-runs/costs/reserve', body)
+  }
+
+  settleCost(id: string, lines: UsageLineInput[]) {
+    return this.call<{ settled: { ok: true; already: boolean; usd?: number } }>('PATCH', `/agent-runs/costs/${encodeURIComponent(id)}`, { lines })
   }
 
   latestRun() {
