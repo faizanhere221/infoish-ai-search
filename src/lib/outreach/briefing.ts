@@ -13,6 +13,7 @@ import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
 import { loadTechAlerts, loadTechFacts, type TechTop } from '@/lib/seo/technical-server'
 import { budgetStatus, LANE_LABELS, type Lane } from '@/lib/costs/budget'
 import { queueSummary } from '@/lib/queue/server'
+import { openShortlistsMissingVetting } from '@/lib/outreach/vetting-server'
 import type { QueueSummary } from '@/lib/queue/rules'
 import { awayBriefing } from '@/lib/away/server'
 import type { AwayBriefing } from '@/lib/away/rules'
@@ -55,6 +56,9 @@ export interface BriefingFacts {
     items: BriefingApproval[] // pending, highest priority first, up to 25
   }
   learnings_new: number
+  // Creators on open shortlists (pending shortlist approvals) with no green or
+  // amber vetting check from the last 90 days. Absent before outreach_vetting_migration.sql.
+  shortlist_vetting?: { creators: number; shortlists: number }
   // not cleared yet: past 28 days already, or reaching 28 days within 2 days
   youtube_due: { creators: number; brands: number; cutoff: string; overdue_creators: number; overdue_brands: number }
   deals: {
@@ -361,11 +365,12 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
-  const [seo, cuto, queue, away] = await Promise.all([
+  const [seo, cuto, queue, away, shortlistVetting] = await Promise.all([
     loadSeoFacts(supabase, now), loadCutoFacts(supabase, date),
     // Never breaks the briefing: left out on any error.
     queueSummary(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts queue' }); return undefined }),
     awayBriefing(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts away' }); return undefined }),
+    openShortlistsMissingVetting(supabase).catch((err) => { captureError(err, { where: 'loadBriefingFacts shortlist vetting' }); return undefined }),
   ])
 
   return {
@@ -385,6 +390,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
       })),
     },
     learnings_new: learningsNew,
+    ...(shortlistVetting ? { shortlist_vetting: shortlistVetting } : {}),
     youtube_due: { creators: ytCreators, brands: ytBrands, cutoff: ytCutoff, overdue_creators: ytCreatorsOver, overdue_brands: ytBrandsOver },
     deals: (deals.data ?? []).map((d) => ({
       lead_id: d.lead_id as string,

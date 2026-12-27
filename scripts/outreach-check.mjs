@@ -61,6 +61,7 @@ const REPO_ROOT = path.join(SCRIPT_DIR, '..')
 const tsUrl = (rel) => path.join(REPO_ROOT, rel).replace(/\\/g, '/').replace(/^([A-Za-z]):/, 'file:///$1:')
 const rules = await import(tsUrl('src/lib/outreach/rules.ts'))
 const db = await import(tsUrl('src/lib/outreach/database.ts'))
+const vet = await import(tsUrl('src/lib/outreach/vetting.ts'))
 
 let passCount = 0
 let failCount = 0
@@ -562,6 +563,58 @@ async function databaseChecks() {
     ].join('\n'))
     assert.ok(!/secret|alice@x\.com|★/.test(text), 'no internal fields')
     assert.match(db.shortlistText([{ lead_id: 'C-1', name: 'A', link: null, total_followers: 1, platform_label: null, rates }], {}), /Rate: from \$350/)
+  })
+
+  await check('vetting: fixed verdict rules at every boundary, mirrored by the SQL generated column', () => {
+    const v = vet.vettingVerdict
+    // red: ads > 20 or target < 40
+    assert.equal(v(20.01, 90), 'red'); assert.equal(v(0, 39.99), 'red'); assert.equal(v(25, 30), 'red')
+    // amber: ads 10 to 20 or target 40 to 60 (inclusive)
+    assert.equal(v(20, 90), 'amber'); assert.equal(v(10, 90), 'amber'); assert.equal(v(0, 40), 'amber'); assert.equal(v(0, 60), 'amber')
+    // green otherwise
+    assert.equal(v(9.99, 60.01), 'green'); assert.equal(v(0, 100), 'green')
+    assert.deepEqual(vet.vettingReasons(15, 50), ['Ads traffic 15% (10 to 20%)', 'Target countries 50% (40 to 60%)'])
+    assert.deepEqual(vet.vettingReasons(21, 39), ['Ads traffic 21% (over 20%)', 'Target countries 39% (under 40%)'])
+    assert.deepEqual(vet.vettingReasons(5, 80), [])
+  })
+
+  await check('vetting: valid for 90 days; the latest check counts, even a red one; shortlists take green or amber only', () => {
+    assert.equal(vet.vettingExpiresOn('2026-10-01'), '2026-12-30')
+    assert.ok(vet.isVettingValid({ checked_at: '2026-10-01' }, '2026-12-29'))
+    assert.ok(!vet.isVettingValid({ checked_at: '2026-10-01' }, '2026-12-30'), 'day 90 is expired')
+    const row = (checked_at, ads, target, created_at = checked_at + 'T10:00:00Z') => ({ checked_at, created_at, expires_on: vet.vettingExpiresOn(checked_at), ads_share_pct: ads, target_country_share_pct: target })
+    assert.equal(vet.vettingSummary([], '2026-12-28').status, 'none')
+    assert.equal(vet.vettingSummary([row('2026-12-01', 5, 80)], '2026-12-28').status, 'green')
+    assert.equal(vet.vettingSummary([row('2026-12-01', 5, 80), row('2026-12-10', '25.00', '80.00')], '2026-12-28').status, 'red')
+    assert.equal(vet.vettingSummary([row('2026-09-01', 5, 80)], '2026-12-28').status, 'expired')
+    const amber = vet.vettingSummary([row('2026-12-01', 12, 80)], '2026-12-28')
+    assert.equal(amber.status, 'amber'); assert.deepEqual(amber.reasons, ['Ads traffic 12% (10 to 20%)'])
+    assert.ok(vet.shortlistEligible('green') && vet.shortlistEligible('amber'))
+    for (const s of ['red', 'expired', 'none']) {assert.ok(!vet.shortlistEligible(s), s)}
+    assert.match(vet.shortlistExclusionText(vet.vettingSummary([], '2026-12-28')), /no vetting check/)
+  })
+
+  await check('vetting: validation (dates, %, countries to codes, target share from US+UK+CA+EU+AU, https attachments only)', () => {
+    const ok = vet.validateVetting({ checked_at: '2026-12-01', source: 'studio_screenshot', period: '28d', ads_share_pct: '8%',
+      top_countries: [{ country: 'United States', pct: 30 }, { country: 'UK', pct: 10 }, { country: 'India', pct: 25 }, { country: 'France', pct: 5 }, { country: 'Singapore', pct: 4 }],
+      attachments: [{ label: 'studio.png', url: 'https://drive.google.com/x' }] }, '2026-12-28')
+    assert.deepEqual(ok.errors, {})
+    assert.equal(ok.values.ads_share_pct, 8)
+    assert.equal(ok.values.target_country_share_pct, 45) // US 30 + GB 10 + FR 5
+    assert.deepEqual(ok.values.top_countries.map((c) => c.country), ['US', 'IN', 'GB', 'FR', 'SG'])
+    assert.equal(ok.values.presenter_real, null)
+    const typed = vet.validateVetting({ checked_at: '2026-12-01', source: 'manual', period: '90d', ads_share_pct: 0, target_country_share_pct: 72 }, '2026-12-28')
+    assert.deepEqual(typed.errors, {}); assert.equal(typed.values.target_country_share_pct, 72)
+    const bad = vet.validateVetting({ checked_at: '2027-01-05', source: 'guess', period: '7d', ads_share_pct: 120, attachments: [{ label: 'x', url: 'javascript:alert(1)' }], score: 5 }, '2026-12-28')
+    for (const k of ['checked_at', 'source', 'period', 'ads_share_pct', 'target_country_share_pct', 'attachments', 'score']) {assert.ok(bad.errors[k], k)}
+    assert.ok(vet.validateVetting({ checked_at: '2026-12-01', source: 'manual', period: '28d', ads_share_pct: 1, top_countries: [{ country: 'US', pct: 80 }, { country: 'GB', pct: 30 }] }, '2026-12-28').errors.top_countries, 'over 100%')
+  })
+
+  await check('vetting: brands see only "Audience and traffic verified on <date>"; the shortlist text carries it and nothing else', () => {
+    assert.equal(vet.verifiedLine('2026-12-04'), 'Audience and traffic verified on 4 Dec 2026')
+    const text = db.shortlistText([{ lead_id: 'C-1', name: 'A', link: null, total_followers: 1, platform_label: null, rates, verified_line: vet.verifiedLine('2026-12-04') }], {})
+    assert.match(text, /   Audience and traffic verified on 4 Dec 2026/)
+    assert.ok(!/amber|green|red|ads|%/i.test(text), 'no verdict or numbers')
   })
 
   await check('"Find matching creators": niches, target countries (else the lead country), platforms, budget', () => {

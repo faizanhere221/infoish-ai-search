@@ -115,6 +115,8 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   }
   if (a.open_questions > 0) {need.push(`- ${plural(a.open_questions, 'open question')} from agents (in the approvals above).`)}
   if (f.learnings_new > 0) {need.push(`- ${plural(f.learnings_new, 'lesson')} from your decisions waiting for a yes or no.`)}
+  const sv = f.shortlist_vetting
+  if (sv && sv.creators > 0) {need.push(`- ${plural(sv.creators, 'creator')} on ${plural(sv.shortlists, 'open shortlist')} with no green or amber vetting check from the last 90 days. Add a check or take them off before approving. ${approvalsUrl}`)}
   const ret = f.retention
   if (ret?.last_run?.paused) {
     need.push(ret.carry_over

@@ -9,7 +9,8 @@ import { ApplyError, applyApproval } from '@/lib/outreach/approvals-apply'
 import { isSeoAgentItem, isSeoItem } from '@/lib/seo/approval-rules'
 import { applySeoApproval, closeSeoItem, SeoApplyError } from '@/lib/seo/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
-import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_AGENTS_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { checkShortlistVetting } from '@/lib/outreach/vetting-server'
 import { adminOnly, getOutreachCaller, unauthorized } from '@/lib/outreach/server'
 
 export const dynamic = 'force-dynamic'
@@ -81,6 +82,22 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
         const check = checkApprovalPayload(item, parsed.data.payload, PARTNER_LISTS)
         if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
         update.payload = check.payload ?? {}
+      }
+    }
+
+    // A shortlist goes out only when every creator on it still has a green
+    // or amber vetting check from the last 90 days (one may have expired, or
+    // a newer check turned red, since the agent made it). Nothing is decided.
+    if (item.type === 'shortlist' && (decision === 'approve' || decision === 'edit_approve')) {
+      if (!(await outreachFeatures(supabase)).vetting) {return NextResponse.json(NEEDS_VETTING_MIGRATION, { status: 409 })}
+      const payload = (update.payload as Record<string, unknown> | undefined) ?? item.payload ?? {}
+      const ids = Array.isArray(payload.creator_lead_ids) ? payload.creator_lead_ids.filter((x): x is string => typeof x === 'string') : []
+      const vetted = await checkShortlistVetting(supabase, ids)
+      if (!vetted.ok) {
+        return NextResponse.json({
+          error: `Not vetted: ${vetted.missing.map((m) => `${m.lead_id} (${m.reason})`).join('; ')}. Add a check, or edit the shortlist to leave them out.`,
+          code: 'outreach_unvetted', missing: vetted.missing,
+        }, { status: 409 })
       }
     }
 

@@ -201,12 +201,12 @@ export class AdminApi {
   }
 
   // The creator's Creator Database entry and rates; null when not in the Database.
-  async creatorDb(leadId: string): Promise<{ entry: Record<string, unknown> | null; rates: { platform: string; format: string; price: number | string; currency: string }[] }> {
+  async creatorDb(leadId: string): Promise<{ entry: Record<string, unknown> | null; rates: { platform: string; format: string; price: number | string; currency: string }[]; vetting: { checked_at: string; period: string; ads_share_pct: number | string }[] }> {
     try {
-      const r = await this.call<{ entry: Record<string, unknown>; rates: { platform: string; format: string; price: number | string; currency: string }[] }>('GET', `/database/creators/${encodeURIComponent(leadId)}`)
-      return { entry: r.entry ?? null, rates: r.rates ?? [] }
+      const r = await this.call<{ entry: Record<string, unknown>; rates: { platform: string; format: string; price: number | string; currency: string }[]; vetting?: { checks: { checked_at: string; period: string; ads_share_pct: number | string }[] } }>('GET', `/database/creators/${encodeURIComponent(leadId)}`)
+      return { entry: r.entry ?? null, rates: r.rates ?? [], vetting: r.vetting?.checks ?? [] }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {return { entry: null, rates: [] }}
+      if (err instanceof ApiError && err.status === 404) {return { entry: null, rates: [], vetting: [] }}
       throw err
     }
   }

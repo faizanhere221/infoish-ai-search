@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { mergeAudienceCountries, rateForSchema, validateDbItem } from '@/lib/outreach/database'
-import { outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { saveContact } from '@/lib/outreach/contacts'
 import { isSharedCreatorEmail, partnerKeyCheck } from '@/lib/outreach/partners-server'
 import { applyInterestedRule, findDuplicates, loadTeam, mapDbError } from '@/lib/outreach/server'
@@ -215,7 +215,19 @@ async function updateDatabase(supabase: Supabase, item: ApprovalRow, adminId: st
     have.add(key)
     ratesAdded++
   }
-  return { db: added, fields_updated: updated, rates_added: ratesAdded }
+
+  // A vetting check read off the creator's analytics: saved as the approving
+  // admin, once per approval (a retried apply answers the same row).
+  let vettingId: string | null = null
+  if (item.payload.vetting && typeof item.payload.vetting === 'object') {
+    if (!(await outreachFeatures(supabase)).vetting) {throw new ApplyError(409, NEEDS_VETTING_MIGRATION.error)}
+    const { data: v, error } = await supabase.rpc('outreach_vetting_add', {
+      p_lead_id: leadId, p_user_id: adminId, p_row: item.payload.vetting, p_approval_id: item.id,
+    })
+    if (error) {dbFail(error, 'Could not save the vetting check.')}
+    vettingId = (v as { id?: string } | null)?.id ?? null
+  }
+  return { db: added, fields_updated: updated, rates_added: ratesAdded, ...(vettingId ? { vetting_id: vettingId } : {}) }
 }
 
 async function linkPartner(supabase: Supabase, item: ApprovalRow, adminId: string): Promise<Record<string, unknown>> {

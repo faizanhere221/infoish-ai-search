@@ -12,9 +12,19 @@ import { SeoApprovalDetails } from '@/components/admin/seo/SeoApprovalDetails'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
 import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
+import { VettingBadge } from '@/components/admin/outreach/database/VettingPanel'
+import {
+  VETTING_PERIOD_LABELS, VETTING_SOURCE_LABELS, vettingReasons, vettingVerdict, verifiedLine,
+  type VettingCountry, type VettingPeriod, type VettingSource, type VettingSummary,
+} from '@/lib/outreach/vetting'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 
-export type ApprovalItem = ApprovalRow & { lead_name: string | null; decided_by_name: string | null }
+export type ApprovalItem = ApprovalRow & {
+  lead_name: string | null
+  decided_by_name: string | null
+  // Shortlists: where each creator's vetting stands today (GET /approvals).
+  shortlist_vetting?: Record<string, VettingSummary>
+}
 
 type Payload = Record<string, unknown>
 type Rate = { platform?: string; format?: string; price?: unknown; currency?: string; usage_note?: string | null }
@@ -52,6 +62,83 @@ function seoMetaLine(p: Payload): string | null {
     typeof p.path === 'string' && p.path ? p.path : typeof p.slug === 'string' ? `/blog/${p.slug}` : null,
   ].filter(Boolean)
   return parts.length ? parts.join(' · ') : null
+}
+
+// Agent 5's vetting check, read off the creator's analytics: the numbers as
+// shown, the verdict the fixed rules give them. Presenter is the reviewer's call.
+function VettingProposal({ vetting, onChange, onRemove }: { vetting: Payload; onChange: (v: Payload) => void; onRemove: () => void }) {
+  const ads = Number(vetting.ads_share_pct)
+  const target = Number(vetting.target_country_share_pct)
+  const verdict = Number.isFinite(ads) && Number.isFinite(target) ? vettingVerdict(ads, target) : null
+  const countries = Array.isArray(vetting.top_countries) ? (vetting.top_countries as VettingCountry[]) : []
+  const num = (v: string) => (v.trim() === '' ? null : Number(v))
+  return (
+    <div className="rounded border border-slate-700 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-medium text-slate-300">
+          Vetting check · {VETTING_SOURCE_LABELS[vetting.source as VettingSource] ?? String(vetting.source)} · {VETTING_PERIOD_LABELS[vetting.period as VettingPeriod] ?? String(vetting.period)}
+        </p>
+        <button onClick={onRemove} className="text-xs text-slate-500 hover:text-red-300">Leave the check out</button>
+      </div>
+      <div className="grid gap-2 md:grid-cols-4">
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          Date of the numbers
+          <input type="date" value={String(vetting.checked_at ?? '')} onChange={(e) => onChange({ ...vetting, checked_at: e.target.value })} className={inputClass} />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          YouTube advertising traffic %
+          <input defaultValue={String(vetting.ads_share_pct ?? '')} onBlur={(e) => onChange({ ...vetting, ads_share_pct: num(e.target.value) })} className={inputClass} inputMode="decimal" />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          US + UK + CA + EU + AU %
+          <input defaultValue={String(vetting.target_country_share_pct ?? '')} onBlur={(e) => onChange({ ...vetting, target_country_share_pct: num(e.target.value) })} className={inputClass} inputMode="decimal" />
+        </label>
+        <label className="flex flex-col gap-1 text-xs text-slate-400">
+          Real presenter on camera
+          <select value={vetting.presenter_real === true ? 'yes' : vetting.presenter_real === false ? 'no' : ''}
+            onChange={(e) => onChange({ ...vetting, presenter_real: e.target.value === '' ? null : e.target.value === 'yes' })} className={selectClass}>
+            <option value="">Not checked</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </label>
+      </div>
+      {countries.length > 0 && (
+        <p className="mt-2 text-xs text-slate-400">Countries shown: {countries.map((c) => `${c.country} ${c.pct}%`).join(', ')}</p>
+      )}
+      {verdict && (
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+          Verdict when saved: <VettingBadge status={verdict} />
+          {vettingReasons(ads, target).join(', ')}
+        </p>
+      )}
+      <p className="mt-1 text-xs text-slate-500">Check the numbers against the screenshot or PDF in the thread.</p>
+    </div>
+  )
+}
+
+// Every creator on a shortlist with its vetting today. Approving is refused
+// while any of them lacks a green or amber check from the last 90 days.
+function ShortlistVetting({ ids, vetting }: { ids: string[]; vetting: Record<string, VettingSummary> | undefined }) {
+  return (
+    <div className="rounded-lg border border-slate-800 p-3">
+      <p className="mb-2 text-xs uppercase tracking-wide text-slate-500">Creators and vetting</p>
+      <ul className="space-y-1 text-sm">
+        {ids.map((id) => {
+          const v = vetting?.[id]
+          return (
+            <li key={id} className="flex flex-wrap items-center gap-2 text-slate-300">
+              <Link href={`/admin/outreach/database/creators/${id}`} className="font-mono text-xs text-violet-300 hover:underline">{id}</Link>
+              <VettingBadge status={v?.status ?? 'none'} />
+              {v?.checked_at && <span className="text-xs text-slate-400">checked {v.checked_at}</span>}
+              {v && (v.status === 'amber' || v.status === 'red') && <span className="text-xs text-amber-200">{v.reasons.join(', ')}</span>}
+              {v && (v.status === 'green' || v.status === 'amber') && v.checked_at && <span className="text-xs text-slate-500">Brand sees: {verifiedLine(v.checked_at)}</span>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
 }
 
 // Payload editors: what approving does, editable before Edit & approve.
@@ -111,8 +198,16 @@ function PayloadEditor({ item, payload, onChange }: { item: ApprovalItem; payloa
     }
     const setRate = (i: number, patch: Partial<Rate>) => onChange({ ...payload, rates: rates.map((r, j) => (j === i ? { ...r, ...patch } : r)) })
     const persona = Array.isArray(payload.quality_flags) && payload.quality_flags.includes('persona')
+    const vetting = payload.vetting && typeof payload.vetting === 'object' ? (payload.vetting as Payload) : null
     return (
       <div className="space-y-3">
+        {vetting && (
+          <VettingProposal
+            vetting={vetting}
+            onChange={(v) => onChange({ ...payload, vetting: v })}
+            onRemove={() => { const next = { ...payload }; delete next.vetting; onChange(next) }}
+          />
+        )}
         {persona && (
           <p className="rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
             Possible persona account: one person offering several accounts, or a celebrity or fictional name. Check before pitching.
@@ -339,6 +434,10 @@ export function ApprovalCard({ item, onDecide }: {
             <div className="rounded-lg border border-slate-800 p-3">
               <SeoApprovalDetails type={item.type} payload={payload} pending={pending} onChange={setPayload} />
             </div>
+          )}
+
+          {item.type === 'shortlist' && Array.isArray(payload.creator_lead_ids) && (
+            <ShortlistVetting ids={(payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string')} vetting={item.shortlist_vetting} />
           )}
 
           {appliesChange && !seo && (

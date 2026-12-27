@@ -7,6 +7,9 @@ import {
   adminOnly, getOutreachCaller, leadAccess, leadNotFound, leadTypeFromSegment, mapDbError, unauthorized, withDncFlags,
 } from '@/lib/outreach/server'
 import type { OutreachLead } from '@/lib/outreach/types'
+import { karachiToday } from '@/lib/outreach/rules'
+import { vettingSummary } from '@/lib/outreach/vetting'
+import { loadVettingRows } from '@/lib/outreach/vetting-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -15,7 +18,8 @@ type Params = { params: { type: string; leadId: string } }
 
 // GET: one Database entry: the lead (with its DNC flag), the Database
 // fields, rates (creators) or contacts + campaigns (brands), the "On
-// Infoishai" profile match and the lead's last 100 activity rows.
+// Infoishai" profile match, the vetting checks (creators: newest first, with
+// where the creator stands today) and the lead's last 100 activity rows.
 // 404 { in_db: false, removed } when the lead isn't in the Database.
 export async function GET(request: NextRequest, { params }: Params) {
   const caller = getOutreachCaller(request)
@@ -58,6 +62,9 @@ export async function GET(request: NextRequest, { params }: Params) {
       ? (await infoishaiProfiles(supabase, [emailNorm])).get(emailNorm) ?? null
       : null
 
+    const vettingRows = leadType === 'creator' ? (await loadVettingRows(supabase, [params.leadId])).get(params.leadId) ?? [] : null
+    const vetting = vettingRows ? { checks: vettingRows, summary: vettingSummary(vettingRows, karachiToday()) } : null
+
     // A member never sees the rating, not even in the edit history.
     const visibleActivity = (activity ?? []).flatMap((a) => {
       if (caller.isAdmin || !a.changes || !('quality_rating' in a.changes)) {return [a]}
@@ -73,6 +80,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       contacts: contacts?.data ?? [],
       campaigns: campaigns?.data ?? [],
       on_infoishai: onInfoishai,
+      ...(vetting ? { vetting } : {}),
       activity: visibleActivity,
     })
   } catch (err) {

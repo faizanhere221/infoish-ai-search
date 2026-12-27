@@ -945,12 +945,13 @@ async function main() {
 
     if (merged) {
       const current = await api.creatorDb(leadId)
-      const db = dbPayload(applyFeeOnTop(merged), current, !!persona, today())
-      if (dry) {console.log(`  Database: ${current.entry ? 'entry on file' : 'not in the Database yet'}; ${db ? `new: ${[...Object.keys(db.fields), db.rates.length ? `${db.rates.length} rate(s)` : '', db.quality_flags ? 'persona flag' : ''].filter(Boolean).join(', ')}` : 'nothing new, no update'}`)}
+      const received = (last.m.date ?? '').slice(0, 10) || today()
+      const db = dbPayload(applyFeeOnTop(merged), current, !!persona, today(), received)
+      if (dry) {console.log(`  Database: ${current.entry ? 'entry on file' : 'not in the Database yet'}; ${db ? `new: ${[...Object.keys(db.fields), db.rates.length ? `${db.rates.length} rate(s)` : '', db.quality_flags ? 'persona flag' : '', db.vetting ? 'vetting check' : ''].filter(Boolean).join(', ')}` : 'nothing new, no update'}`)}
       if (db) {
         await propose({
-          summary: `Creator Database ${who}: ${[Object.keys(db.fields).join(', '), db.rates.length ? `${db.rates.length} rate(s)` : '', db.quality_flags ? 'persona flag' : ''].filter(Boolean).join(' + ')}`,
-          item: { ...last.base, type: 'database_update', priority: 'normal', note: `Details from ${g.turns.length > 1 ? `their ${g.turns.length} messages` : 'their reply'}, only what is new. Check the numbers against the thread.${personaNote}`, context: ctxG(), payload: db, dedupe_key: gk('database_update') },
+          summary: `Creator Database ${who}: ${[Object.keys(db.fields).join(', '), db.rates.length ? `${db.rates.length} rate(s)` : '', db.quality_flags ? 'persona flag' : '', db.vetting ? 'vetting check' : ''].filter(Boolean).join(' + ')}`,
+          item: { ...last.base, type: 'database_update', priority: 'normal', note: `Details from ${g.turns.length > 1 ? `their ${g.turns.length} messages` : 'their reply'}, only what is new. Check the numbers against the thread.${db.vetting ? ' Includes a vetting check read off their analytics: check the numbers against the screenshot and set "Real presenter".' : ''}${personaNote}`, context: ctxG(), payload: db, dedupe_key: gk('database_update') },
         })
       }
       const manager = merged.manager.is_manager || g.turns.some((t) => t.c.manages_other_creators)
@@ -1333,6 +1334,7 @@ async function main() {
       'Audience countries: largest share first, with the percentage when shown. Per account when they give several.',
       'accounts_offered: every account they offer for paid posts, the main one included. persona_name: true only when the name looks like a celebrity or a fictional character.',
       'unread_links: links to media kits or rate cards that are not included here as a PDF.',
+      'vetting: only when an image or PDF shows their YouTube Studio analytics. Copy the numbers exactly as shown: the "YouTube advertising" traffic source %, each country with its % of views, the period (28 or 90 days) and its last day. Never estimate, add up or work out a number. When nothing like that is shown, shown = false and the rest empty.',
       mediaNotes.length ? `Media: ${mediaNotes.join(' ')}` : '',
       leadBlock(match),
       messageBlock(m),

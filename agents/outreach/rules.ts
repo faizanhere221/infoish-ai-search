@@ -1,4 +1,5 @@
 import { AGENT_RATE_FORMATS, mergeAudienceCountries } from '../../src/lib/outreach/database.ts'
+import { vettingPrefill } from '../../src/lib/outreach/vetting.ts'
 import type { Extracted, RateFormatCode } from './schemas.ts'
 
 // Pure rules for Agent 5 drafts and Database updates. No I/O.
@@ -67,6 +68,8 @@ export function mergeExtracted(list: Extracted[]): Extracted | null {
     out.persona_reason = out.persona_reason ?? ex.persona_reason
     out.unread_links = [...new Set([...out.unread_links, ...ex.unread_links])]
     if (ex.manager.is_manager) {out.manager = ex.manager}
+    // The latest analytics shown wins (one check per creator per run).
+    if (ex.vetting?.shown) {out.vetting = ex.vetting}
   }
   return out
 }
@@ -87,11 +90,13 @@ export function personaReason(ex: Extracted): string | null {
 export interface DbEntry {
   entry: Record<string, unknown> | null
   rates: { platform: string; format: string; price: number | string; currency: string }[]
+  // Vetting checks on file (absent before the vetting migration).
+  vetting?: { checked_at: string; period: string; ads_share_pct: number | string }[]
 }
 
 // The database_update payload: only what is new against the Database entry.
 // Returns null when nothing is new.
-export function dbPayload(ex: Extracted, current: DbEntry, persona: boolean, today: string): { fields: Record<string, unknown>; rates: RateRow[]; quality_flags?: string[] } | null {
+export function dbPayload(ex: Extracted, current: DbEntry, persona: boolean, today: string, received: string = today): { fields: Record<string, unknown>; rates: RateRow[]; quality_flags?: string[]; vetting?: Record<string, unknown> } | null {
   const e = current.entry ?? {}
   const fields: Record<string, unknown> = {}
   const list = (k: string) => (Array.isArray(e[k]) ? (e[k] as string[]) : [])
@@ -117,8 +122,11 @@ export function dbPayload(ex: Extracted, current: DbEntry, persona: boolean, tod
   const rates = rateRows(ex, today).filter((r) => !have.has(`${r.platform}|${r.format}|${r.price}|${r.currency}`))
   const tags = list('tags').map((t) => t.toLowerCase())
   const flags = persona && !tags.includes('persona') ? ['persona'] : []
-  if (Object.keys(fields).length === 0 && rates.length === 0 && flags.length === 0) {return null}
-  return { fields, rates, ...(flags.length ? { quality_flags: flags } : {}) }
+  // A vetting check from the analytics shown, unless the same one is on file.
+  const v = vettingPrefill(ex.vetting, received, today)
+  const vetting = v && !(current.vetting ?? []).some((c) => c.checked_at === v.checked_at && c.period === v.period && Number(c.ads_share_pct) === v.ads_share_pct) ? v : null
+  if (Object.keys(fields).length === 0 && rates.length === 0 && flags.length === 0 && !vetting) {return null}
+  return { fields, rates, ...(flags.length ? { quality_flags: flags } : {}), ...(vetting ? { vetting } : {}) }
 }
 
 // ─── Writing check ───────────────────────────────────────────────────────────

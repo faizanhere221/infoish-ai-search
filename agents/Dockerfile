@@ -8,9 +8,9 @@ COPY agents/package.json agents/package-lock.json ./agents/
 RUN cd agents && npm ci
 COPY agents ./agents
 COPY docs/playbook.md docs/agent-admin-map.md ./docs/
-# Pure rules shared with the app (rate formats, country merge; SEO limits,
+# Pure rules shared with the app (rate formats, country merge, vetting; SEO limits,
 # Tier 1 value rules, measurement): no imports beyond each other.
-COPY src/lib/outreach/database.ts ./src/lib/outreach/database.ts
+COPY src/lib/outreach/database.ts src/lib/outreach/vetting.ts ./src/lib/outreach/
 COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts src/lib/seo/technical.ts src/lib/seo/untrusted.ts ./src/lib/seo/
 # The versioned price table and the budget lanes (cost ledger): every agent prices and estimates with them.
 COPY src/lib/costs/prices.ts src/lib/costs/budget.ts ./src/lib/costs/

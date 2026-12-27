@@ -5,7 +5,8 @@ import {
   APPROVAL_PRIORITIES, APPROVAL_STATUSES, APPROVAL_TYPES, approvalCreateSchema, checkApprovalPayload, isSeoOnlyItem, type ApprovalRow,
 } from '@/lib/outreach/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
-import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_AGENTS_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { checkShortlistVetting, vettingSummaries } from '@/lib/outreach/vetting-server'
 import { monthToDateCost } from '@/lib/outreach/agent-runs'
 import { generationAllowed } from '@/lib/queue/rules'
 import { queueCounts, queueReady, queueSummary } from '@/lib/queue/server'
@@ -96,6 +97,16 @@ export async function GET(request: NextRequest) {
     const pending = { opt_out: 0, urgent: 0, normal: 0 }
     for (const p of (pendingRows.data ?? []) as { priority: keyof typeof pending }[]) {pending[p.priority] = (pending[p.priority] ?? 0) + 1}
     const people = teamNameMap(team)
+    // Shortlists: each creator's vetting today, so the card shows who blocks approval.
+    const shortlistIds = rows.filter((r) => r.type === 'shortlist')
+      .flatMap((r) => (Array.isArray(r.payload?.creator_lead_ids) ? (r.payload.creator_lead_ids as unknown[]) : []))
+      .filter((x): x is string => typeof x === 'string')
+    const vetting = shortlistIds.length ? await vettingSummaries(supabase, shortlistIds) : null
+    const shortlistVetting = (r: ApprovalRow) => {
+      if (r.type !== 'shortlist' || !vetting) {return undefined}
+      const ids = Array.isArray(r.payload?.creator_lead_ids) ? (r.payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string') : []
+      return Object.fromEntries(ids.map((id) => [id, vetting.get(id)]))
+    }
 
     return NextResponse.json({
       ready: true,
@@ -103,6 +114,7 @@ export async function GET(request: NextRequest) {
         ...r,
         lead_name: r.lead_id ? names.get(r.lead_id) ?? r.context?.lead_name ?? null : r.context?.lead_name ?? null,
         decided_by_name: r.decided_by ? people.get(r.decided_by) ?? null : null,
+        shortlist_vetting: shortlistVetting(r),
       })),
       total: count ?? rows.length,
       pending,
@@ -150,6 +162,16 @@ export async function POST(request: NextRequest) {
 
     const check = checkApprovalPayload({ type: input.type, lead_type: input.lead_type, lead_id: input.lead_id }, input.payload, PARTNER_LISTS)
     if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
+
+    // A shortlist takes only creators with a green or amber vetting check
+    // from the last 90 days: leave the others out, or get them vetted first.
+    if (input.type === 'shortlist') {
+      if (!(await outreachFeatures(supabase)).vetting) {return NextResponse.json(NEEDS_VETTING_MIGRATION, { status: 409 })}
+      const vetted = await checkShortlistVetting(supabase, (check.payload?.creator_lead_ids as string[] | undefined) ?? [])
+      if (!vetted.ok) {
+        return NextResponse.json({ error: 'Every creator on a shortlist needs a green or amber vetting check from the last 90 days', code: 'outreach_unvetted', missing: vetted.missing }, { status: 409 })
+      }
+    }
 
     if (input.dedupe_key) {
       const { data: existing, error } = await supabase.from('approvals').select('id, status').eq('dedupe_key', input.dedupe_key).maybeSingle()

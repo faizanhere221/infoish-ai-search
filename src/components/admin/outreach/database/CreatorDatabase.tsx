@@ -15,6 +15,8 @@ import type { CreatorDbRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, ghostButtonClass, inputClass, LinkIcon, selectClass } from '@/components/admin/outreach/ui'
 import { AddDirectDialog, dbApi, dbPath, MultiFilter } from '@/components/admin/outreach/database/shared'
+import { VettingBadge, VettingCell } from '@/components/admin/outreach/database/VettingPanel'
+import { shortlistEligible, shortlistExclusionText, verifiedLine, vettingSummary } from '@/lib/outreach/vetting'
 
 const PAGE_SIZE = 50
 const LIST_PARAMS = ['niche', 'country', 'platform', 'format', 'availability', 'tag'] as const
@@ -152,7 +154,7 @@ export function CreatorDatabase() {
 
   const exportHref = `${dbApi('creator')}/export?${new URLSearchParams([...params.entries()].filter(([k]) => k !== 'offset')).toString()}`
   const anyFilter = [...LIST_PARAMS, 'q', 'max_price', 'min_rating', 'owner'].some((k) => params.get(k))
-  const colCount = isAdmin ? 12 : 11
+  const colCount = isAdmin ? 13 : 12
 
   return (
     <div className="space-y-4">
@@ -225,6 +227,7 @@ export function CreatorDatabase() {
               <th className="px-3 py-2 text-right font-medium">Typical</th>
               <th className="px-3 py-2 font-medium">Availability</th>
               <SortHeader k="rate_date">Rate age</SortHeader>
+              <th className="px-3 py-2 font-medium">Vetting</th>
               {isAdmin && <SortHeader k="rating">Rating</SortHeader>}
               <th className="px-3 py-2 font-medium">Owner</th>
               <th className="px-3 py-2" />
@@ -267,6 +270,7 @@ export function CreatorDatabase() {
                   <td className={cn('whitespace-nowrap px-3 py-2 text-xs', stale ? 'text-amber-300' : 'text-slate-400')} title={stale ? 'Older than 90 days: ask for a fresh quote' : undefined}>
                     {r.rates.length === 0 ? 'No rates' : rateAgeLabel(r.last_quoted_at, today)}
                   </td>
+                  <td className="px-3 py-2"><VettingCell summary={r.vetting} /></td>
                   {isAdmin && <td className="px-3 py-2 text-amber-300">{r.quality_rating ? '★'.repeat(r.quality_rating) : <span className="text-slate-600">–</span>}</td>}
                   <td className="whitespace-nowrap px-3 py-2 text-xs">{ownerName(r.owner_user_id)}</td>
                   <td className="px-3 py-2">
@@ -302,6 +306,8 @@ export function CreatorDatabase() {
   )
 }
 
+const NOT_VETTED = vettingSummary([], '')
+
 // Clean summary to paste into an email to a client: name, link, followers
 // and the rate for the chosen format. No internal fields.
 function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurrency, onClose }: {
@@ -312,7 +318,14 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
   const [format, setFormat] = useState(initialFormat)
   const [platform, setPlatform] = useState(initialPlatform)
   const [currency, setCurrency] = useState(initialCurrency)
-  const text = useMemo(() => shortlistText(creators.map((c) => {
+  // Only creators with a green or amber check from the last 90 days go on a
+  // shortlist. Before the vetting migration nobody has a check.
+  const status = (c: CreatorDbRow) => c.vetting ?? NOT_VETTED
+  const [included, excluded] = useMemo(() => [
+    creators.filter((c) => shortlistEligible((c.vetting ?? NOT_VETTED).status)),
+    creators.filter((c) => !shortlistEligible((c.vetting ?? NOT_VETTED).status)),
+  ], [creators])
+  const text = useMemo(() => shortlistText(included.map((c) => {
     const pid = platform || c.platform_id
     const followers = platform ? (c.followers?.[platform] ?? (c.platform_id === platform ? c.subscribers : null)) : c.total_followers
     return {
@@ -322,13 +335,14 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
       total_followers: followers ?? null,
       platform_label: platform ? platformLabel(pid) : c.all_platforms.length === 1 ? platformLabel(c.all_platforms[0]) : null,
       rates: c.rates,
+      verified_line: c.vetting?.checked_at ? verifiedLine(c.vetting.checked_at) : null,
     }
-  }), { format: format || null, platform: platform || null, currency: currency || null }), [creators, format, platform, currency])
+  }), { format: format || null, platform: platform || null, currency: currency || null }), [included, format, platform, currency])
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text)
-      toast('success', `Copied ${creators.length} creator${creators.length === 1 ? '' : 's'}`)
+      toast('success', `Copied ${included.length} creator${included.length === 1 ? '' : 's'}`)
     } catch {
       toast('error', 'Copy failed. Select the text and copy it by hand.')
     }
@@ -338,7 +352,7 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white">Shortlist: {creators.length} creator{creators.length === 1 ? '' : 's'}</h3>
+          <h3 className="text-sm font-semibold text-white">Shortlist: {included.length} creator{included.length === 1 ? '' : 's'}{excluded.length ? `, ${excluded.length} left out` : ''}</h3>
           <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="h-4 w-4" /></button>
         </div>
         <div className="mb-3 flex flex-wrap gap-2">
@@ -355,11 +369,33 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
             {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
-        <textarea readOnly value={text} className={cn(inputClass, 'min-h-[260px] flex-1 font-mono text-xs')} onFocus={(e) => e.currentTarget.select()} />
-        <p className="mt-2 text-xs text-slate-500">Leaves out ratings, notes, owners and emails. Check the rates before you send it.</p>
+        <div className="mb-3 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-slate-800 p-2 text-xs">
+          {included.map((c) => {
+            const v = status(c)
+            return (
+              <div key={c.lead_id} className="flex flex-wrap items-center gap-2 text-slate-300">
+                <span className="font-medium">{c.name || c.lead_id}</span>
+                <VettingBadge status={v.status} />
+                <span className="text-slate-400">checked {v.checked_at}</span>
+                {v.status === 'amber' && <span className="text-amber-200">{v.reasons.join(', ')}</span>}
+              </div>
+            )
+          })}
+          {excluded.map((c) => (
+            <div key={c.lead_id} className="flex flex-wrap items-center gap-2 text-slate-500">
+              <span className="font-medium line-through">{c.name || c.lead_id}</span>
+              <VettingBadge status={status(c).status} />
+              <span>Left out: {shortlistExclusionText(status(c))}</span>
+            </div>
+          ))}
+        </div>
+        <textarea readOnly value={text} className={cn(inputClass, 'min-h-[220px] flex-1 font-mono text-xs')} onFocus={(e) => e.currentTarget.select()} />
+        <p className="mt-2 text-xs text-slate-500">
+          Only creators with a green or amber vetting check from the last 90 days. Leaves out ratings, notes, owners, emails and the vetting verdict: brands see &quot;Audience and traffic verified on &lt;date&gt;&quot;. Check the rates before you send it.
+        </p>
         <div className="mt-4 flex justify-end gap-2">
           <button onClick={onClose} className={ghostButtonClass}>Close</button>
-          <button onClick={() => void copy()} className={buttonClass}><ClipboardCopy className="h-4 w-4" /> Copy</button>
+          <button onClick={() => void copy()} disabled={included.length === 0} className={buttonClass}><ClipboardCopy className="h-4 w-4" /> Copy</button>
         </div>
       </div>
     </div>

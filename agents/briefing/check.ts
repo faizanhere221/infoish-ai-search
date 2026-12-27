@@ -127,6 +127,16 @@ check('deal names: a URL company shows as its bare domain; deals with no next da
   assert.ok(!text.includes('utm_source'))
 })
 
+check('vetting: creators on open shortlists with no valid check go under Needs you now; none, no line', () => {
+  const need = (f: BriefingFacts) => {
+    const { text } = renderBriefing(f, cfg, { headline: null, notable: [] }, new Date('2026-12-12T16:00:00Z'))
+    return text.slice(text.indexOf('NEEDS YOU NOW'), text.indexOf('DEALS'))
+  }
+  assert.ok(need({ ...facts, shortlist_vetting: { creators: 3, shortlists: 1 } }).includes('3 creators on 1 open shortlist with no green or amber vetting check from the last 90 days'))
+  assert.ok(!need({ ...facts, shortlist_vetting: { creators: 0, shortlists: 0 } }).includes('vetting'))
+  assert.ok(!need(facts).includes('vetting'))
+})
+
 const alert = (o: Partial<BriefingAlert>): BriefingAlert => ({ id: 'x', kind: 'brand_reply', lead_type: 'brand', lead_id: 'B-0012', name: 'Acme', from: 'jo@acme.com', mailbox: 'faizan@getinfoishai.com', category: 'question', note: 'Wants a shortlist', created_at: '2026-12-12T10:00:00Z', ...o })
 
 check('alerts: one email per sender, the subjects you asked for', () => {

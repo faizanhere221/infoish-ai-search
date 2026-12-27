@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
-import { validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { karachiToday, validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { validateVetting } from '@/lib/outreach/vetting'
 import { checkSeoPayload, isSeoItem, seoApplies, seoSummary } from '@/lib/seo/approval-rules'
 
 // The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
@@ -288,8 +289,26 @@ export function checkApprovalPayload(
         return { ok: false, error: `quality_flags: only ${QUALITY_FLAGS.join(', ')}` }
       }
       const flags = [...new Set(flagsIn as string[])]
-      if (Object.keys(values).length === 0 && rates.length === 0 && flags.length === 0) {return { ok: false, error: 'Nothing to save' }}
-      return { ok: true, payload: { fields: values, rates, ...(flags.length ? { quality_flags: flags } : {}) } }
+      // vetting: a check read off the creator's analytics (vetting.ts);
+      // approving saves it as the approving admin.
+      let vetting: Record<string, unknown> | null = null
+      if (payload.vetting !== undefined && payload.vetting !== null) {
+        const v = validateVetting(payload.vetting, karachiToday())
+        const badV = Object.keys(v.errors)[0]
+        if (badV) {return { ok: false, error: `vetting.${badV}: ${v.errors[badV]}` }}
+        vetting = v.values
+      }
+      if (Object.keys(values).length === 0 && rates.length === 0 && flags.length === 0 && !vetting) {return { ok: false, error: 'Nothing to save' }}
+      return { ok: true, payload: { fields: values, rates, ...(flags.length ? { quality_flags: flags } : {}), ...(vetting ? { vetting } : {}) } }
+    }
+    case 'shortlist': {
+      // Agent 6's shortlist: the creators on it (the route checks each has a
+      // green or amber vetting check from the last 90 days).
+      const ids = Array.isArray(payload.creator_lead_ids) ? payload.creator_lead_ids : []
+      if (ids.length === 0 || ids.length > 50 || ids.some((l) => typeof l !== 'string' || !/^C-\d+$/.test(l))) {
+        return { ok: false, error: 'creator_lead_ids: 1 to 50 creator leads (C-0123)' }
+      }
+      return { ok: true, payload: { ...payload, creator_lead_ids: [...new Set(ids as string[])] } }
     }
     case 'partner_link': {
       const leadIds = Array.isArray(payload.lead_ids) ? payload.lead_ids : []
@@ -333,12 +352,17 @@ export function approvalSummary(a: Pick<ApprovalRow, 'type' | 'payload' | 'lead_
       const fields = Object.keys((p.fields as Record<string, unknown> | undefined) ?? {})
       const rates = Array.isArray(p.rates) ? p.rates.length : 0
       const flags = Array.isArray(p.quality_flags) ? p.quality_flags.map(String) : []
-      return `Creator Database for ${a.lead_id}: ${[fields.length ? fields.join(', ') : '', rates ? `${rates} rate${rates === 1 ? '' : 's'}` : '', flags.length ? `flag ${flags.join(', ')}` : ''].filter(Boolean).join(' + ')}`
+      const vetting = isObj(p.vetting) ? `vetting check (${String(p.vetting.period ?? '?')}, ${String(p.vetting.checked_at ?? '?')})` : ''
+      return `Creator Database for ${a.lead_id}: ${[fields.length ? fields.join(', ') : '', rates ? `${rates} rate${rates === 1 ? '' : 's'}` : '', flags.length ? `flag ${flags.join(', ')}` : '', vetting].filter(Boolean).join(' + ')}`
     }
     case 'partner_link': {
       const name = p.partner_id ? String(p.partner_id) : String((p.partner as Record<string, unknown> | undefined)?.name ?? 'new partner')
       const n = Array.isArray(p.lead_ids) ? p.lead_ids.length : 0
       return `${p.partner_id ? 'Link' : 'Add partner'} ${name}${n ? `, linked to ${n} creator${n === 1 ? '' : 's'}` : ''}`
+    }
+    case 'shortlist': {
+      const n = Array.isArray(p.creator_lead_ids) ? p.creator_lead_ids.length : 0
+      return `Shortlist of ${n} creator${n === 1 ? '' : 's'}`
     }
     default: return APPROVAL_TYPE_LABELS[a.type]
   }

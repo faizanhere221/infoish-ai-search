@@ -1,7 +1,7 @@
 // Agent 5 pure checks: npm run outreach:check (no network, no model, no email).
 import assert from 'node:assert/strict'
 import { dropDomainBrandMatch, routeAsBrand } from './rules.ts'
-import { applyFeeOnTop, checkDraft, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
+import { applyFeeOnTop, checkDraft, dbPayload, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
 import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
 
 let passed = 0
@@ -16,10 +16,29 @@ const ex = (o: Partial<Extracted>): Extracted => ({
   fee_on_top: false, audience_countries: [], audience_languages: [], past_collabs: [], conditions: null, accounts_offered: [],
   persona_name: false, persona_reason: null, unread_links: [],
   manager: { is_manager: false, name: null, company: null, type: null, countries: [], platforms: [], other_creators: null, terms: null },
+  vetting: { shown: false, source: null, period: null, ads_share_pct: null, top_countries: [], date_shown: null, attachment_names: [] },
   ...o,
 })
 const rate = (price: number, label = 'YouTube integration', currency: 'USD' | 'EUR' = 'USD') =>
   ({ format: 'yt_integration' as const, label, price, currency, usage_rights: null, usage_note: null })
+
+check('vetting: analytics shown become a vetting check on the Database update; the same check on file or a missing number, none', () => {
+  const shown = { shown: true, source: 'studio_screenshot' as const, period: '28d' as const, ads_share_pct: 12, top_countries: [{ country: 'United States', pct: 40 }, { country: 'India', pct: 30 }, { country: 'Germany', pct: 10 }], date_shown: '2026-12-01', attachment_names: ['studio.png'] }
+  const empty = { entry: null, rates: [] }
+  const p = dbPayload(ex({ vetting: shown }), empty, false, '2026-12-10', '2026-12-09')
+  assert.ok(p?.vetting, 'a vetting check is proposed on its own')
+  assert.equal(p.vetting.checked_at, '2026-12-01')
+  assert.equal(p.vetting.target_country_share_pct, 50) // US 40 + DE 10, India left out
+  assert.deepEqual(p.vetting.top_countries, [{ country: 'US', pct: 40 }, { country: 'IN', pct: 30 }, { country: 'DE', pct: 10 }])
+  assert.equal(p.vetting.presenter_real, null, 'the reviewer judges the presenter')
+  assert.equal(dbPayload(ex({ vetting: shown }), { ...empty, vetting: [{ checked_at: '2026-12-01', period: '28d', ads_share_pct: '12.00' }] }, false, '2026-12-10'), null)
+  assert.equal(dbPayload(ex({ vetting: { ...shown, ads_share_pct: null } }), empty, false, '2026-12-10'), null)
+  assert.equal(dbPayload(ex({ vetting: { ...shown, period: null } }), empty, false, '2026-12-10'), null)
+  // No date on the screenshot: the day the email came in.
+  assert.equal(dbPayload(ex({ vetting: { ...shown, date_shown: null } }), empty, false, '2026-12-10', '2026-12-09')?.vetting?.checked_at, '2026-12-09')
+  // The latest analytics shown in a run wins.
+  assert.equal(mergeExtracted([ex({ vetting: shown }), ex({}), ex({ vetting: { ...shown, ads_share_pct: 3 } })])?.vetting.ads_share_pct, 3)
+})
 
 check('fee on top: creator rate = net / 0.9, rounded up to the next 5', () => {
   assert.equal(grossUpNetRate(4000), 4445) // 4444.44

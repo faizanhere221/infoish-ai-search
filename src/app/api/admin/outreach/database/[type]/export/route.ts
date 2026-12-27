@@ -18,7 +18,7 @@ const MAX_ROWS = 10_000
 const CREATOR_COLUMNS = [
   'lead_id', 'name', 'link', 'platforms', 'total_followers', 'niche', 'country', 'availability', 'next_available_date',
   'min_lead_days', 'cheapest', 'typical', 'rate_currency', 'last_quoted_at', 'rates', 'payment_methods', 'upfront_pct',
-  'audience_countries', 'audience_languages', 'past_collabs', 'tags', 'owner', 'on_infoishai', 'notes',
+  'audience_countries', 'audience_languages', 'past_collabs', 'tags', 'vetting', 'vetting_checked_at', 'owner', 'on_infoishai', 'notes',
 ]
 
 const BRAND_COLUMNS = [
@@ -61,6 +61,9 @@ export async function GET(request: NextRequest, { params }: Params) {
         audience_languages: list(e.audience_languages),
         past_collabs: list(e.past_collabs),
         tags: list(e.tags),
+        // Internal: the export never leaves the admin section.
+        vetting: e.vetting?.status ?? '',
+        vetting_checked_at: e.vetting?.checked_at ?? '',
         owner: owner(e.owner_user_id),
         on_infoishai: e.on_infoishai ? `https://infoishai.com/creators/${e.on_infoishai}` : '',
         notes: e.db_notes ?? '',

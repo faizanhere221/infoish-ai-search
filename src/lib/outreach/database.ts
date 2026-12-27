@@ -173,11 +173,13 @@ export interface ShortlistCreator {
   total_followers: number | null
   platform_label: string | null
   rates: RateLike[]
+  // verifiedLine() from vetting.ts: the only vetting text a brand sees.
+  verified_line?: string | null
 }
 
 // One clean block per creator: name, link, followers, the rate for the
 // chosen format (and platform), or "Rate on request". Internal fields
-// (rating, notes, owner, email) never go in.
+// (rating, notes, owner, email, the vetting verdict and its numbers) never go in.
 export function shortlistText(creators: ShortlistCreator[], opts: { format?: string | null; platform?: string | null; currency?: string | null }): string {
   const fmtLabel = opts.format ? RATE_FORMAT_LABELS[opts.format as RateFormat] ?? opts.format : null
   return creators.map((c, i) => {
@@ -192,6 +194,7 @@ export function shortlistText(creators: ShortlistCreator[], opts: { format?: str
     })
     const what = fmtLabel ?? 'Rate'
     lines.push(`   ${what}: ${cheapest === null ? 'on request' : `${opts.format ? '' : 'from '}${formatMoney(cheapest, currency)}`}`)
+    if (c.verified_line) {lines.push(`   ${c.verified_line}`)}
     return lines.join('\n')
   }).join('\n\n')
 }

@@ -1,3 +1,5 @@
+import type { VettingSummary } from '@/lib/outreach/vetting'
+
 // Row shapes for the outreach tables (supabase/outreach_migration.sql),
 // shared by the API routes and the admin UI.
 
@@ -255,6 +257,8 @@ export interface CreatorDbRow extends Omit<CreatorDbFields, 'notes'> {
   cheapest: number | null
   typical: number | null
   on_infoishai: string | null // public profile username, when the same email signed up
+  // Where the creator's vetting stands today (outreach_vetting_migration.sql); absent before it.
+  vetting?: VettingSummary
 }
 
 export interface BrandContact {

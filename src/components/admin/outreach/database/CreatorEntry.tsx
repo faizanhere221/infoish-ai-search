@@ -17,6 +17,8 @@ import { ConfirmDialog } from '@/components/admin/outreach/ConfirmDialog'
 import { LeadForm } from '@/components/admin/outreach/LeadForm'
 import { buttonClass, Card, DncBadge, ghostButtonClass, inputClass, LinkIcons, selectClass, StatusBadge } from '@/components/admin/outreach/ui'
 import { OnInfoishaiBadge } from '@/components/admin/outreach/database/CreatorDatabase'
+import { VettingPanel } from '@/components/admin/outreach/database/VettingPanel'
+import type { VettingRow, VettingSummary } from '@/lib/outreach/vetting'
 import {
   ActivityList, BackLink, ChipToggle, dbApi, dbPath, Field, fieldErrors, ListInput,
 } from '@/components/admin/outreach/database/shared'
@@ -26,6 +28,8 @@ interface EntryData {
   entry: CreatorDbFields & { added_at: string; added_by: string | null; updated_at: string }
   rates: CreatorRate[]
   on_infoishai: string | null
+  // Absent before outreach_vetting_migration.sql.
+  vetting?: { checks: VettingRow[]; summary: VettingSummary }
   activity: OutreachActivityRow[]
 }
 
@@ -202,6 +206,8 @@ export function CreatorEntry({ leadId }: { leadId: string }) {
       </Card>
 
       <RatesCard leadId={leadId} rates={data.rates} />
+
+      <VettingPanel leadId={leadId} vetting={data.vetting} />
 
       <Card
         title="Database details"
