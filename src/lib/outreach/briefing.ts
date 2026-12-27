@@ -502,7 +502,9 @@ export async function briefingEmailsToday(supabase: Supabase, now = new Date()):
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out' | 'seo_issue' | 'budget'
+  // unclassified: a reply Agent 5 could not classify (API budget used up)
+  // and flagged for review at opt-out priority (type question).
+  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget'
   lead_type: string | null
   lead_id: string | null
   name: string | null
@@ -530,7 +532,7 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
     const ctx = (a.context ?? {}) as Record<string, unknown>
     out.push({
       id: a.id as string,
-      kind: optOut ? 'opt_out' : 'brand_reply',
+      kind: optOut ? (a.type === 'question' ? 'unclassified' : 'opt_out') : 'brand_reply',
       lead_type: (a.lead_type as string | null) ?? null,
       lead_id: (a.lead_id as string | null) ?? null,
       name: nameFromContext(ctx),

@@ -20,10 +20,11 @@ export class Ledger {
     this.enabled = enabled
   }
 
-  async reserve(step: string, estimate: EstimateItemInput[], purpose: string | null = null): Promise<Reservation> {
+  // lane: this ledger's lane unless a fallback lane is named (Agent 5: reserve, contingency).
+  async reserve(step: string, estimate: EstimateItemInput[], purpose: string | null = null, lane: string = this.lane): Promise<Reservation> {
     if (!this.enabled) {return { ok: true, id: null }}
     try {
-      const { reservation: r } = await this.api.reserveCost({ run_id: this.runId(), lane: this.lane, purpose, step, estimate })
+      const { reservation: r } = await this.api.reserveCost({ run_id: this.runId(), lane, purpose, step, estimate })
       if (r.ok) {
         this.reserved++
         return { ok: true, id: r.id }

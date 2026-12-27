@@ -794,7 +794,18 @@ await check('budget: reserve rules (lane cap, shared cap, 90% pause, reserve pur
   assert.equal(budget.reserveDecision(s({ seo: 7.9 }), 'seo', 0.1, null, 'seo').ok, true)
   assert.equal(budget.reserveDecision(s(), 'seo', null, null, 'seo').code, 'price_unknown')
   assert.equal(budget.reserveDecision(s(), 'outreach', 0.1, null, 'seo').code, 'lane_not_allowed')
-  assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, null, 'outreach').code, 'lane_not_allowed')
+  assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, null, 'seo').code, 'lane_not_allowed')
+  // Contingency: only Agent 5's opt-out classification, only once outreach is full; never paused at 90%.
+  assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, null, 'outreach').code, 'contingency')
+  assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, 'opt_out_classification', 'outreach').code, 'contingency')
+  assert.equal(budget.reserveDecision(s({ outreach: 11.95 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').ok, true)
+  assert.equal(budget.reserveDecision(s({ outreach: 12, seo: 8, discovery: 8, reserve: 18 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').ok, true)
+  assert.equal(budget.reserveDecision(s({ outreach: 12, contingency: 3.95 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').code, 'lane_cap')
+  assert.equal(budget.reserveDecision(s({ outreach: 12 }), 'contingency', 0.1, 'brand_reply', 'outreach').code, 'contingency')
+  // At 90% of the shared cap other outreach work pauses, opt-out classification does not.
+  const shared90 = s({ seo: 8, outreach: 11, discovery: 8, reserve: 18, contingency: 0 })
+  assert.equal(budget.reserveDecision(shared90, 'outreach', 0.1, null, 'outreach').code, 'shared_pause')
+  assert.equal(budget.reserveDecision(shared90, 'outreach', 0.1, 'opt_out_classification', 'outreach').ok, true)
   assert.equal(budget.reserveDecision(s(), 'reserve', 0.1, null, 'outreach').code, 'reserve_purpose')
   assert.equal(budget.reserveDecision(s(), 'reserve', 0.1, 'brand_reply', 'outreach').ok, true)
   // Shared at 90%: non-urgent lanes stop, the reserve keeps going.
@@ -840,6 +851,19 @@ await check('cost ledger: the migration mirrors the caps, the lanes and the rule
   assert.ok(access.includes('/agent-runs/costs/reserve'))
   const docker = readFileSync(path.join(REPO_ROOT, 'agents/Dockerfile'), 'utf8')
   assert.ok(docker.includes('src/lib/costs/prices.ts') && docker.includes('src/lib/costs/budget.ts'))
+})
+
+await check('cost ledger: contingency only for opt-out classification, mirrored in SQL', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/cost_contingency_migration.sql'), 'utf8')
+  for (const s of ["p_agent <> 'outreach' OR COALESCE(p_purpose, '') <> 'opt_out_classification'", "v_outreach + p_usd <= (v_caps->>'outreach')::numeric",
+    "p_lane NOT IN ('reserve', 'contingency') AND COALESCE(p_purpose, '') <> 'opt_out_classification' AND v_shared >= v_shared_cap * 0.9",
+    "pg_advisory_xact_lock(hashtext('cost_ledger_reserve'))", 'GRANT EXECUTE ON FUNCTION cost_reserve(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, NUMERIC, JSONB, TEXT) TO service_role']) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  assert.ok(!sql.includes('seo_schema_version() RETURNS'), 'no version change')
+  assert.equal(budget.OPT_OUT_CLASSIFY_PURPOSE, 'opt_out_classification')
+  assert.deepEqual(budget.AGENT_LANES.outreach, ['outreach', 'reserve', 'contingency'])
+  assert.deepEqual(budget.AGENT_LANES.briefing, ['outreach'])
 })
 
 const queue = await import(tsUrl('src/lib/queue/rules.ts'))

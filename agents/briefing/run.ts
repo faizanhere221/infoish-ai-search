@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { AdminApi } from '../lib/api.ts'
 import { Claude } from '../lib/claude.ts'
+import { Ledger } from '../lib/ledger.ts'
 import { loadBriefingConfig, type BriefingConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { checkRecipient, createOwnerMailer, type OwnerMailer } from '../lib/mailer.ts'
@@ -108,6 +109,10 @@ async function main() {
   const prevCursor = (latest?.cursor ?? {}) as Cursor
   const run = args.dryRun ? null : (await api.startRun(true, { budget_usd: cfg.budget.monthly_usd, mode: args.alerts ? 'alerts' : 'briefing' })).run
   const counts: Record<string, unknown> = { mode: args.alerts ? 'alerts' : 'briefing', emails_sent: 0, budget_usd: cfg.budget.monthly_usd }
+  // Cost ledger: the headline call reserves in the outreach lane first. A
+  // refusal only means plain lines; the briefing and alerts never wait for budget.
+  const ledger = new Ledger(api, 'outreach', () => run?.id ?? null, !!run)
+  const gate = { reserve: (step: string, est: Parameters<Ledger['reserve']>[1]) => ledger.reserve(step, est), settle: ledger.settle.bind(ledger) }
   let cursor: Cursor = { ...prevCursor }
   let claude: Claude | null = null
   let fatal: string | null = null
@@ -130,7 +135,7 @@ async function main() {
       }
       let lines: ModelLines = { headline: null, notable: fallbackNotable(facts) }
       if (!args.noLlm && facts.notable.length + facts.approvals.pending > 0) {
-        claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model } }, system, requireEnv('ANTHROPIC_API_KEY'))
+        claude = new Claude({ models: { classify: cfg.model, extract: cfg.model, draft: cfg.model } }, system, requireEnv('ANTHROPIC_API_KEY'), run ? gate : null)
         try {
           const l = await claude.run('classify', linesSchema, [
             'Write the headline and the notable-reply lines for today\'s briefing from these facts only.',
@@ -141,6 +146,9 @@ async function main() {
         } catch (err) {
           console.warn(`Model lines failed, using plain lines: ${err instanceof Error ? err.message : err}`)
         }
+        counts.ledger_reserved = ledger.reserved
+        counts.ledger_deferred = ledger.deferred
+        counts.ledger_settle_errors = ledger.settleErrors
       }
       const rendered = renderBriefing(facts, cfg, lines)
       const subject = decision.fallback ? fallbackSubject(rendered.subject) : rendered.subject

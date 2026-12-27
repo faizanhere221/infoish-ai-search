@@ -258,10 +258,13 @@ export function renderAlert(group: BriefingAlert[], base: string): { subject: st
       ].filter(Boolean).join('\n')) + '\n',
     }
   }
-  const subject = a.kind === 'opt_out' ? `[Infoishai] Opt-out: ${name}` : `[Infoishai] Brand replied: ${name}`
+  const subject = a.kind === 'opt_out' ? `[Infoishai] Opt-out: ${name}`
+    : a.kind === 'unclassified' ? `[Infoishai] Check for an opt-out: ${name}` : `[Infoishai] Brand replied: ${name}`
   const link = leadUrl(base.replace(/\/+$/, ''), a.lead_type, a.lead_id)
   const text = [
-    a.kind === 'opt_out' ? `${name} asked us to stop emailing.` : `${name} replied${a.lead_id ? ` (${a.lead_id})` : ' (not in the CRM yet)'}.`,
+    a.kind === 'opt_out' ? `${name} asked us to stop emailing.`
+      : a.kind === 'unclassified' ? `${name} replied and the reply was not classified (the API budget is used up). The keyword check found no opt-out: read it in Approvals.`
+      : `${name} replied${a.lead_id ? ` (${a.lead_id})` : ' (not in the CRM yet)'}.`,
     a.from ? `From: ${a.from}` : '',
     a.mailbox ? `To: ${a.mailbox}` : '',
     a.note ? `Summary: ${a.note}` : '',
@@ -274,12 +277,13 @@ export function renderAlert(group: BriefingAlert[], base: string): { subject: st
 export function renderAlertDigest(groups: BriefingAlert[][], base: string): { subject: string; text: string } {
   const brands = groups.filter((g) => g[0].kind === 'brand_reply').length
   const optOuts = groups.filter((g) => g[0].kind === 'opt_out').length
+  const unclassified = groups.filter((g) => g[0].kind === 'unclassified').length
   const seo = groups.filter((g) => g[0].kind === 'seo_issue').length
   const budget = groups.filter((g) => g[0].kind === 'budget').length
-  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', seo ? plural(seo, 'critical SEO issue') : '', budget ? plural(budget, 'budget alert') : ''].filter(Boolean).join(', ')}`
+  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', unclassified ? plural(unclassified, 'reply to check for an opt-out', 'replies to check for an opt-out') : '', seo ? plural(seo, 'critical SEO issue') : '', budget ? plural(budget, 'budget alert') : ''].filter(Boolean).join(', ')}`
   const lines = groups.map((g) => {
     const a = g[0]
-    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : a.kind === 'budget' ? 'Budget' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
+    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'unclassified' ? 'Check for an opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : a.kind === 'budget' ? 'Budget' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
   })
   return { subject, text: noDashes([...lines, '', `Approvals: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`].join('\n')) + '\n' }
 }

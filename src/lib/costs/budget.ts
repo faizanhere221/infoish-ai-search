@@ -30,6 +30,13 @@ export const LANE_LABELS: Record<Lane, string> = {
 export const RESERVE_PURPOSES = ['brand_reply', 'shortlist', 'urgent_exception'] as const
 export type ReservePurpose = (typeof RESERVE_PURPOSES)[number]
 
+// Agent 5 classifying an inbound reply (to catch opt-outs). It never pauses
+// at 90% of the shared cap, and it is the one use of the contingency lane by
+// an agent, once the outreach lane is at 100% (Faizan, 2026-12-27). Past
+// contingency the runner uses the keyword check and flags the reply for
+// review (priority opt_out): never skipped for budget.
+export const OPT_OUT_CLASSIFY_PURPOSE = 'opt_out_classification'
+
 export const ALERT_LEVELS = [70, 90] as const
 // At this share of the shared cap, non-urgent work stops and the rest is held for the reserve.
 export const SHARED_PAUSE_PCT = 90
@@ -39,7 +46,7 @@ export const AGENT_LANES: Record<string, Lane[]> = {
   seo: ['seo'],
   seo_research: ['seo'],
   writer: ['seo'],
-  outreach: ['outreach', 'reserve'],
+  outreach: ['outreach', 'reserve', 'contingency'],
   briefing: ['outreach'],
   creator_discovery: ['discovery'],
   brand_discovery: ['discovery'],
@@ -76,7 +83,14 @@ export type ReserveDecision = { ok: true } | { ok: false; code: string; reason: 
 export function reserveDecision(spend: LaneSpend, lane: Lane, usd: number | null, purpose: string | null, agent: string): ReserveDecision {
   if (usd === null || !Number.isFinite(usd)) {return { ok: false, code: 'price_unknown', reason: 'no price for this model in the price table' }}
   if (!(AGENT_LANES[agent] ?? []).includes(lane)) {return { ok: false, code: 'lane_not_allowed', reason: `${agent} has no ${LANE_LABELS[lane]} budget` }}
-  if (lane === 'contingency') {return { ok: false, code: 'contingency', reason: 'contingency is for overruns Faizan approves, never reserved by an agent' }}
+  if (lane === 'contingency') {
+    if (agent !== 'outreach' || purpose !== OPT_OUT_CLASSIFY_PURPOSE) {
+      return { ok: false, code: 'contingency', reason: 'contingency is only for opt-out classification once the outreach lane is full' }
+    }
+    if ((spend.outreach || 0) + usd <= LANE_CAPS.outreach) {
+      return { ok: false, code: 'contingency', reason: 'the outreach lane still has room: use it first' }
+    }
+  }
   if (lane === 'reserve' && !(RESERVE_PURPOSES as readonly string[]).includes(purpose ?? '')) {
     return { ok: false, code: 'reserve_purpose', reason: 'the high-value reserve is only for brand replies, shortlists and urgent exceptions' }
   }
@@ -88,7 +102,8 @@ export function reserveDecision(spend: LaneSpend, lane: Lane, usd: number | null
   if (shared + usd > SHARED_CAP_USD) {
     return { ok: false, code: 'shared_cap', reason: `all agents would reach $${(shared + usd).toFixed(2)} of the $${SHARED_CAP_USD} this month` }
   }
-  if (lane !== 'reserve' && pct(shared, SHARED_CAP_USD) >= SHARED_PAUSE_PCT) {
+  // Opt-out classification never pauses at 90% (the reserve does not either).
+  if (lane !== 'reserve' && lane !== 'contingency' && purpose !== OPT_OUT_CLASSIFY_PURPOSE && pct(shared, SHARED_CAP_USD) >= SHARED_PAUSE_PCT) {
     return { ok: false, code: 'shared_pause', reason: `all agents at ${pct(shared, SHARED_CAP_USD)}% of $${SHARED_CAP_USD}: non-urgent work stops, the rest is held for brand replies and shortlists` }
   }
   return { ok: true }

@@ -135,6 +135,11 @@ check('alerts: one email per sender, the subjects you asked for', () => {
   assert.equal(renderAlert(groups[0], cfg.admin_base_url).subject, '[Infoishai] Brand replied: Acme')
   assert.equal(renderAlert(groups[1], cfg.admin_base_url).subject, '[Infoishai] Opt-out: Sam')
   assert.equal(renderAlertDigest(groups, cfg.admin_base_url).subject, '[Infoishai] 1 brand reply, 1 opt-out')
+  // A reply not classified for budget: its own wording, never "asked us to stop".
+  const un = renderAlert([alert({ id: '4', kind: 'unclassified', lead_type: 'creator', lead_id: 'C-0002', name: 'Ali' })], cfg.admin_base_url)
+  assert.equal(un.subject, '[Infoishai] Check for an opt-out: Ali')
+  assert.ok(!un.text.includes('asked us to stop'))
+  assert.ok(renderAlertDigest([[alert({ id: '5', kind: 'unclassified', name: 'Ali' })]], cfg.admin_base_url).subject.includes('1 reply to check for an opt-out'))
   assert.equal(noDashes('a — b'), 'a, b')
 })
 

@@ -16,7 +16,9 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AdminApi, ApiError, type ApprovalInput, type Contact, type DuplicateMatch, type Lead, type PendingDraft, type PendingDraftInput } from '../lib/api.ts'
-import { Claude, RefusalError } from '../lib/claude.ts'
+import { BudgetDeferred, Claude, RefusalError, type CostGate } from '../lib/claude.ts'
+import { Ledger } from '../lib/ledger.ts'
+import { OPT_OUT_CLASSIFY_PURPOSE } from '../../src/lib/costs/budget.ts'
 import { loadOutreachConfig, type OutreachConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
 import { baseSubject, fetchByUid, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
@@ -210,6 +212,12 @@ interface Counts {
   pending_drafted: number
   pending_dropped: number
   pending_late: number
+  // Cost ledger: steps it deferred ({step, code}), fallback lanes used, and
+  // replies not classified because outreach and contingency were both used up
+  // (each flagged for review at opt_out priority).
+  budget_deferred: { step: string; code: string }[]
+  ledger_fallback: { reserve: number; contingency: number }
+  unclassified_budget: number
   learnings: number
   redrafts: number
   writing_redrafts: number // drafts that failed the writing check once
@@ -243,14 +251,53 @@ async function main() {
 
   const api = new AdminApi(process.env.INFOISHAI_API_URL || 'http://localhost:3000', requireEnv('AGENT_OUTREACH_KEY'))
   const useLlm = !args.noLlm
-  const claude = useLlm ? new Claude(config, system, requireEnv('ANTHROPIC_API_KEY')) : null
   const imapHost = process.env.IMAP_HOST || 'imap.hostinger.com'
   const imapPort = Number(process.env.IMAP_PORT || 993)
   const dry = args.dryRun
 
+  // Cost ledger (live runs; dry runs record their cost after, as before):
+  // every model call reserves in the outreach lane first. When that lane is
+  // full, brand replies fall back to the high-value reserve and reply
+  // classification (opt-out detection) to contingency. Before
+  // supabase/cost_ledger_migration.sql the ledger switches itself off.
+  let runId: string | null = null
+  const ledger = new Ledger(api, 'outreach', () => runId, !dry)
+  const FALLBACK_CODES = ['lane_cap', 'shared_pause', 'shared_cap']
+  const gate: CostGate = {
+    async reserve(step, estimate, purpose) {
+      const classify = purpose === 'classify' || purpose === 'classify_brand'
+      const r = await ledger.reserve(step, estimate, classify ? OPT_OUT_CLASSIFY_PURPOSE : null)
+      if (r.ok || !FALLBACK_CODES.includes(r.code)) {return r}
+      if (purpose === 'brand_reply' || purpose === 'classify_brand') {
+        const r2 = await ledger.reserve(step, estimate, 'brand_reply', 'reserve')
+        if (r2.ok) {counts.ledger_fallback.reserve++; return r2}
+      }
+      if (classify) {
+        const r3 = await ledger.reserve(step, estimate, OPT_OUT_CLASSIFY_PURPOSE, 'contingency')
+        if (r3.ok) {counts.ledger_fallback.contingency++}
+        return r3
+      }
+      return r
+    },
+    settle: (id, lines) => ledger.settle(id, lines),
+  }
+  const claude = useLlm ? new Claude(config, system, requireEnv('ANTHROPIC_API_KEY'), dry ? null : gate) : null
+
+  // A paid step the ledger refused: logged, the run goes on (nothing was spent).
+  async function budgetOr<T>(step: string, fn: () => Promise<T>): Promise<T | null> {
+    try {
+      return await fn()
+    } catch (err) {
+      if (!(err instanceof BudgetDeferred)) {throw err}
+      counts.budget_deferred.push({ step, code: err.code })
+      console.log(`  ${step}: deferred by the cost ledger (${err.reason})`)
+      return null
+    }
+  }
+
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
-    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
+    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, budget_deferred: [], ledger_fallback: { reserve: 0, contingency: 0 }, unclassified_budget: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
     paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
@@ -266,7 +313,7 @@ async function main() {
   const latest = dry ? null : (await api.latestRun()).run
   const prevCursor = (latest?.cursor ?? {}) as { mailboxes?: Record<string, Record<string, FolderCursor>>; feedback_since?: string | null }
   const run = dry ? null : (await api.startRun(true, { budget_usd: budget })).run
-  const runId = run?.id ?? null
+  runId = run?.id ?? null
 
   const cursorOut: { mailboxes: Record<string, Record<string, FolderCursor>>; feedback_since: string | null } = {
     mailboxes: { ...(prevCursor.mailboxes ?? {}) },
@@ -336,8 +383,9 @@ async function main() {
   // Queue one approval (live) or print it (dry run).
   async function propose(p: Planned): Promise<'added' | 'duplicate' | 'refused' | 'queue_full'> {
     // A message re-read for a pending draft had everything but the draft
-    // proposed on its first read: only the draft goes in now.
-    if (replaying && !p.draft) {return 'duplicate'}
+    // proposed on its first read: only the draft goes in now (and anything at
+    // opt-out priority, which dedupe keeps single).
+    if (replaying && !p.draft && p.item.priority !== 'opt_out') {return 'duplicate'}
     if (dry) {
       // Same rule as the server: one item per dedupe_key.
       if (p.item.dedupe_key && planned.some((x) => x.item.dedupe_key === p.item.dedupe_key)) {
@@ -532,7 +580,10 @@ async function main() {
 
   counts.paused_non_urgent = pausedNow()
   const cost = claude?.cost() ?? 0
-  const finalCounts = { ...counts, tokens: claude?.tokens ?? {}, model_retries: claude?.retries ?? 0, budget_usd: budget, models: config.models }
+  const finalCounts = {
+    ...counts, tokens: claude?.tokens ?? {}, model_retries: claude?.retries ?? 0, budget_usd: budget, models: config.models,
+    ledger_reserved: ledger.reserved, ledger_deferred: ledger.deferred, ledger_settle_errors: ledger.settleErrors, ledger_enabled: ledger.enabled,
+  }
   printPlan(planned, finalCounts, cost, dry)
   if (runId) {
     const status = fatal ? 'error' : counts.errors > 0 ? 'partial' : 'ok'
@@ -574,6 +625,7 @@ async function main() {
 
     // Category: deterministic rules first, then the model.
     let c: Classified
+    let unclassified = false
     const none = { signature_name: null, signature_title: null, asked_about: [], payment_terms: null }
     if (stop) {
       c = { category: 'opt_out', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: `Asked us to stop emailing ("${stop.slice(0, 120)}").`, ...none }
@@ -582,8 +634,19 @@ async function main() {
     } else if (isOoo(m)) {
       c = { category: 'out_of_office', confidence: 'high', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Automatic out-of-office reply.', ...none }
     } else if (claude) {
-      c = await claude.run('classify', classifySchema, classifyPrompt(m, match))
+      const got = await budgetOr('classify', () => claude.run('classify', classifySchema, classifyPrompt(m, match), [], {
+        purpose: match?.lead_type === 'brand' ? 'classify_brand' : 'classify',
+      }))
       // The model never downgrades a STOP, but it may spot one the regex missed.
+      if (got) {
+        c = got
+      } else {
+        // Outreach and contingency both used up: the keyword check above found
+        // no opt-out; the reply is flagged for review at opt_out priority below.
+        unclassified = true
+        counts.unclassified_budget++
+        c = { category: 'other', confidence: 'low', sender_kind: 'unknown', interested: false, needs_reply: false, manages_other_creators: false, flags: [], summary: 'Not classified: the API budget is used up.', ...none }
+      }
     } else {
       c = { category: 'other', confidence: 'low', sender_kind: 'unknown', interested: false, needs_reply: true, manages_other_creators: false, flags: [], summary: '(--no-llm: not classified)', ...none }
     }
@@ -630,6 +693,19 @@ async function main() {
     const who = match ? `${match.lead_id}${match.contact?.name ? ` (${match.contact.name})` : ''}` : (m.from_address ?? 'unknown sender')
     console.log(`\n${pkt(m.received_at ?? m.date)}  ${m.mailbox} [${m.folder}]  from ${m.from_address}  "${(m.subject ?? '').slice(0, 70)}"`)
     console.log(`  match: ${match ? `${match.lead_type} ${who} via ${match.via}, status ${match.contact?.status ?? match.lead?.status ?? '?'}` : 'none'}  ->  ${c.category} (${c.confidence}) ${c.summary}`)
+
+    // Not classified (outreach and contingency used up): never skipped. Flagged
+    // for a person at opt-out priority; logging below goes on as usual.
+    if (unclassified) {
+      await propose({
+        summary: `UNCLASSIFIED ${who}: check for an opt-out`,
+        item: {
+          ...base, type: 'question', priority: 'opt_out',
+          note: 'Not classified: the API budget is used up (outreach and contingency). The keyword check found no opt-out. Read it: if they asked to stop, mark the opt-out yourself.',
+          context: ctx(), payload: {}, dedupe_key: dk('unclassified'),
+        },
+      })
+    }
 
     // A brand matched by its domain, from someone who is not a contact yet:
     // approving adds them as a contact, then applies the status for them.
@@ -718,9 +794,12 @@ async function main() {
       }
       const brandLead = leadMatch ? 'A brand replied. Reply yourself; the agent never answers brands.' : 'New brand inbound (not in the CRM).'
       if (claude && !sensitive && c.needs_reply) {
-        const d = await writeDraft({ kind: 'brand', match, mailbox: m.mailbox, messages: [m], classified: [c], extracted: null, unread: [], persona: null })
-        await proposeDraft(d, { who: `URGENT brand ${who}`, base, context: ctx(), dedupe: dk('reply'), priority: 'urgent', lead: `${brandLead} ${c.summary}`, extraNote: paymentTermsNote([c]) })
-        return
+        // Deferred by the ledger: falls through to the urgent question item below.
+        const d = await budgetOr('brand draft', () => writeDraft({ kind: 'brand', match, mailbox: m.mailbox, messages: [m], classified: [c], extracted: null, unread: [], persona: null }))
+        if (d) {
+          await proposeDraft(d, { who: `URGENT brand ${who}`, base, context: ctx(), dedupe: dk('reply'), priority: 'urgent', lead: `${brandLead} ${c.summary}`, extraNote: paymentTermsNote([c]) })
+          return
+        }
       }
       const kq = tdk('question')
       await propose({
@@ -754,8 +833,8 @@ async function main() {
         })
       }
       if (claude && !paused) {
-        const d = await writeDraft({ kind: 'closing', match, mailbox: m.mailbox, messages: [m], classified: [c], extracted: null, unread: [], persona: null })
-        await proposeDraft(d, { who: `${who} (closing)`, base, context: ctx(), dedupe: dk('reply'), priority: 'normal' })
+        const d = await budgetOr('closing draft', () => writeDraft({ kind: 'closing', match, mailbox: m.mailbox, messages: [m], classified: [c], extracted: null, unread: [], persona: null }))
+        if (d) await proposeDraft(d, { who: `${who} (closing)`, base, context: ctx(), dedupe: dk('reply'), priority: 'normal' })
       }
       return
     }
@@ -811,8 +890,8 @@ async function main() {
           notes.push(`Linked PDF ${link}: not read (${r.reason}).`)
         }
       }
-      ex = await claude.run('extract', extractSchema, extractPrompt(m, match, notes), media)
-      for (const l of ex.unread_links) {if (!readLinks.has(l) && !unread.includes(l)) {unread.push(l)}}
+      ex = await budgetOr('extract', () => claude.run('extract', extractSchema, extractPrompt(m, match, notes), media))
+      for (const l of ex?.unread_links ?? []) {if (!readLinks.has(l) && !unread.includes(l)) {unread.push(l)}}
       if (dry) {
         console.log(`  media: ${m.images.filter((i) => i.base64).length} image(s), ${pdfCount} PDF(s) sent${notes.length ? `; ${notes.join(' ')}` : ''}`)
         console.log(`  extracted: ${JSON.stringify(ex)}`)
@@ -919,7 +998,12 @@ async function main() {
       return
     }
     if (!claude) {return}
-    if (pausedNow()) {console.log('  budget at the pause line: reply draft skipped'); keepWaiting(replayed); return}
+    if (pausedNow()) {
+      console.log('  budget at the pause line: reply draft saved to pending drafts')
+      keepWaiting(replayed)
+      await savePending(g)
+      return
+    }
     // Queue full: saved to outreach_pending_drafts, drafted by a later run.
     // A reply waiting 7+ days is drafted anyway, flagged late.
     if (creatorRepliesPaused() && !late) {
@@ -934,10 +1018,16 @@ async function main() {
       counts.pending_late++
       console.log(`  late reply: the oldest message came ${days} days ago`)
     }
-    const d = await writeDraft({
+    const d = await budgetOr('creator draft', () => writeDraft({
       kind: 'creator', match: g.match, mailbox: last.m.mailbox, messages: g.turns.map((t) => t.m), classified: g.turns.map((t) => t.c),
       extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona, feeOnTop, lateDays: late ? days : undefined,
-    })
+    }))
+    // Deferred by the ledger: saved like a queue-full reply, never lost.
+    if (!d) {
+      keepWaiting(replayed)
+      await savePending(g)
+      return
+    }
     const lateNote = late ? ` Late reply: their message came ${days} days ago and waited while the approval queue was full.` : ''
     const r = await proposeDraft(d, {
       who, base: last.base, context: ctxG(late ? { late_reply: true, late_days: days } : {}), dedupe: gk('reply'), priority: 'normal',
@@ -1009,14 +1099,16 @@ async function main() {
     const topLine = o.kind === 'creator' ? feeOnTopLine(o.feeOnTop ?? []) : null
     const feeLine = topLine ?? (o.kind === 'creator' && !opts.feeSaid ? feeLineFor(o.match?.on_infoishai) : null)
     const prompt = draftPrompt(o, opts, feeLine)
-    let d: Draft = await claude.run('draft', draftSchema, prompt)
+    const purpose = o.kind === 'brand' ? 'brand_reply' as const : 'normal' as const
+    let d: Draft = await claude.run('draft', draftSchema, prompt, [], { purpose })
     let problems = checkDraft(stripSignature(d.body), opts)
     let redrafted = false
     if (problems.length) {
       redrafted = true
       counts.writing_redrafts++
       if (dry) {console.log(`  writing check failed (${problems.join('; ')}): redrafting once`)}
-      d = await claude.run('draft', draftSchema, `${prompt}\n\nYour previous draft failed these checks: ${problems.join('; ')}. Write it again so it passes every check. Keep what was right.\n\nPrevious draft:\n${d.body}`)
+      // A redraft the ledger defers keeps the first draft; the note lists its problems.
+      d = (await budgetOr('redraft', () => claude.run('draft', draftSchema, `${prompt}\n\nYour previous draft failed these checks: ${problems.join('; ')}. Write it again so it passes every check. Keep what was right.\n\nPrevious draft:\n${d.body}`, [], { purpose }))) ?? d
       problems = checkDraft(stripSignature(d.body), opts)
       if (problems.length) {counts.writing_failed++}
     }
@@ -1119,9 +1211,9 @@ async function main() {
           ? `Faizan edited a ${a.type} before approving it.\nOriginal:\n${a.original_draft ?? ''}\n\nApproved version:\n${a.draft ?? ''}${a.decision_note ? `\n\nNote: ${a.decision_note}` : ''}`
           : `Faizan chose "${status}" on a ${a.type}. Note: ${a.decision_note ?? '(none)'}\nDraft:\n${a.draft ?? JSON.stringify(a.payload)}`
         try {
-          const l = await claude.run('classify', lessonSchema, `What should the agent learn from this decision? One short lesson; a playbook rule only if it applies beyond this case.\n\n${what}`)
-          await api.addLearning({ what_happened: what.slice(0, 5000), lesson: l.lesson.slice(0, 2000), proposed_rule: l.proposed_rule?.slice(0, 2000) ?? null, approval_id: a.id, run_id: runId })
-          counts.learnings++
+          const l = await budgetOr('lesson', () => claude.run('classify', lessonSchema, `What should the agent learn from this decision? One short lesson; a playbook rule only if it applies beyond this case.\n\n${what}`))
+          if (l) await api.addLearning({ what_happened: what.slice(0, 5000), lesson: l.lesson.slice(0, 2000), proposed_rule: l.proposed_rule?.slice(0, 2000) ?? null, approval_id: a.id, run_id: runId })
+          if (l) counts.learnings++
         } catch (err) {
           if (!(err instanceof ApiError && err.status === 400) && !(err instanceof RefusalError)) {throw err}
         }
@@ -1140,10 +1232,26 @@ async function main() {
             `Thread:\n${thread.map((t) => `From ${t.from ?? '?'}:\n${t.text}`).join('\n\n')}`,
             `Previous draft:\n${stripSignature(a.draft)}`,
           ].join('\n\n')
-          let d = await claude.run('draft', draftSchema, prompt)
+          const purpose = a.lead_type === 'brand' ? 'brand_reply' as const : 'normal' as const
+          const first = await budgetOr('redo', () => claude.run('draft', draftSchema, prompt, [], { purpose }))
+          if (!first) {
+            // Never lost: the reviewer gets an item saying the redo waits.
+            await propose({
+              summary: `redo of ${a.id} deferred (budget)`,
+              item: {
+                type: 'question', priority: a.priority === 'urgent' ? 'urgent' : 'normal',
+                lead_type: (a.lead_type as ApprovalInput['lead_type']) ?? null, lead_id: a.lead_id, contact_id: a.contact_id,
+                mailbox_id: a.mailbox_id, thread_ref: a.thread_ref, subject: a.subject, draft: a.draft,
+                note: 'Redo not written: the API budget is used up. Edit this draft yourself, or approve the earlier version.',
+                context: { ...ctxIn, redo_of: a.id }, payload: {}, dedupe_key: `outreach:redo-deferred:${a.id}`,
+              },
+            })
+            continue
+          }
+          let d = first
           let problems = checkDraft(stripSignature(d.body), opts)
           if (problems.length) {
-            d = await claude.run('draft', draftSchema, `${prompt}\n\nYour rewrite failed these checks: ${problems.join('; ')}. Fix them.\n\nYour rewrite:\n${d.body}`)
+            d = (await budgetOr('redo redraft', () => claude.run('draft', draftSchema, `${prompt}\n\nYour rewrite failed these checks: ${problems.join('; ')}. Fix them.\n\nYour rewrite:\n${d.body}`, [], { purpose }))) ?? d
             problems = checkDraft(stripSignature(d.body), opts)
           }
           const redoTop = isCreator && ctxIn.extracted && typeof ctxIn.extracted === 'object' ? feeOnTopLine(feeOnTopRates(ctxIn.extracted as unknown as Extracted)) : null
