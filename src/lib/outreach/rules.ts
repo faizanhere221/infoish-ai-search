@@ -762,8 +762,8 @@ export function isSpreadsheetFile(fileName: string): boolean {
 export const EXTRA = 'extra'
 
 export const CREATOR_IMPORT_FIELDS = [
-  'name', 'platform', 'profile_url', 'country', 'niche', 'subscribers', 'avg_views',
-  'engagement_pct', 'does_sponsorships', 'sponsor_brands', 'email', 'instagram', 'x',
+  'name', 'platform', 'profile_url', 'country', 'niche', 'subscribers',
+  'does_sponsorships', 'sponsor_brands', 'email', 'instagram', 'x',
   'linkedin', 'tiktok', 'website', 'notes',
 ] as const
 export const BRAND_IMPORT_FIELDS = [
@@ -778,6 +778,13 @@ export type ImportMapping = Record<string, string> // CSV header → field | EXT
 export const IGNORED_COLUMNS: Record<string, string> = {
   status: 'Every import starts at Found',
   status_outreach: 'Every import starts at Found',
+  // Scores and ratios calculated from YouTube data are never stored (YouTube's
+  // derived-metrics policy). Creator-provided figures go in on the lead form.
+  ...Object.fromEntries(
+    ['avg_views', 'average_views', 'median_views', 'engagement', 'engagement_pct', 'engagement_rate', 'uploads_last_30d',
+      'uploads_last_30_days', 'days_since_last_upload', 'views_to_subs', 'views_to_subs_pct']
+      .map((k) => [k, 'Calculated from YouTube data, never stored']),
+  ),
 }
 
 // Exact names first, then prefixes, since the sheets truncate some headers
@@ -790,8 +797,6 @@ const DEFAULT_MATCHERS: Record<LeadType, { field: string; exact?: string[]; pref
     { field: 'country', exact: ['country'] },
     { field: 'niche', exact: ['niche', 'category'] },
     { field: 'subscribers', exact: ['subscribers', 'followers'], prefix: ['subscriber'] },
-    { field: 'avg_views', exact: ['avg_views', 'average_views'], prefix: ['avg_view'] },
-    { field: 'engagement_pct', exact: ['engagement_pct', 'engagement'], prefix: ['engagem'] },
     { field: 'does_sponsorships', exact: ['does_sponsorships'], prefix: ['does_spo'] },
     { field: 'sponsor_brands', exact: ['sponsor_brands'], prefix: ['sponsor_b'] },
     { field: 'email', exact: ['email', 'email_address'] },

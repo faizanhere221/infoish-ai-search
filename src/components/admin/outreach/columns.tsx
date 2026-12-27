@@ -62,8 +62,6 @@ export const CREATOR_COLUMNS: LeadColumn[] = [
   col('country', 'Country', 'country', { sort: 'country', defaultVisible: true }),
   col('niche', 'Niche', 'niche', { sort: 'niche', defaultVisible: true }),
   col('subscribers', 'Subs', 'int', { sort: 'subscribers', defaultVisible: true }),
-  col('avg_views', 'Avg views', 'int', { sort: 'avg_views', defaultVisible: true }),
-  col('engagement_pct', 'Eng %', 'number', { sort: 'engagement_pct' }),
   col('does_sponsorships', 'Sponsors?', 'bool'),
   col('sponsor_brands', 'Sponsor brands', 'text'),
   col('email', 'Email', 'email', { defaultVisible: true }),
@@ -116,7 +114,7 @@ export const BRAND_COLUMNS: LeadColumn[] = [
 // Extra fields the import files bring in; any other key found on the page
 // is offered in the column picker too.
 export const KNOWN_EXTRAS: Record<LeadType, string[]> = {
-  creator: ['date_found', 'found_by', 'views_to_subs', 'days_since_last_upload', 'uploads_last_30d', 'recent_video_titles'],
+  creator: ['date_found', 'found_by', 'recent_video_titles'],
   brand: ['batch', 'batch_year', 'industry', 'locations', 'tags', 'is_hiring', 'sponsors_creators', 'sponsor_creators', 'yc_url', 'creators_count', 'first_seen'],
 }
 

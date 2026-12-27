@@ -18,6 +18,7 @@ import { LeadForm } from '@/components/admin/outreach/LeadForm'
 import { buttonClass, Card, DncBadge, ghostButtonClass, inputClass, LinkIcons, selectClass, StatusBadge } from '@/components/admin/outreach/ui'
 import { OnInfoishaiBadge } from '@/components/admin/outreach/database/CreatorDatabase'
 import { VettingPanel } from '@/components/admin/outreach/database/VettingPanel'
+import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
 import type { VettingRow, VettingSummary } from '@/lib/outreach/vetting'
 import {
   ActivityList, BackLink, ChipToggle, dbApi, dbPath, Field, fieldErrors, ListInput,
@@ -194,7 +195,7 @@ export function CreatorEntry({ leadId }: { leadId: string }) {
             ['Niche', lead.niche],
             ['Country', lead.country ? countryName(lead.country) : lead.country],
             ['Email', lead.email],
-            ['Avg views', formatFollowers(lead.avg_views)],
+            ['Median views (creator-provided)', formatFollowers(lead.avg_views)],
           ].map(([k, v]) => (
             <div key={k}>
               <dt className="text-xs text-slate-500">{k}</dt>
@@ -203,6 +204,7 @@ export function CreatorEntry({ leadId }: { leadId: string }) {
           ))}
         </dl>
         <p className="mt-3 text-xs text-slate-500">These fields belong to the lead. Edit them with Edit lead, so duplicate checks apply.</p>
+        <div className="mt-3"><FromYouTube leadId={leadId} /></div>
       </Card>
 
       <RatesCard leadId={leadId} rates={data.rates} />

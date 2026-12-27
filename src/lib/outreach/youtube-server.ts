@@ -2,8 +2,8 @@ import { createServerSupabase } from '@/lib/db'
 import type { OutreachFeatures } from '@/lib/outreach/schema'
 import type { LeadFilters } from '@/lib/outreach/server'
 import {
-  RETENTION_DUE_SOON_DAYS, resolveFieldSources, ytFailingCutoff, ytMetrics, ytNothingToLookUp, YT_NOTHING_TO_LOOK_UP,
-  type FieldSource, type FieldSources, type YtChannelRaw, type YtDueState, type YtMetrics,
+  RETENTION_DUE_SOON_DAYS, resolveFieldSources, ytFailingCutoff, ytNothingToLookUp, ytShown, YT_NOTHING_TO_LOOK_UP,
+  type FieldSource, type FieldSources, type YtChannelRaw, type YtDueState, type YtShown,
 } from '@/lib/outreach/youtube'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -38,19 +38,16 @@ export async function ytNothingToLookUpBrandIds(supabase: Supabase): Promise<str
   return out.sort()
 }
 
-// Filters and the source table that need schema 17: yt_failing=1 (no good
-// refresh for 25+ days, brands with nothing to look up left out),
-// retention_due=1 (ids from
-// outreach_retention_due_soon()) and the creators view with the calculated
-// metrics (sorting on Avg views / Eng % / views-to-subs).
+// Filters that need schema 17: yt_failing=1 (no good refresh for 25+ days,
+// brands with nothing to look up left out) and retention_due=1 (ids from
+// outreach_retention_due_soon()). Leads are always read from the tables: the
+// calculated view is gone (no metrics from YouTube API data).
 export async function applyRetentionFilters(supabase: Supabase, leadType: 'creator' | 'brand', f: LeadFilters, features: OutreachFeatures): Promise<void> {
   if (!features.youtubeRefresh) {
     f.ytFailing = false
     f.retentionDue = false
-    f.useView = false
     return
   }
-  f.useView = true
   if (f.ytFailing) {
     const cutoff = ytFailingCutoff(new Date(), await youtubeRulesStart(supabase))
     f.ytFailingBefore = cutoff ? cutoff.toISOString() : null
@@ -65,24 +62,28 @@ export async function applyRetentionFilters(supabase: Supabase, leadType: 'creat
 }
 
 export interface YtRowInfo {
-  yt_metrics?: YtMetrics | null
+  yt_shown?: YtShown | null // raw values from YouTube, nothing calculated
   yt_status?: { last_ok_at: string | null; not_found_days: number; last_error: string | null; cleared_reason: string | null } | null
 }
 
-// Lead rows as shown: metrics calculated from the stored raw videos (never
-// stored) and the table's Avg views / Eng % filled from them when the row
-// has none (a typed value wins). Display only; nothing is hidden: stale API
-// data is cleared by the retention job at 30 days instead.
+// Lead rows as shown: the refresh state and, for creators, the raw values
+// YouTube returned (subscribers, the latest videos' views / likes /
+// comments, the last upload date). Nothing is calculated from them and
+// avg_views / engagement_pct stay what a person typed (creator-provided).
+// Stale API data is cleared by the retention job at 30 days.
 export async function withYouTube<T extends { lead_id: string; extra?: Record<string, unknown> | null }>(
   supabase: Supabase, leadType: 'creator' | 'brand', rows: T[], features: OutreachFeatures,
+  opts: { shown?: boolean } = {},
 ): Promise<(T & YtRowInfo)[]> {
   if (!features.youtubeRefresh || rows.length === 0) {return rows}
+  // shown: the lead detail adds the raw YouTube values (subscribers, last 10
+  // videos as returned). Lists and exports leave them out.
+  const shown = opts.shown === true && leadType === 'creator'
   const { data, error } = await supabase.from('outreach_yt_state')
-    .select('lead_id, raw, last_ok_at, not_found_days, last_error, cleared_reason')
+    .select(shown ? 'lead_id, raw, last_ok_at, not_found_days, last_error, cleared_reason' as string : 'lead_id, last_ok_at, not_found_days, last_error, cleared_reason')
     .eq('lead_type', leadType).in('lead_id', rows.map((r) => r.lead_id))
   if (error) {throw error}
-  const states = new Map((data ?? []).map((s) => [s.lead_id as string, s]))
-  const now = new Date()
+  const states = new Map(((data ?? []) as unknown as Record<string, unknown>[]).map((s) => [s.lead_id as string, s]))
   return rows.map((row) => {
     const s = states.get(row.lead_id)
     const out: T & YtRowInfo = { ...row }
@@ -91,13 +92,7 @@ export async function withYouTube<T extends { lead_id: string; extra?: Record<st
         last_ok_at: (s.last_ok_at as string | null) ?? null, not_found_days: Number(s.not_found_days) || 0,
         last_error: (s.last_error as string | null) ?? null, cleared_reason: (s.cleared_reason as string | null) ?? null,
       }
-      if (leadType === 'creator' && s.raw) {
-        const m = ytMetrics(s.raw as YtChannelRaw, now)
-        out.yt_metrics = m
-        const r = out as unknown as Record<string, unknown>
-        if (m && (r.avg_views === null || r.avg_views === undefined) && m.median_views_last10 !== null) {r.avg_views = m.median_views_last10}
-        if (m && (r.engagement_pct === null || r.engagement_pct === undefined) && m.engagement_pct !== null) {r.engagement_pct = m.engagement_pct}
-      }
+      if (shown && s.raw) {out.yt_shown = ytShown(s.raw as YtChannelRaw)}
     }
     return out
   })

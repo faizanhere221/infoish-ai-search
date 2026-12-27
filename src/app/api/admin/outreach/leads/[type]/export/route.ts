@@ -8,7 +8,8 @@ import {
 } from '@/lib/outreach/server'
 import { NEEDS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import type { OutreachLead } from '@/lib/outreach/types'
-import { applyRetentionFilters, withYouTube } from '@/lib/outreach/youtube-server'
+import { isDerivedMetricKey } from '@/lib/outreach/youtube'
+import { applyRetentionFilters } from '@/lib/outreach/youtube-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -16,8 +17,8 @@ export const fetchCache = 'force-no-store'
 const MAX_EXPORT_ROWS = 50_000
 
 const CREATOR_COLUMNS = [
-  'lead_id', 'name', 'platform', 'profile_url', 'country', 'niche', 'subscribers', 'avg_views',
-  'engagement_pct', 'does_sponsorships', 'sponsor_brands', 'email', 'instagram', 'x', 'linkedin',
+  'lead_id', 'name', 'platform', 'profile_url', 'country', 'niche', 'subscribers',
+  'median_views_creator_provided', 'engagement_pct_creator_provided', 'does_sponsorships', 'sponsor_brands', 'email', 'instagram', 'x', 'linkedin',
   'tiktok', 'website', 'list', 'owner', 'mailbox', 'channel', 'status', 'do_not_contact', 'date_contacted',
   'follow_up_date', 'followed_up_date', 'replied_at', 'notes', 'source', 'created_at', 'updated_at',
 ]
@@ -57,10 +58,10 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
       if (!features.contacts) {return NextResponse.json(NEEDS_MIGRATION, { status: 409 })}
       return await contactsCsv(supabase, stored, features)
     }
-    // Stale YouTube fields are left out of the export too; Avg views / Eng %
-    // come from the raw refresh data when the row has none (500 per query).
-    const leads: OutreachLead[] = []
-    for (let i = 0; i < stored.length; i += 500) {leads.push(...(await withYouTube(supabase, leadType, stored.slice(i, i + 500), features)))}
+    // Nothing calculated from YouTube data goes out: median views and
+    // engagement are the creator-provided figures, and derived extra keys
+    // (uploads per month, views to subscribers) are left out.
+    const leads = stored
 
     const [team, dncRows, mailboxRows] = await Promise.all([
       loadTeam(supabase),
@@ -75,9 +76,11 @@ export async function GET(request: NextRequest, { params }: { params: { type: st
     const mailboxes = new Map((mailboxRows.data ?? []).map((m) => [m.id as string, m.address as string]))
 
     // Every extra field (batch, tags, yc_url, ...) gets its own extra.<name> column.
-    const extraKeys = [...new Set(leads.flatMap((l) => Object.keys(l.extra ?? {})))].sort()
+    const extraKeys = [...new Set(leads.flatMap((l) => Object.keys(l.extra ?? {})))].filter((k) => !isDerivedMetricKey(k)).sort()
     const rows = leads.map((l) => ({
       ...l,
+      median_views_creator_provided: 'avg_views' in l ? l.avg_views ?? '' : '',
+      engagement_pct_creator_provided: 'engagement_pct' in l ? l.engagement_pct ?? '' : '',
       ...Object.fromEntries(extraKeys.map((k) => [`extra.${k}`, l.extra?.[k] ?? ''])),
       owner: l.owner_user_id ? names.get(l.owner_user_id) ?? l.owner_user_id : '',
       mailbox: l.mailbox_id ? mailboxes.get(l.mailbox_id) ?? '' : '',

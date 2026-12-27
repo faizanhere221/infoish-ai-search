@@ -53,7 +53,8 @@ Every signature ends with: Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverh
 
 - YouMind and Astra both turned down lists where the audience was mostly India. Always get audience country percentages before pitching, and lead with US, UK, Canada, Europe and Australia shares.
 
-- Brands judge on real performance: median views from recent posts, never follower counts.
+- Brands judge on real performance: median views the creator shared from recent posts, never follower counts. Never calculate median views, engagement or any ratio from YouTube API data.
+- Creator discovery uses the official YouTube Data API with raw-value filters, or manual browsing at human pace. No bulk parsing of YouTube pages (ytInitialData) or other scraping.
 
 - Flag persona accounts (a celebrity name on a numbered handle, one person running many accounts) before pitching them.
 

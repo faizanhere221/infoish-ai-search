@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
 import { fetchAllRows } from '@/lib/outreach/server'
 import {
-  countryFromCode, hasSponsorSignal, karachiDay, karachiDayStartUtc, parseYouTubeChannel, parseYouTubeVideoId, ytIsDue,
+  countryFromCode, karachiDay, karachiDayStartUtc, parseYouTubeChannel, parseYouTubeVideoId, ytIsDue,
   ytRunBudget, YT_NOTHING_TO_LOOK_UP, YT_MAX_LEADS_PER_RUN, YT_QUOTA_MIN_TO_START, YT_QUOTA_PER_DAY, YT_QUOTA_PER_RUN, type YtTarget,
 } from '@/lib/outreach/youtube'
 import { lookupChannels, lookupVideos, recentUploads, toChannelRaw, toVideo, YtStop, type YtCtx } from '@/lib/outreach/youtube-api'
@@ -26,15 +26,13 @@ export interface YtItem {
   fields?: Record<string, unknown>
 }
 
-// What the refreshed videos said about sponsorships: YouTube's
-// paid-promotion flag (paidProductPlacementDetails) and sponsor wording in
-// descriptions (hasSponsorSignal()). Shown in the dry run.
+// What the refreshed videos said about sponsorships: YouTube's own
+// paid-promotion flag (paidProductPlacementDetails), as returned. No text in
+// a description is read for it. Shown in the dry run.
 export interface PaidPromotionStats {
   videos: number // videos read
   flag_returned: number // videos where YouTube returned the flag (true or false)
   flagged: number // flag true
-  sponsor_text: number // sponsor wording in the description
-  flag_only: number // flag true, no sponsor wording
   creators: number // creators with videos read
   creators_sponsoring: number // creators the refresh marks does_sponsorships
   creators_by_flag: number // ... of them with at least one flagged video
@@ -127,7 +125,7 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
 }
 
 function emptyPaidStats(): PaidPromotionStats {
-  return { videos: 0, flag_returned: 0, flagged: 0, sponsor_text: 0, flag_only: 0, creators: 0, creators_sponsoring: 0, creators_by_flag: 0 }
+  return { videos: 0, flag_returned: 0, flagged: 0, creators: 0, creators_sponsoring: 0, creators_by_flag: 0 }
 }
 
 async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string, paid: PaidPromotionStats): Promise<YtItem[]> {
@@ -172,26 +170,22 @@ async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string, paid
       return v ? [toVideo(v)] : []
     })
     const raw = toChannelRaw(f.channel, vids)
-    // does_sponsorships, re-derived from the refreshed videos: YouTube's
-    // paid-promotion flag or a sponsor mention in a description.
+    // does_sponsorships from YouTube's paid-promotion flag only: true when a
+    // refreshed video carries it, false when YouTube returned the flag and
+    // none carries it, left as it is when YouTube returned no flag at all.
     let byFlag = false
-    let sponsors = false
+    let flagSeen = false
     for (const id of f.ids) {
       const v = videos.get(id)
       if (!v) {continue}
       const flag = v.paidProductPlacementDetails?.hasPaidProductPlacement
-      const text = hasSponsorSignal(v.snippet?.description)
       paid.videos++
-      if (typeof flag === 'boolean') {paid.flag_returned++}
+      if (typeof flag === 'boolean') {paid.flag_returned++; flagSeen = true}
       if (flag === true) {paid.flagged++; byFlag = true}
-      if (text) {paid.sponsor_text++}
-      if (flag === true && !text) {paid.flag_only++}
-      if (flag === true || text) {sponsors = true}
     }
     if (vids.length) {
       paid.creators++
-      if (sponsors) {paid.creators_sponsoring++}
-      if (byFlag) {paid.creators_by_flag++}
+      if (byFlag) {paid.creators_sponsoring++; paid.creators_by_flag++}
     }
     items.push({
       lead_type: 'creator', lead_id: f.lead_id, result: 'ok', checked_on: today, target_id: raw.channel_id, raw,
@@ -199,7 +193,7 @@ async function checkCreators(ctx: YtCtx, leads: Candidate[], today: string, paid
         name: raw.title || undefined,
         ...(raw.subscribers !== null ? { subscribers: raw.subscribers } : {}),
         ...(countryFromCode(raw.country) ? { country: countryFromCode(raw.country) } : {}),
-        ...(vids.length ? { does_sponsorships: sponsors } : {}),
+        ...(vids.length && flagSeen ? { does_sponsorships: byFlag } : {}),
       },
     })
   }

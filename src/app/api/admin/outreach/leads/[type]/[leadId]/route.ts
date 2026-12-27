@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     // subject (first contact) after outreach_followups_migration.sql
     const features = await outreachFeatures(supabase)
     const { followUps } = features
-    const [lead] = await withDncFlags(supabase, await withYouTube(supabase, leadType, [data as OutreachLead], features))
+    const [lead] = await withDncFlags(supabase, await withYouTube(supabase, leadType, [data as OutreachLead], features, { shown: true }))
     const { data: activity } = await supabase
       .from('outreach_activity')
       .select(`id, user_id, action, mailbox_id, channel, changes, undone_at, created_at${followUps ? ', subject' : ''}`)

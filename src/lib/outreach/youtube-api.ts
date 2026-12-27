@@ -8,8 +8,8 @@ import {
 // playlistItems.list, videos.list); the run stops at its unit budget.
 // Never reads contact details: only channel title, country, counts and
 // video titles / counts / dates / durations / paid-promotion flag. Video
-// descriptions are read for a sponsor mention (does_sponsorships) and never
-// stored.
+// descriptions are never read: does_sponsorships comes from YouTube's
+// paid-promotion flag only.
 
 const API = 'https://www.googleapis.com/youtube/v3'
 const TIMEOUT_MS = 10_000
@@ -96,7 +96,7 @@ export async function lookupChannels(ctx: YtCtx, targets: Map<string, YtTarget>)
 
 interface ApiVideo {
   id: string
-  snippet?: { title?: string; description?: string; publishedAt?: string; channelTitle?: string; channelId?: string }
+  snippet?: { title?: string; publishedAt?: string; channelTitle?: string; channelId?: string }
   statistics?: { viewCount?: string; likeCount?: string; commentCount?: string }
   contentDetails?: { duration?: string }
   paidProductPlacementDetails?: { hasPaidProductPlacement?: boolean }

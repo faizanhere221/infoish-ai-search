@@ -352,7 +352,6 @@ export interface LeadFilters {
   ytFailingExclude?: string[] // set by the route: brands with nothing to look up (ytNothingToLookUpBrandIds), never "failing"
   retentionDue: boolean // reaching 12 months without contact within 30 days (schema 17)
   onlyIds: string[] | null // set by the route for retentionDue (outreach_retention_due_soon ids)
-  useView: boolean // set by the route (schema 17): creators read from outreach_creators_v (calculated metrics, sortable)
   list: string | null // needs the contacts/lists migration; routes clear it before then
   q: string | null
   sort: string
@@ -360,7 +359,7 @@ export interface LeadFilters {
 }
 
 const SORTABLE: Record<LeadType, string[]> = {
-  creator: ['due', 'lead_id', 'name', 'platform', 'country', 'niche', 'subscribers', 'avg_views', 'engagement_pct', 'views_to_subs_pct', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
+  creator: ['due', 'lead_id', 'name', 'platform', 'country', 'niche', 'subscribers', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
   brand: ['due', 'lead_id', 'company', 'country', 'score', 'team_size', 'status', 'date_contacted', 'follow_up_date', 'created_at', 'updated_at'],
 }
 
@@ -388,7 +387,6 @@ export function parseLeadFilters(leadType: LeadType, params: URLSearchParams, ca
     ytFailingBefore: null,
     retentionDue: params.get('retention_due') === '1',
     onlyIds: null,
-    useView: false,
     list: (listsFor(leadType) as readonly string[]).includes(params.get('list') ?? '') ? params.get('list') : null,
     // PostgREST's or() syntax treats , ( ) as separators; strip them and the
     // ilike wildcards so a search term can't change the filter itself.
@@ -411,9 +409,8 @@ export function leadListQuery(
   // true: rows + count, 'head': count only, 'ids': lead ids only
   mode: boolean | 'head' | 'ids',
 ) {
-  // The view adds the metrics calculated from the raw YouTube videos, so the
-  // table sorts on them (schema 17). Writes always go to the table.
-  const source = f.useView && leadType === 'creator' ? 'outreach_creators_v' : leadTable(leadType)
+  // Always the table: no view of metrics calculated from YouTube API data.
+  const source = leadTable(leadType)
   let query = supabase.from(source).select(
     mode === 'head' || mode === 'ids' ? 'lead_id' : '*',
     mode === true || mode === 'head' ? { count: 'exact', head: mode === 'head' } : undefined,
@@ -453,10 +450,8 @@ export function leadListQuery(
       .order('created_at', { ascending: false })
       .order('lead_id', { ascending: true })
   }
-  const viewSort: Record<string, string> = { avg_views: 'yt_avg_views', engagement_pct: 'yt_engagement_pct', views_to_subs_pct: 'yt_views_to_subs_pct' }
-  const sortCol = source === 'outreach_creators_v' ? viewSort[f.sort] ?? f.sort : f.sort === 'views_to_subs_pct' ? 'created_at' : f.sort
   return query
-    .order(sortCol, { ascending: f.dir === 'asc', nullsFirst: false })
+    .order(f.sort, { ascending: f.dir === 'asc', nullsFirst: false })
     .order('lead_id', { ascending: true })
 }
 

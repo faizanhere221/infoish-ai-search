@@ -10,6 +10,7 @@ import type { DuplicateMatch, OutreachLeadRow } from '@/lib/outreach/types'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 import { ManagedBy } from '@/components/admin/outreach/ManagedBy'
+import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
 
 type FieldKind = 'text' | 'number' | 'bool' | 'textarea' | 'platform' | 'owner' | 'channel' | 'mailbox'
 interface Field { name: string; label: string; kind?: FieldKind; wide?: boolean }
@@ -22,8 +23,8 @@ const CREATOR_FIELDS: Field[] = [
   { name: 'country', label: 'Country' },
   { name: 'niche', label: 'Niche' },
   { name: 'subscribers', label: 'Subscribers', kind: 'number' },
-  { name: 'avg_views', label: 'Avg views', kind: 'number' },
-  { name: 'engagement_pct', label: 'Engagement %', kind: 'number' },
+  { name: 'avg_views', label: 'Median views (creator-provided)', kind: 'number' },
+  { name: 'engagement_pct', label: 'Engagement % (creator-provided)', kind: 'number' },
   { name: 'does_sponsorships', label: 'Does sponsorships', kind: 'bool' },
   { name: 'sponsor_brands', label: 'Sponsor brands', wide: true },
   { name: 'instagram', label: 'Instagram' },
@@ -262,6 +263,7 @@ export function LeadForm({ leadType, lead, extraKeys = [], onClose, onSaved }: L
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {leadType === 'creator' && lead && <ManagedBy leadId={lead.lead_id} />}
+          {leadType === 'creator' && lead && <FromYouTube leadId={lead.lead_id} />}
           <DuplicateNotice duplicates={duplicates} />
           {dncHits.length > 0 && (
             <div className="flex items-start gap-2 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">

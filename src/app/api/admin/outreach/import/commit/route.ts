@@ -4,8 +4,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logActivity } from '@/lib/activity'
 import { classifyImportRows } from '@/lib/outreach/import'
-import { chunkRows, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner, listFromSource } from '@/lib/outreach/rules'
-import { outreachFeatures } from '@/lib/outreach/schema'
+import { chunkRows, IMPORT_BATCH_SIZE, IMPORT_MAX_ROWS, importOwner } from '@/lib/outreach/rules'
 import { stripStoredScores } from '@/lib/outreach/youtube'
 import { getOutreachCaller, loadAssignDefaults, loadTeam, mapDbError, unauthorized } from '@/lib/outreach/server'
 
@@ -46,11 +45,10 @@ export async function POST(request: NextRequest) {
     const teamIds = new Set(team.filter((t) => t.is_active).map((t) => t.user_id))
 
     const classified = await classifyImportRows(supabase, lead_type, rows)
-    // YouTube finder files (creators_new / creators_review): no stored scores
-    // from API data (avg views, engagement, ratios). The raw counts stay; the
-    // refresh stores raw videos and the screens calculate the rest. Schema 16.
-    const stripScores = lead_type === 'creator' && ['creators_new', 'creators_review'].includes(listFromSource('creator', source))
-      && (await outreachFeatures(supabase)).youtubeRefresh
+    // Every creator file: no stored scores or ratios (avg views, engagement,
+    // uploads per month, views to subscribers). Raw counts stay. Creator-provided
+    // figures go in on the lead form, never through an import.
+    const stripScores = lead_type === 'creator'
     // owner_set: true = the preview chose this row's owner, Unassigned included.
     // (The row schema drops unknown keys, so it's read from the raw rows.)
     const ownerSetRows = new Set(

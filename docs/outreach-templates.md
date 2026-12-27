@@ -108,7 +108,7 @@ I run Infoishai. We match tech and AI brands with creators on YouTube, X, Linked
 
 For {company}, the best fit looks like {creator_types}.
 
-Want a free shortlist of 3 to 5 creators, with their rates, median views and audience countries? Reply "yes" and I'll put it together for you.
+Want a free shortlist of 3 to 5 creators, with their rates, the median views the creator shared and audience countries? Reply "yes" and I'll put it together for you.
 
 Not interested? Reply STOP and we won't email you again.
 ```
@@ -126,7 +126,7 @@ I'm {sender_first_name} from Infoishai. We find tech creators for brands like {c
 
 For {company}, I'd start with {creator_types}.
 
-I'd like to send you a free shortlist of 3 to 5 creators, with rates, median views from recent posts and audience countries. Want me to put one together?
+I'd like to send you a free shortlist of 3 to 5 creators, with rates, the median views the creator shared and audience countries. Want me to put one together?
 
 Not interested? Reply STOP and we won't email you again.
 ```

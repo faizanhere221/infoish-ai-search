@@ -342,17 +342,19 @@ Agent 3 finds tech and AI creators across YouTube, X, TikTok and Instagram, chec
 
 - **28-day limit.** Every row or field from the YouTube API carries yt_fetched_at. Faizan clears YouTube API data (names, stats, titles, descriptions) 28 days after it was fetched, and Agent 7 lists rows reaching 28 days in the daily briefing. Refresh it before shortlisting if it's older.
 
-- **No stored scores from API data.** Median views, views-to-subscribers and engagement are calculated in memory to filter creators. Only raw counts (subscribers, views, video count) are stored, and they follow the 28-day rule. Median views a creator shares with us, or that we read off a screenshot they send, are fine to keep in the Creator Database.
+- **No scores or ratios from API data, stored or in memory.** YouTube's derived-metrics policy rules out medians, averages, views-to-subscribers, engagement rates, uploads per month and any score built from API data. Filters compare raw values as returned, one at a time (see Quality checks). Only raw values are stored (subscribers, per-video views / likes / comments, upload dates), and they follow the 28-day rule. Median views or engagement a creator shares with us (media kit, Studio screenshots) are kept, labelled "creator-provided".
+
+- **How discovery works.** Creator discovery uses the official YouTube Data API with raw-value filters, or manual browsing at human pace. No bulk parsing of YouTube pages (ytInitialData) or other scraping.
 
 - **Stay within the daily quota.**
 
 ### Quality checks before a creator is added
 
-- Median views of the last 10 long videos (YouTube) or last 12 own posts (X). Never followers alone.
+- Raw-value filters only, each value as YouTube returns it: subscriber count in the brief's range, the last upload date within 30 days, and the view count of recent videos as returned (for example, the latest long video has 300+ views). No median, average or ratio is calculated. Never followers alone.
 
-- Active: posted in the last 30 days.
+- Active: the last upload date (raw) is within 30 days.
 
-- Real engagement: views between about 2% and 150% of followers. Outside that range gets flagged as possible fake or viral-only.
+- Audience quality is not judged from API numbers. It comes from the creator's own analytics in the Vetting checklist (Creator Database): ads traffic share, target-country share, real presenter.
 
 - Language: English, unless a brand asks for another market.
 
@@ -388,11 +390,13 @@ Name, platform, profile URL, subscribers or followers, last upload date, niche, 
 >
 > 1\. Check the CRM for a duplicate (profile URL) through the match route. Skip duplicates.
 >
-> 2\. Measure median views (last 10 long videos on YouTube, last 12 own posts on X), last upload date, creator country, face-to-camera. Keep median views and ratios in memory only when they come from YouTube API data.
+> 2\. Read the raw values: subscribers, last upload date, the view count of recent videos as returned, creator country, face-to-camera. Never calculate a median, average, ratio or score from YouTube API data, not even in memory.
 >
-> 3\. Skip anyone inactive for 30+ days or with median views under 300.
+> 3\. Skip anyone whose last upload is 30+ days old or whose latest long video has under 300 views as returned.
 >
-> 4\. Flag (don't skip): views/followers below 2% or above 150%, persona-style accounts, non-English content, audience likely concentrated in one region.
+> 4\. Flag (don't skip): persona-style accounts, non-English content, audience likely concentrated in one region.
+>
+> Use the official YouTube Data API or manual browsing at human pace. Never parse YouTube pages in bulk (ytInitialData) or scrape.
 >
 > 5\. Create the lead through the admin API with status = found, source = your keyword or request id, raw counts, flags, and yt_fetched_at for YouTube API data.
 >
@@ -554,19 +558,19 @@ A brand record gets a brief saved, or its status changes to Interested (Replied 
 
 1.  Filter the Creator Database by platform, format, niche, budget and subscriber range. Only creators who have shared rates are included.
 
-2.  Hard rules: skip creators who are Not interested or Opted out, anyone on the do-not-contact list, and anyone already pitched to this brand and turned down.
+2.  Hard rules: skip creators who are Not interested or Opted out, anyone on the do-not-contact list, anyone already pitched to this brand and turned down, and anyone without a green or amber vetting check from the last 90 days.
 
 3.  Score each creator:
 
     - audience match: share of target countries (strong weight; brands rejected India-led lists twice this month)
 
-    - cost per 1,000 median views
+    - cost per 1,000 median views, only from the median views the creator shared (media kit, Studio screenshots); "Not shared yet" when they haven't, never calculated from YouTube API data
 
     - niche fit to the product
 
     - activity and responsiveness (how fast they replied)
 
-    - risk flags (persona account, uneven views, missing data) reduce the score
+    - risk flags (persona account, amber vetting, missing data) reduce the score
 
 4.  Tier them: Tier A = recommended, Tier B = cheaper or with caveats, plus an "over budget" list.
 
@@ -578,7 +582,7 @@ A brand record gets a brief saved, or its status changes to Interested (Replied 
 
 ### Output
 
-An .xlsx in the standard format: Tier, Channel, Description, URL, Median views, Followers, Deliverable, % Country, Creator fee, Infoishai fee (10% of that creator's fee), Total, Selection reason, plus one deal total row where the Infoishai fee is 10% of all creator fees with a \$100 minimum per deal. Plus a short draft email to the brand. Both go to the approval queue.
+An .xlsx in the standard format: Tier, Channel, Description, URL, Median views (creator-provided, or "Not shared yet"), Followers, Deliverable, % Country, Creator fee, Infoishai fee (10% of that creator's fee), Total, Selection reason, plus one deal total row where the Infoishai fee is 10% of all creator fees with a \$100 minimum per deal. Plus a short draft email to the brand. Both go to the approval queue.
 
 ### System prompt
 
@@ -588,7 +592,7 @@ An .xlsx in the standard format: Tier, Channel, Description, URL, Median views, 
 >
 > Exclude not_interested, opted_out, do-not-contact, and creators this brand already declined.
 >
-> Score on: target-country share (highest weight), cost per 1K median views, niche fit, recent activity, responsiveness. Lower the score for persona accounts, uneven views, or missing countries, and say why in the Selection reason.
+> Score on: target-country share (highest weight), cost per 1K median views (only from median views the creator shared; write "Not shared yet" otherwise, never calculate it from YouTube API data), niche fit, recent activity, responsiveness. Lower the score for persona accounts, an amber vetting check, or missing countries, and say why in the Selection reason. Include only creators with a green or amber vetting check from the last 90 days.
 >
 > Output: Tier A (recommended), Tier B (budget or caveats), Over budget.
 >
@@ -683,7 +687,7 @@ Every signature ends with: Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverh
 
 - YouMind and Astra both turned down lists where the audience was mostly India. Always get audience country percentages before pitching, and lead with US, UK, Canada, Europe and Australia shares.
 
-- Brands judge on real performance: median views from recent posts, never follower counts.
+- Brands judge on real performance: median views the creator shared from recent posts, never follower counts.
 
 - Flag persona accounts (a celebrity name on a numbered handle, one person running many accounts) before pitching them.
 

@@ -339,7 +339,7 @@ export interface RetentionPreview {
     quota_used_today?: number
     daily_cap?: number
     paid_promotion?: {
-      videos: number; flag_returned: number; flagged: number; sponsor_text: number; flag_only: number
+      videos: number; flag_returned: number; flagged: number
       creators: number; creators_sponsoring: number; creators_by_flag: number
     }
   }
@@ -403,8 +403,8 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
     const p = y.paid_promotion
     if (p) {
       out.push(
-        `  Paid promotion: ${p.videos} videos read; YouTube returned the flag on ${p.flag_returned}, flagged ${p.flagged}; sponsor wording in ${p.sponsor_text} descriptions; flag without wording ${p.flag_only}.`,
-        `  Creators: ${p.creators} read, ${p.creators_sponsoring} marked as doing sponsorships, ${p.creators_by_flag} of them with a flagged video.`,
+        `  Paid promotion: ${p.videos} videos read; YouTube returned the flag on ${p.flag_returned}, flagged ${p.flagged} (YouTube's paid-promotion flag only).`,
+        `  Creators: ${p.creators} read, ${p.creators_sponsoring} marked as doing sponsorships (a flagged video).`,
       )
     }
     const eta = refreshEta(y)

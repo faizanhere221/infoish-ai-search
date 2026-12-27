@@ -21,16 +21,20 @@
 // - Everything is cleared after YT_NOT_FOUND_DAYS_TO_CLEAR separate days of
 //   "channel / video not found". Quota, key, network and timeout errors
 //   never count.
-// - Only raw values are stored. Median views, views-to-subscribers and
-//   engagement are calculated when read (ytMetrics(), and the SQL view
-//   outreach_creators_v for sorting).
+// - Only raw values are stored and shown, labelled "from YouTube". No
+//   metric is ever calculated from API data (YouTube's derived-metrics
+//   policy): no median or average views, no views-to-subscribers, no
+//   engagement, no upload counts. Median views and engagement exist only when
+//   the creator gave them to us (typed on the lead, "creator-provided").
+//   supabase/outreach_youtube_derived_cleanup_migration.sql dropped the old
+//   calculated view and cleared what imports had stored.
 
 export const YT_REFRESH_AFTER_DAYS = 14
 export const YT_FAILING_AFTER_DAYS = 25
 export const YT_CLEAR_AFTER_DAYS = 30
 export const YT_NOT_FOUND_DAYS_TO_CLEAR = 3
 export const YT_RECENT_VIDEOS = 15 // uploads fetched per channel
-export const YT_LONG_VIDEO_MIN_SECONDS = 181 // Shorts run up to 3 minutes
+export const YT_SHOWN_VIDEOS = 10 // latest videos shown "from YouTube", values as returned
 export const YT_QUOTA_PER_RUN = 2000 // units; YouTube's default daily quota is 10,000
 export const YT_QUOTA_PER_DAY = 2000 // all runs of a Karachi day together (hourly refresh, daily job, dry runs)
 export const YT_QUOTA_MIN_TO_START = 10 // a creator costs about 4 units: below this a run doesn't start
@@ -42,12 +46,19 @@ export const RETENTION_DUE_SOON_DAYS = 30 // briefing + retention_due=1: leads r
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-// Stored score fields: never written from API data any more (the spec's
-// "no stored scores from API data"). A value a person typed stays.
+// Score fields never written from an import: a creator-provided value is
+// typed by a person on the lead. Extra keys holding a metric derived from
+// YouTube data (the finder's columns, whatever their spelling) are dropped
+// from every creator import (isDerivedMetricKey()).
 export const YT_SCORE_COLUMNS = ['avg_views', 'engagement_pct'] as const
-export const YT_SCORE_EXTRA_KEYS = [
-  'views_to_subs_pct', 'avg_views_last10', 'uploads_last_30_days', 'days_since_last_upload', 'recent_video_titles',
+export const YT_DERIVED_EXTRA_KEYS = [
+  'uploads_last_30d', 'uploads_last_30_days', 'days_since_last_upload', 'views_to_subs', 'views_to_subs_pct',
+  'avg_views_last10', 'median_views_last10', 'engagement_last10',
 ] as const
+const DERIVED_KEY = /^(views_to|avg_view|average_view|median|engagem|uploads_|days_sinc|view_ratio|sub_ratio)/i
+export function isDerivedMetricKey(key: string): boolean {
+  return (YT_DERIVED_EXTRA_KEYS as readonly string[]).includes(key) || DERIVED_KEY.test(key)
+}
 
 // Fields the YouTube finder fills from the API (lists creators_new /
 // creators_review and sponsor), tagged youtube_api on import. Mirrors
@@ -142,16 +153,6 @@ export function ytFailingCutoff(now: Date = new Date(), rulesStart: Date | null 
   return rulesStart && rulesStart > cutoff ? null : cutoff
 }
 
-// A sponsor mention in a video description: does_sponsorships is re-derived
-// from the refreshed videos (this, or YouTube's own paid-promotion flag).
-const SPONSOR_PATTERNS = [
-  /\bsponsored by\b/i, /\bthis video is sponsored\b/i, /\bfor sponsoring (this|today'?s) video\b/i,
-  /\bpaid promotion\b/i, /\bpaid partnership\b/i, /#sponsored\b/i,
-]
-export function hasSponsorSignal(description: string | null | undefined): boolean {
-  return !!description && SPONSOR_PATTERNS.some((p) => p.test(description))
-}
-
 export type YtTarget =
   | { kind: 'id'; value: string }
   | { kind: 'handle'; value: string }
@@ -230,46 +231,23 @@ export interface YtChannelRaw {
   fetched_at: string
 }
 
-export interface YtMetrics {
-  median_views_last10: number | null
-  avg_views_last10: number | null
-  views_to_subs_pct: number | null
-  engagement_pct: number | null
-  uploads_last_30_days: number
-  days_since_last_upload: number | null
-  long_videos: number
+// What the screens show "from YouTube": the latest videos with their values
+// exactly as returned, and the raw last-upload date. Nothing is calculated.
+export interface YtShown {
+  subscribers: number | null
+  last_upload_at: string | null
+  videos: Pick<YtVideo, 'id' | 'title' | 'published_at' | 'views' | 'likes' | 'comments'>[]
+  fetched_at: string | null
 }
 
-function median(values: number[]): number | null {
-  if (values.length === 0) {return null}
-  const s = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(s.length / 2)
-  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2)
-}
-
-const round1 = (n: number) => Math.round(n * 10) / 10
-
-// Calculated when read, never stored. Last 10 long videos (Shorts left out;
-// a video with no duration counts as long).
-export function ytMetrics(raw: Pick<YtChannelRaw, 'videos' | 'subscribers'> | null | undefined, now: Date = new Date()): YtMetrics | null {
+export function ytShown(raw: Pick<YtChannelRaw, 'videos' | 'subscribers'> & { fetched_at?: string } | null | undefined): YtShown | null {
   if (!raw || !Array.isArray(raw.videos)) {return null}
-  const videos = [...raw.videos].sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
-  const long = videos.filter((v) => v.duration_s === null || v.duration_s >= YT_LONG_VIDEO_MIN_SECONDS).slice(0, 10)
-  const views = long.map((v) => v.views).filter((n): n is number => typeof n === 'number')
-  const med = median(views)
-  const avg = views.length ? Math.round(views.reduce((a, b) => a + b, 0) / views.length) : null
-  const engaged = long.filter((v) => typeof v.views === 'number' && v.views > 0 && (typeof v.likes === 'number' || typeof v.comments === 'number'))
-  const engViews = engaged.reduce((a, v) => a + (v.views ?? 0), 0)
-  const engActs = engaged.reduce((a, v) => a + (v.likes ?? 0) + (v.comments ?? 0), 0)
-  const latest = videos[0] ? Date.parse(videos[0].published_at) : NaN
+  const videos = [...raw.videos].sort((a, b) => b.published_at.localeCompare(a.published_at)).slice(0, YT_SHOWN_VIDEOS)
   return {
-    median_views_last10: med,
-    avg_views_last10: avg,
-    views_to_subs_pct: med !== null && raw.subscribers ? round1((med / raw.subscribers) * 100) : null,
-    engagement_pct: engViews > 0 ? round1((engActs / engViews) * 100) : null,
-    uploads_last_30_days: videos.filter((v) => now.getTime() - Date.parse(v.published_at) <= 30 * DAY_MS).length,
-    days_since_last_upload: Number.isFinite(latest) ? Math.max(0, Math.floor((now.getTime() - latest) / DAY_MS)) : null,
-    long_videos: long.length,
+    subscribers: typeof raw.subscribers === 'number' ? raw.subscribers : null,
+    last_upload_at: videos[0]?.published_at ?? null,
+    videos: videos.map((v) => ({ id: v.id, title: v.title, published_at: v.published_at, views: v.views, likes: v.likes, comments: v.comments })),
+    fetched_at: raw.fetched_at ?? null,
   }
 }
 
@@ -341,15 +319,14 @@ export function ytIsDue(
   return !s?.last_ok_at || s.not_found_days > 0 || !!s.last_error || Date.parse(c.yt_refreshed_at) < ytRefreshCutoff(now).getTime()
 }
 
-// Rows the stored-score rule strips from a YouTube finder import before it is
-// written (lists creators_new / creators_review): the raw counts stay.
+// What every creator import drops before it is written: avg_views and
+// engagement_pct (a creator-provided value is typed on the lead) and every
+// derived-metric extra key. The raw counts (subscribers) and raw titles stay.
 export function stripStoredScores<T extends Record<string, unknown>>(row: T): T {
   const out: Record<string, unknown> = { ...row }
   for (const f of YT_SCORE_COLUMNS) {delete out[f]}
   if (out.extra && typeof out.extra === 'object') {
-    const extra = { ...(out.extra as Record<string, unknown>) }
-    for (const k of YT_SCORE_EXTRA_KEYS) {if (k !== 'recent_video_titles') {delete extra[k]}}
-    out.extra = extra
+    out.extra = Object.fromEntries(Object.entries(out.extra as Record<string, unknown>).filter(([k]) => !isDerivedMetricKey(k)))
   }
   return out as T
 }

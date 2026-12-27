@@ -172,7 +172,9 @@ async function pureChecks() {
     const m = rules.defaultMapping('creator', CREATOR_HEADERS)
     assert.equal(m.channel_name, 'name')
     assert.equal(m.channel_url, 'profile_url')
-    assert.equal(m.engagement_rate, 'engagement_pct')
+    assert.equal(m.engagement_rate, '', 'scores calculated from YouTube data are never imported')
+    assert.equal(m.avg_views, '')
+    assert.equal(m.views_to_subs, '')
     assert.equal(m.x_twitter, 'x')
     assert.equal(m.website_or_link, 'website')
     assert.equal(m.does_sponsorships, 'does_sponsorships')
@@ -184,7 +186,7 @@ async function pureChecks() {
 
   await check('defaultMapping: truncated creator headers still map', () => {
     const m = rules.defaultMapping('creator', ['channel_n', 'channel_u', 'engagem', 'does_spo', 'sponsor_b', 'website_c'])
-    assert.deepEqual(m, { channel_n: 'name', channel_u: 'profile_url', engagem: 'engagement_pct', does_spo: 'does_sponsorships', sponsor_b: 'sponsor_brands', website_c: 'website' })
+    assert.deepEqual(m, { channel_n: 'name', channel_u: 'profile_url', engagem: '', does_spo: 'does_sponsorships', sponsor_b: 'sponsor_brands', website_c: 'website' })
   })
 
   await check('defaultMapping: sponsor_brands_new headers', () => {
@@ -220,7 +222,7 @@ async function pureChecks() {
     const { lead, errors } = rules.mapRow('creator', CREATOR_HEADERS, cells, m, 2, { platform: 'youtube' })
     assert.deepEqual(errors, [])
     assert.equal(lead.subscribers, 125400)
-    assert.equal(lead.avg_views, 12500)
+    assert.equal(lead.avg_views, undefined, 'avg views from a finder file is ignored')
     assert.equal(lead.does_sponsorships, true)
     assert.equal(lead.platform, 'youtube')
     assert.equal(lead.extra.date_found, '2026-11-01')
@@ -4074,21 +4076,21 @@ async function youtubeRefreshChecks() {
 
   const now = new Date('2026-12-13T10:00:00Z')
   const day = (d) => new Date(now.getTime() - d * 86_400_000).toISOString()
-  await check('metrics are calculated from raw videos: median of the last 10 long videos, Shorts left out', () => {
+  await check('YouTube values are shown raw: latest 10 videos as returned, last upload date, nothing calculated', () => {
     const videos = [
       ...Array.from({ length: 12 }, (_, i) => ({ id: `v${i}`, title: `t${i}`, published_at: day(i * 3 + 1), duration_s: 600, views: (i + 1) * 1000, likes: 50, comments: 10 })),
-      { id: 's1', title: 'short', published_at: day(0), duration_s: 40, views: 1_000_000, likes: 1, comments: 1 },
+      { id: 's1', title: 'short', published_at: day(0), duration_s: 40, views: 1_000_000, likes: 1, comments: null },
     ]
-    const m = yt.ytMetrics({ videos, subscribers: 100_000 }, now)
-    assert.equal(m.long_videos, 10)
-    assert.equal(m.median_views_last10, 5500, 'median of 1k..10k, the Short ignored')
-    assert.equal(m.avg_views_last10, 5500)
-    assert.equal(m.views_to_subs_pct, 5.5)
-    assert.equal(m.engagement_pct, 1.1) // 600 actions / 55,000 views
-    assert.equal(m.days_since_last_upload, 0)
-    assert.equal(m.uploads_last_30_days, 11)
-    assert.equal(yt.ytMetrics(null), null)
-    assert.equal(yt.ytMetrics({ videos: [], subscribers: 5 }, now).median_views_last10, null)
+    const shown = yt.ytShown({ videos, subscribers: 100_000, fetched_at: day(0) })
+    assert.equal(shown.videos.length, 10)
+    assert.equal(shown.videos[0].id, 's1', 'newest first, Shorts included: no filtering by length')
+    assert.equal(shown.videos[0].comments, null, 'a value YouTube hides stays empty')
+    assert.equal(shown.last_upload_at, day(0))
+    assert.equal(shown.subscribers, 100_000)
+    assert.deepEqual(Object.keys(shown).sort(), ['fetched_at', 'last_upload_at', 'subscribers', 'videos'], 'no median, average, ratio or engagement')
+    assert.deepEqual(Object.keys(shown.videos[0]).sort(), ['comments', 'id', 'likes', 'published_at', 'title', 'views'])
+    assert.equal(yt.ytShown(null), null)
+    assert.equal(typeof yt.ytMetrics, 'undefined', 'ytMetrics is gone')
   })
 
   await check('field sources: typed = manual, tagged = youtube_api, the rest = web', () => {
@@ -4171,16 +4173,40 @@ async function youtubeRefreshChecks() {
     assert.equal(yt.ytIsDue(creator('https://www.youtube.com/@x', st({ not_found_days: 3, cleared_reason: 'not_found' })), now), false, 'cleared after 3 not-found days')
   })
 
-  await check('sponsor mention in a description re-derives does_sponsorships', () => {
-    assert.equal(yt.hasSponsorSignal('This video is sponsored by Acme. Get 10% off.'), true)
-    assert.equal(yt.hasSponsorSignal('Thanks to Notion for sponsoring today\'s video'), true)
-    assert.equal(yt.hasSponsorSignal('#sponsored'), true)
-    assert.equal(yt.hasSponsorSignal('My gear list and links'), false)
-    assert.equal(yt.hasSponsorSignal(null), false)
+  await check('does_sponsorships comes from YouTube\'s paid-promotion flag only, never from description text', () => {
+    assert.equal(typeof yt.hasSponsorSignal, 'undefined')
+    const src = readFileSync(path.join(REPO_ROOT, 'src', 'lib', 'outreach', 'youtube-refresh.ts'), 'utf8')
+    assert.ok(!/description/i.test(src.replace(/\/\/.*$/gm, '')), 'the refresh never reads descriptions')
+    assert.match(src, /does_sponsorships: byFlag/)
   })
 
-  await check('YouTube finder imports drop stored scores, keep raw counts and other extras', () => {
-    const s = yt.stripStoredScores({ name: 'x', subscribers: 10, avg_views: 5, engagement_pct: 1, extra: { views_to_subs_pct: 1, avg_views_last10: 2, uploads_last_30_days: 3, days_since_last_upload: 4, recent_video_titles: 'a', batch: 'b' } })
+  await check('derived metric keys are recognised, stripped from imports, ignored by the import mapping and left out of exports', () => {
+    for (const k of ['avg_views_last10', 'median_views_last10', 'engagement_last10', 'uploads_last_30d', 'uploads_last_30_days', 'days_since_last_upload', 'views_to_subs', 'views_to_subs_pct']) {
+      assert.equal(yt.isDerivedMetricKey(k), true, k)
+    }
+    for (const k of ['recent_video_titles', 'batch', 'tags', 'date_found']) {assert.equal(yt.isDerivedMetricKey(k), false, k)}
+    const m = rules.defaultMapping('creator', ['channel_name', 'avg_views', 'engagement', 'uploads_last_30d', 'views_to_subs', 'subscribers'])
+    assert.equal(m.avg_views, '')
+    assert.equal(m.engagement, '')
+    assert.equal(m.uploads_last_30d, '')
+    assert.equal(m.subscribers, 'subscribers')
+    assert.ok(!rules.CREATOR_IMPORT_FIELDS.includes('avg_views'))
+    assert.equal(rules.IGNORED_COLUMNS.views_to_subs, 'Calculated from YouTube data, never stored')
+    const exp = readFileSync(path.join(REPO_ROOT, 'src', 'app', 'api', 'admin', 'outreach', 'leads', '[type]', 'export', 'route.ts'), 'utf8')
+    assert.match(exp, /filter\(\(k\) => !isDerivedMetricKey\(k\)\)/)
+    assert.ok(exp.includes("'median_views_creator_provided'"))
+  })
+
+  await check('derived cleanup migration refuses without the confirm flag and a fresh backup, logs counts', () => {
+    const sql = readFileSync(path.join(REPO_ROOT, 'supabase', 'outreach_youtube_derived_cleanup_migration.sql'), 'utf8')
+    assert.match(sql, /outreach\.confirm_derived_cleanup/)
+    assert.match(sql, /retention_backup_creators_at/)
+    assert.match(sql, /outreach_retention_log/)
+    assert.match(sql, /DROP VIEW IF EXISTS outreach_creators_v/)
+  })
+
+  await check('creator imports drop stored scores, keep raw counts and other extras', () => {
+    const s = yt.stripStoredScores({ name: 'x', subscribers: 10, avg_views: 5, engagement_pct: 1, extra: { views_to_subs_pct: 1, views_to_subs: 2, avg_views_last10: 2, uploads_last_30_days: 3, uploads_last_30d: 3, days_since_last_upload: 4, recent_video_titles: 'a', batch: 'b' } })
     assert.deepEqual(s, { name: 'x', subscribers: 10, extra: { recent_video_titles: 'a', batch: 'b' } })
   })
 
