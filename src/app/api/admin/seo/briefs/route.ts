@@ -8,6 +8,9 @@ import { isInternalPath, textProblems } from '@/lib/seo/values'
 import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, WRITABLE_BRIEF_STATUSES, seoAgentOnly, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 import { BRIEF_EXPIRY_DAYS, expiresAt } from '@/lib/seo/shadow'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
+import { normalizeKeyword } from '@/lib/seo/seed'
+import { briefCoveredBy } from '@/lib/seo/inventory'
+import { loadInventory } from '@/lib/seo/inventory-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -129,6 +132,15 @@ export async function POST(request: NextRequest) {
     if (post.data) {return NextResponse.json({ error: `/blog/${b.slug} already exists` }, { status: 409 })}
     if ((week.count ?? 0) >= BRIEFS_PER_RUN) {
       return NextResponse.json({ error: `${BRIEFS_PER_RUN} briefs in the last 7 days already`, code: 'seo_brief_limit' }, { status: 409 })
+    }
+    // Cannibalisation (schema 7, v4.1 section 6): no new post for a cluster a
+    // kept page already covers. The cluster comes from the seed keyword.
+    if (version >= SEO_SCHEMA.inventory) {
+      const { data: kw, error: kwError } = await supabase.from('seo_keywords').select('cluster')
+        .eq('keyword_norm', normalizeKeyword(b.keyword)).limit(1).maybeSingle()
+      if (kwError) {throw kwError}
+      const covered = briefCoveredBy(await loadInventory(supabase), kw?.cluster ?? null)
+      if (covered) {return NextResponse.json({ error: covered, code: 'seo_intent_covered' }, { status: 409 })}
     }
 
     const { data: brief, error: briefError } = await supabase.from('seo_briefs').insert({

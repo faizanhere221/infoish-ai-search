@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
       if (!values.ok) {return NextResponse.json({ error: values.error, fields: { after: [values.error] } }, { status: 400 })}
       after = values.values
       if (version >= SEO_SCHEMA.tier1Safety) {
-        const pageProblem = await tier1PageProblems(supabase, path, values.values)
+        const pageProblem = await tier1PageProblems(supabase, path, values.values, null, version)
         if (pageProblem) {return NextResponse.json({ error: pageProblem.error, code: pageProblem.code, fields: { after: [pageProblem.error] } }, { status: 409 })}
         // Rollback readiness, stored before anyone approves it (v4.1 section 5).
         rollbackPlan = buildRollbackPlan(path, Object.keys(values.values), await loadOverrideRow(supabase, path), input.before ?? null)

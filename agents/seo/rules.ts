@@ -372,3 +372,22 @@ export function contentLikeUrl(url: string): boolean {
     return false
   }
 }
+
+// ---------- URL inventory (schema 7, mirrors src/lib/seo/inventory.ts) ----------
+
+/** Pages a Tier 1 edit must not touch: being merged, redirected or archived, or competing with another page. */
+export function tier1BlockedPaths(rows: { path: string; status: string; competing_path: string | null }[]): string[] {
+  return rows.filter((r) => ['merge', 'redirect_proposed', 'archive'].includes(r.status) || !!r.competing_path).map((r) => r.path)
+}
+
+/** Clusters a kept, indexable page already covers, with that page (the primary first). */
+export function coveredClusters(rows: { path: string; source: string; cluster: string | null; status: string; is_primary: boolean; indexable: boolean }[]): { cluster: string; page: string }[] {
+  const out = new Map<string, { cluster: string; page: string; primary: boolean }>()
+  for (const r of rows) {
+    if (!r.cluster || !r.indexable || !['keep', 'refresh'].includes(r.status) || r.source === 'brief' || r.source === 'draft') {continue}
+    const key = r.cluster.trim().toLowerCase()
+    const had = out.get(key)
+    if (!had || (r.is_primary && !had.primary)) {out.set(key, { cluster: r.cluster, page: r.path, primary: r.is_primary })}
+  }
+  return Array.from(out.values()).map(({ cluster, page }) => ({ cluster, page }))
+}

@@ -429,6 +429,84 @@ await check('technical: the seo key reports issues; no other agent does, and not
   }
 })
 
+const inv = await import(tsUrl('src/lib/seo/inventory.ts'))
+
+const invRow = (o) => ({
+  path: '/blog/a', source: 'blog_post', title: null, canonical_path: null, indexable: true, intent: 'informational', cluster: 'sponsorship rates',
+  status: 'keep', is_primary: false, competing_path: null, note: null, missing: false, last_reviewed_at: '2026-12-27T00:00:00Z', ...o,
+})
+
+await check('inventory: sources merge into one row per path, strongest source wins', () => {
+  const rows = inv.inventoryFromSources({
+    staticPaths: ['/', '/blog/tsx-post'],
+    posts: [{ slug: 'live', title: 'Live' }, { slug: 'tsx-post', title: 'Dup' }],
+    drafts: [{ slug: 'draft-one', title: 'Draft' }],
+    briefs: [{ slug: 'live', title: 'Brief of live' }, { slug: 'planned', title: 'Planned' }],
+  })
+  const by = Object.fromEntries(rows.map((r) => [r.path, r.source]))
+  assert.deepEqual(by, { '/': 'static_page', '/blog/tsx-post': 'static_page', '/blog/live': 'blog_post', '/blog/draft-one': 'draft', '/blog/planned': 'brief' })
+})
+
+await check('inventory: cluster guessed from Search Console pages of seed keywords', () => {
+  const kw = [
+    { cluster: 'rates', gsc_page: 'https://infoishai.com/blog/a' }, { cluster: 'rates', gsc_page: 'https://infoishai.com/blog/a/' },
+    { cluster: 'tools', gsc_page: 'https://infoishai.com/blog/a' }, { cluster: 'tools', gsc_page: null },
+  ]
+  assert.equal(inv.guessCluster('/blog/a', kw), 'rates')
+  assert.equal(inv.guessCluster('/blog/b', kw), null)
+})
+
+await check('inventory: a brief for a covered cluster is refused, the primary named', () => {
+  assert.equal(inv.briefCoveredBy([], 'sponsorship rates'), null)
+  assert.equal(inv.briefCoveredBy([invRow({})], null), null)
+  assert.match(inv.briefCoveredBy([invRow({})], 'Sponsorship Rates'), /\/blog\/a already covers/)
+  const two = [invRow({}), invRow({ path: '/blog/b' })]
+  assert.match(inv.briefCoveredBy(two, 'sponsorship rates'), /2 pages already cover .* no primary/)
+  assert.match(inv.briefCoveredBy([invRow({}), invRow({ path: '/blog/b', is_primary: true })], 'sponsorship rates'), /\/blog\/b is the primary/)
+  // Archived, merged, noindex, gone, drafts and briefs cover nothing.
+  for (const o of [{ status: 'archive' }, { status: 'merge' }, { status: 'unreviewed' }, { indexable: false }, { missing: true }, { source: 'draft' }, { source: 'brief' }]) {
+    assert.equal(inv.briefCoveredBy([invRow(o)], 'sponsorship rates'), null, JSON.stringify(o))
+  }
+})
+
+await check('inventory: Tier 1 is blocked on a page being consolidated or competing', () => {
+  assert.equal(inv.tier1Blocked(null), null)
+  assert.equal(inv.tier1Blocked(invRow({})), null)
+  for (const s of ['merge', 'redirect_proposed', 'archive']) {assert.match(inv.tier1Blocked(invRow({ status: s })), /Tier 2 consolidation/)}
+  assert.match(inv.tier1Blocked(invRow({ competing_path: '/blog/b' })), /competes with \/blog\/b/)
+})
+
+await check('inventory: summary and the go-live check', async () => {
+  const s = inv.inventorySummary([invRow({}), invRow({ path: '/blog/b' }), invRow({ path: '/x', status: 'unreviewed' }), invRow({ path: '/gone', missing: true, status: 'unreviewed' })])
+  assert.equal(s.total, 3)
+  assert.equal(s.reviewed, 2)
+  assert.equal(s.unreviewed, 1)
+  assert.deepEqual(s.competing, [{ intent: 'informational', cluster: 'sponsorship rates', paths: ['/blog/a', '/blog/b'] }])
+  assert.equal(inv.inventoryComplete(s), false)
+  const done = inv.inventorySummary([invRow({ is_primary: true }), invRow({ path: '/blog/b', status: 'merge' })])
+  assert.equal(inv.inventoryComplete(done), true)
+  assert.equal(inv.inventoryComplete(inv.inventorySummary([])), false)
+  // The gate check appears once the inventory is known, and blocks until it is complete.
+  const shadow = await import(tsUrl('src/lib/seo/shadow.ts'))
+  const base = { startedAt: '2026-12-01T00:00:00Z', now: new Date('2026-12-27T00:00:00Z'), runs: [], scores: [], rollbackTestPassedAt: null }
+  assert.equal(shadow.shadowGate(base).checks.some((c) => c.key === 'inventory'), false)
+  const g = shadow.shadowGate({ ...base, inventory: { total: 3, reviewed: 2, competing: 0 } })
+  assert.equal(g.checks.find((c) => c.key === 'inventory').ok, false)
+  assert.equal(shadow.shadowGate({ ...base, inventory: { total: 3, reviewed: 3, competing: 0 } }).checks.find((c) => c.key === 'inventory').ok, true)
+})
+
+await check('inventory: Agent 2 and the research key read it, nothing else does, nobody writes it', () => {
+  const S = access.DEFAULT_AGENT_SCOPES
+  assert.equal(access.scopeAllows(S.seo, 'GET', '/api/admin/seo/inventory'), true)
+  assert.equal(access.scopeAllows(S.seo_research, 'GET', '/api/admin/seo/inventory'), true)
+  assert.equal(access.scopeAllows(S.writer, 'GET', '/api/admin/seo/inventory'), false)
+  for (const [name, s] of Object.entries(S)) {
+    for (const m of ['POST', 'PATCH', 'DELETE']) {assert.equal(access.scopeAllows(s, m, '/api/admin/seo/inventory'), false, `${name} ${m}`)}
+  }
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_url_inventory_migration.sql'), 'utf8')
+  for (const s of ['SELECT 7', 'ENABLE ROW LEVEL SECURITY', 'TO service_role', 'seo_url_inventory_one_primary']) {assert.ok(sql.includes(s), s)}
+})
+
 const verify = await import(tsUrl('src/lib/seo/verify.ts'))
 
 await check('tier1 safety: the live page check reads title, description, FAQ and links', () => {

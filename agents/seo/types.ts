@@ -10,6 +10,17 @@ export interface CreatorCounts {
 
 export interface GscTotals { clicks: number; impressions: number; ctr?: number; position?: number | null }
 
+export interface InventoryContextRow {
+  path: string
+  source: string
+  intent: string
+  cluster: string | null
+  status: string
+  is_primary: boolean
+  competing_path: string | null
+  indexable: boolean
+}
+
 export interface SeoContext {
   /** From schema 4 (seo_shadow_migration.sql); absent before it = live. */
   mode?: 'shadow' | 'live'
@@ -45,6 +56,8 @@ export interface SeoContext {
   /** From schema 3: signups by first landing page (users table), and kinds scored down by their results. */
   landing_signups: { this_week: LandingSignupRow[]; last_week: LandingSignupRow[]; source: string } | null
   scored_down: { kind: string; reason: string }[]
+  /** From schema 7: the URL inventory (missing rows left out). Absent / null before it. */
+  inventory?: InventoryContextRow[] | null
   gsc: {
     last_date: string | null
     this_week: GscTotals | null

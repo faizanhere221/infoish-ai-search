@@ -1,6 +1,9 @@
 import { createServerSupabase } from '@/lib/db'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
 import { duplicateValue, linkGraphProblems, verifyRows, type ChangeRow, type FieldCheck } from '@/lib/seo/verify'
+import { tier1Blocked } from '@/lib/seo/inventory'
+import { loadInventoryRow } from '@/lib/seo/inventory-server'
+import { SEO_SCHEMA } from '@/lib/seo/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -100,8 +103,14 @@ export async function loadKnownPaths(supabase: Supabase): Promise<Set<string>> {
  * waiting Tier 1 proposal). null = fine.
  */
 export async function tier1PageProblems(
-  supabase: Supabase, path: string, values: Record<string, unknown>, proposalId: string | null = null,
+  supabase: Supabase, path: string, values: Record<string, unknown>, proposalId: string | null = null, version = 0,
 ): Promise<{ error: string; code: string } | null> {
+  // Cannibalisation (schema 7): a page being merged, redirected or archived,
+  // or competing with another, gets a Tier 2 consolidation task, not a Tier 1 edit.
+  if (version >= SEO_SCHEMA.inventory) {
+    const blocked = tier1Blocked(await loadInventoryRow(supabase, path))
+    if (blocked) {return { error: blocked, code: 'seo_page_competing' }}
+  }
   const links = values.internal_links
   if (Array.isArray(links)) {
     const problems = linkGraphProblems(path, links as { href: string }[], await loadKnownPaths(supabase))

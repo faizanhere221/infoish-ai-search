@@ -11,7 +11,7 @@ import { AGENTS_DIR } from '../lib/env.ts'
 import {
   budgetGate, contentLikeUrl, daysToPull, detectCandidates, expectedCtr, extractMeta, isTechTrend, isoWeek, karachiWeekday,
   parseFeed, parseSitemap, parseTrends, pathFromUrl, pickMode, robotsAllows, robotsSitemaps, tier1KindsFor, totals, webSearchesLeft,
-  type GscRow,
+  coveredClusters, tier1BlockedPaths, type GscRow,
 } from './rules.ts'
 import { verifiedFor } from './types.ts'
 import { analyzePage, duplicateMetadata, linkIssue, robotsIssues, sitemapUrlIssue } from './technical.ts'
@@ -319,6 +319,13 @@ check('google auth: read-only scopes only, 401 / 403 falls back', () => {
     globalThis.fetch = realFetch
   }
 }
+
+check('inventory: blocked pages and covered clusters for the runner', () => {
+  const r = (o: Record<string, unknown>) => ({ path: '/blog/a', source: 'blog_post', cluster: 'Rates', status: 'keep', is_primary: false, indexable: true, competing_path: null, ...o })
+  assert.deepEqual(tier1BlockedPaths([r({}), r({ path: '/m', status: 'merge' }), r({ path: '/c', competing_path: '/blog/a' })]), ['/m', '/c'])
+  assert.deepEqual(coveredClusters([r({}), r({ path: '/blog/p', cluster: 'rates', is_primary: true }), r({ path: '/d', source: 'draft', cluster: 'x' }), r({ path: '/n', cluster: 'y', indexable: false })]),
+    [{ cluster: 'rates', page: '/blog/p' }])
+})
 
 check('prompt: title and description targets match the limits and the technical scan', () => {
   const prompt = readFileSync(join(AGENTS_DIR, 'seo', 'prompt.md'), 'utf8')

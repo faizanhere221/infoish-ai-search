@@ -23,7 +23,7 @@ import { googleCredsFromEnv } from './google-auth.ts'
 import { SeoModel, type BatchRequest } from './model.ts'
 import { runTechnicalCheck, type TechResult } from './technical.ts'
 import {
-  DAY, budgetGate, contentLikeUrl, daysToPull, detectCandidates, isoDay, isoWeek, pickMode, tier1KindsFor, urlForPath,
+  DAY, budgetGate, contentLikeUrl, coveredClusters, daysToPull, detectCandidates, isoDay, isoWeek, pickMode, tier1BlockedPaths, tier1KindsFor, urlForPath,
   webSearchesLeft, type Candidate, type GscRow, type Mode,
 } from './rules.ts'
 import { planSchema, proposalSchema, relevanceSchema, triageSchema, type ProposalOut } from './schemas.ts'
@@ -350,6 +350,8 @@ class Run {
   async mondayProposals(candidates: Candidate[], current: GscRow[]) {
     const tier1Slots = Math.max(0, TIER1_PER_WEEK - this.ctx.used.tier1_proposed_7d)
     const cooldown = new Set(this.ctx.cooldown.map((c) => c.path))
+    // Pages being consolidated or competing (URL inventory): no Tier 1 edit, a refresh task at most.
+    const consolidating = new Set(tier1BlockedPaths(this.ctx.inventory ?? []))
     if (!candidates.length) {return}
     // One batch at a time: a new one would replace the running one in the
     // cursor and its proposals would be lost.
@@ -365,7 +367,7 @@ class Run {
 
     const list = candidates.map((c) => ({
       id: c.id, type: c.type, path: c.path, query: c.query, summary: c.summary,
-      allowed: (cooldown.has(c.path) ? ['refresh', 'skip'] : [...tier1KindsFor(c.path), 'refresh', 'skip'])
+      allowed: (cooldown.has(c.path) || consolidating.has(c.path) ? ['refresh', 'skip'] : [...tier1KindsFor(c.path), 'refresh', 'skip'])
         .filter((k) => !(this.ctx.scored_down ?? []).some((d) => d.kind === k)),
       has_override: this.ctx.overrides.some((o) => o.path === c.path),
     }))
@@ -718,6 +720,7 @@ class Run {
       `AI / tech trends now (Google Trending Now):\n${JSON.stringify(trends.slice(0, 30))}`,
       `Verified creators:\n${JSON.stringify(verified)}`,
       `Our pages:\n${JSON.stringify(this.ctx.pages.map((p) => p.path))}`,
+      `Clusters our kept pages already cover (no new brief for these: a Tier 2 refresh of that page instead):\n${JSON.stringify(coveredClusters(this.ctx.inventory ?? []))}`,
       `Pending:\n${JSON.stringify(this.ctx.pending.map((p) => ({ kind: p.kind, path: p.path, title: p.title })))}`,
       `Rejected (with notes):\n${JSON.stringify(this.ctx.rejected)}`,
     ].join('\n\n'))

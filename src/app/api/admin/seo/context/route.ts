@@ -9,6 +9,7 @@ import { loadKindScores, signupsByLanding } from '@/lib/seo/measure-server'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import * as limits from '@/lib/seo/limits'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
+import { loadInventory } from '@/lib/seo/inventory-server'
 import { getSeoCaller, isSeoAgent, loadActiveSeed, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
@@ -104,6 +105,14 @@ export async function GET(request: NextRequest) {
       ? await Promise.all([signupsByLanding(supabase, weekAgo, now), signupsByLanding(supabase, new Date(now.getTime() - 14 * DAY), weekAgo), loadKindScores(supabase, now)])
       : null
 
+    // URL inventory (schema 7): what each page is for, and what is covered.
+    const inventory = version >= SEO_SCHEMA.inventory
+      ? (await loadInventory(supabase)).filter((r) => !r.missing).map((r) => ({
+        path: r.path, source: r.source, intent: r.intent, cluster: r.cluster, status: r.status,
+        is_primary: r.is_primary, competing_path: r.competing_path, indexable: r.indexable,
+      }))
+      : null
+
     const seoSpent = runs.reduce((s, r) => s + (Number(r.cost_usd) || 0), 0)
     const webSearches = runs.reduce((s, r) => s + (Number(r.counts?.web_searches) || 0), 0)
 
@@ -144,6 +153,7 @@ export async function GET(request: NextRequest) {
       signups: { this_week: thisWeek, last_week: lastWeek, source: 'users table (first-party)' },
       landing_signups: measurement ? { this_week: measurement[0], last_week: measurement[1], source: 'users.first_landing_page (first-party, visitors who accepted analytics cookies)' } : null,
       scored_down: measurement ? scoredDownKinds(measurement[2]) : [],
+      inventory,
       gsc: { last_date: gscLast.data?.date ?? null, this_week: gscThis.data, last_week: gscPrev.data, windows: gscWindows },
     })
   } catch (err) {

@@ -45,7 +45,7 @@ export interface ShadowScore {
 }
 
 export interface GateCheck {
-  key: 'week' | 'monday' | 'thursday' | 'scored' | 'good_share' | 'blocking' | 'rollback_test'
+  key: 'week' | 'monday' | 'thursday' | 'scored' | 'good_share' | 'blocking' | 'rollback_test' | 'inventory'
   ok: boolean
   label: string
 }
@@ -69,6 +69,8 @@ export function shadowGate(input: {
   runs: ShadowRun[]
   scores: ShadowScore[]
   rollbackTestPassedAt: string | null
+  /** URL inventory (schema 7): reviewed rows of all, competing groups with no primary. Absent before the migration. */
+  inventory?: { total: number; reviewed: number; competing: number } | null
 }): GateResult {
   const started = input.startedAt ? Date.parse(input.startedAt) : NaN
   const days = Number.isFinite(started) ? Math.floor((input.now.getTime() - started) / DAY) : 0
@@ -88,6 +90,16 @@ export function shadowGate(input: {
     { key: 'blocking', ok: blocking === 0, label: `No pricing or invented-fact errors (${blocking})` },
     { key: 'rollback_test', ok: !!input.rollbackTestPassedAt, label: input.rollbackTestPassedAt ? `Rollback test passed ${input.rollbackTestPassedAt.slice(0, 10)}` : 'Rollback test on one low-risk live page passed' },
   ]
+  if (input.inventory) {
+    const inv = input.inventory
+    checks.push({
+      key: 'inventory',
+      ok: inv.total > 0 && inv.reviewed === inv.total && inv.competing === 0,
+      label: inv.total === 0
+        ? 'URL inventory synced and reviewed (SEO, Inventory)'
+        : `URL inventory reviewed (${inv.reviewed} of ${inv.total}${inv.competing ? `, ${inv.competing} clusters with competing pages and no primary` : ''})`,
+    })
+  }
   return { ok: checks.every((c) => c.ok), checks, good, scored }
 }
 

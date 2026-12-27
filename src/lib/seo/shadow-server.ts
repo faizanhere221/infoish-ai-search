@@ -1,5 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
-import { SEO_SCHEMA } from '@/lib/seo/server'
+import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
+import { inventorySummary } from '@/lib/seo/inventory'
+import { loadInventory } from '@/lib/seo/inventory-server'
 import {
   parseSeoMode, SEO_MODE_KEY, SEO_ROLLBACK_TEST_KEY, SEO_SHADOW_STARTED_KEY, shadowGate,
   type GateResult, type SeoMode, type ShadowScore,
@@ -54,6 +56,12 @@ export async function loadShadowGate(supabase: Supabase, state: SeoModeState, no
   ])
   if (runs.error) {throw runs.error}
   if (scored.error) {throw scored.error}
+  // "Migration inventory complete" (v4.1 section 6, Phase 2B gate), from schema 7.
+  let inventory: { total: number; reviewed: number; competing: number } | null = null
+  if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.inventory) {
+    const s = inventorySummary(await loadInventory(supabase))
+    inventory = { total: s.total, reviewed: s.reviewed, competing: s.competing.length }
+  }
   return shadowGate({
     startedAt: state.started_at,
     now,
@@ -62,5 +70,6 @@ export async function loadShadowGate(supabase: Supabase, state: SeoModeState, no
       .map((r) => ({ mode: String((r.counts as Record<string, unknown> | null)?.mode ?? '') || null, status: r.status, started_at: r.started_at })),
     scores: (scored.data ?? []).map((s) => ({ verdict: s.shadow_verdict as ShadowScore['verdict'], flags: (s.shadow_flags as string[] | null) ?? [] })),
     rollbackTestPassedAt: state.rollback_test?.passed_at ?? null,
+    inventory,
   })
 }

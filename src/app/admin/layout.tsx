@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Users, UserSquare, Building2, Handshake,
   FileText, Mail, LogOut, Menu, X,
   Activity, BarChart2, Search, ChevronDown, Settings, UserCog, Share2,
-  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History, FlaskConical, Wrench } from 'lucide-react'
+  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History, FlaskConical, Wrench, ListTree } from 'lucide-react'
 
 // ─── Nav structure ────────────────────────────────────────────────────────────
 const NAV = [
@@ -36,6 +36,7 @@ const NAV = [
     label: 'SEO', icon: TrendingUp, children: [
       { label: 'Shadow',   href: '/admin/seo/shadow',   icon: FlaskConical },
       { label: 'Technical', href: '/admin/seo/technical', icon: Wrench },
+      { label: 'Inventory', href: '/admin/seo/inventory', icon: ListTree },
       { label: 'Research', href: '/admin/seo/research', icon: TrendingUp },
       { label: 'Changes',  href: '/admin/seo/changes',  icon: History },
       { label: 'Drafts',   href: '/admin/seo/drafts',   icon: FileText },

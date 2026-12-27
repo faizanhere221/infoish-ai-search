@@ -107,7 +107,7 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
       }
       // Rollback readiness before it goes live (v4.1 section 5). Proposals made
       // before this check get their plan here, from the override as it is now.
-      const pageProblem = await tier1PageProblems(supabase, String(prop.path), check.values, prop.id)
+      const pageProblem = await tier1PageProblems(supabase, String(prop.path), check.values, prop.id, version)
       if (pageProblem) {throw new SeoApplyError(409, pageProblem.error)}
       if (!prop.rollback_plan) {
         const over = await loadOverrideRow(supabase, String(prop.path))

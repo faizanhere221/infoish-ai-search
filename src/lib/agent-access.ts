@@ -132,9 +132,10 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
   },
   // ── Agent 2 (SEO) ──
   'seo:read': {
-    label: 'Read the active SEO seed, keywords, competitors, limits and changes due for measuring',
+    label: 'Read the active SEO seed, keywords, competitors, limits, the URL inventory and changes due for measuring',
     rules: [
       { method: 'GET', path: new RegExp(`^${S}/seed$`) },
+      { method: 'GET', path: new RegExp(`^${S}/inventory$`) },
       { method: 'GET', path: new RegExp(`^${S}/context$`) },
       { method: 'GET', path: new RegExp(`^${S}/changes$`) },
     ],
@@ -156,8 +157,11 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
   },
   // ── The research handoff ──
   'seo:seed:read': {
-    label: 'Read the active SEO seed',
-    rules: [{ method: 'GET', path: new RegExp(`^${S}/seed/active$`) }],
+    label: 'Read the active SEO seed and the URL inventory',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${S}/seed/active$`) },
+      { method: 'GET', path: new RegExp(`^${S}/inventory$`) },
+    ],
   },
   'seo:seed:propose': {
     label: 'Propose a new SEO seed (a rule_change item in Approvals; never activates it)',
