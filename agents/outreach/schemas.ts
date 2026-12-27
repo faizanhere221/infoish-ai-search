@@ -15,7 +15,8 @@ export const ASKED_ABOUT = ['fees', 'payment_method', 'payment_timing', 'budget'
 export const classifySchema = z.object({
   category: z.enum(CATEGORIES),
   confidence: z.enum(['high', 'medium', 'low']),
-  sender_kind: z.enum(['creator', 'brand', 'agency_or_manager', 'service', 'unknown']),
+  sender_kind: z.enum(['creator', 'brand', 'agency_or_manager', 'service', 'unknown'])
+    .describe('Who wrote, by their role, not by the topic. creator: the creator writing for themselves. agency_or_manager: anyone writing for one or more creators (talent agency, management company, network, assistant, team member), even when they quote rates or talk about brand deals. brand: a company that wants to pay creators to promote its own product. service: automated mail. unknown: none of these is clear.'),
   interested: z.boolean(),
   needs_reply: z.boolean(),
   manages_other_creators: z.boolean(),

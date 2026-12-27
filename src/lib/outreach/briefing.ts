@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
 import { monthToDateCost, type MonthCost } from '@/lib/outreach/agent-runs'
 import { loadRetentionMode } from '@/lib/outreach/retention'
-import { addDays, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
+import { addDays, isBrandItem, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { RETENTION_DUE_SOON_DAYS, YT_FAILING_AFTER_DAYS, ytFailingCutoff } from '@/lib/outreach/youtube'
 import { fetchAllRows, loadTeam, postgrestList } from '@/lib/outreach/server'
@@ -533,9 +533,13 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
   const out: BriefingAlert[] = []
   for (const a of data ?? []) {
     const optOut = a.priority === 'opt_out'
-    const brand = a.lead_type === 'brand' || (a.lead_type === null && a.priority === 'urgent')
-    if (!optOut && !brand) {continue}
     const ctx = (a.context ?? {}) as Record<string, unknown>
+    // Brand by the CRM lead type, else the sender role Agent 5 recorded.
+    // Urgent alone is not a brand: an agency or a creator's manager is not.
+    // Older items without sender_kind keep the old rule (urgent, no lead).
+    const senderKind = typeof ctx.sender_kind === 'string' ? ctx.sender_kind : null
+    const brand = senderKind === null && !a.lead_type ? a.priority === 'urgent' : isBrandItem(a.lead_type as string | null, senderKind)
+    if (!optOut && !brand) {continue}
     out.push({
       id: a.id as string,
       kind: optOut ? (a.type === 'question' ? 'unclassified' : 'opt_out') : 'brand_reply',

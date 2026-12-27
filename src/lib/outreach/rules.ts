@@ -1102,6 +1102,15 @@ export const CONTACT_ROLE_TAG_LABELS: Record<ContactRoleTag, string> = {
 // (creator / brand / partner), then the sender role Agent 5 recorded
 // (context.sender_kind: someone writing for a creator, or an unmatched
 // sender); never from the email text. Priority only adds "urgent" / "needs you".
+/**
+ * A brand item: the CRM lead is a brand, or there is no lead and Agent 5
+ * recorded the sender as a brand. Never from the priority or the email text.
+ * Used by the card tag and the instant alerts ("Brand replied").
+ */
+export function isBrandItem(leadType: string | null | undefined, senderKind?: string | null): boolean {
+  return leadType === 'brand' || (!leadType && senderKind === 'brand')
+}
+
 export function approvalTagLabel(priority: string, leadType: string | null | undefined, senderKind?: string | null): string {
   if (priority === 'opt_out') {return 'Opt-out'}
   const manager = senderKind === 'agency_or_manager'
@@ -1113,7 +1122,7 @@ export function approvalTagLabel(priority: string, leadType: string | null | und
             : senderKind === 'creator' ? 'Creator inbound'
               : 'Unmatched sender'
   if (priority !== 'urgent') {return who}
-  return leadType === 'brand' || (!leadType && senderKind === 'brand') ? `${who} · urgent` : `${who} · needs you`
+  return isBrandItem(leadType, senderKind) ? `${who} · urgent` : `${who} · needs you`
 }
 
 // One contact as typed in the table or the edit panel. partial = an edit.

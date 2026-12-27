@@ -315,3 +315,39 @@ export function finishDraft(body: string, signature: string, companyLine: string
 export function stripSignature(body: string): string {
   return body.replace(/\r/g, '').split('\n').filter((l) => !SIGNATURE_LINE_RE.test(l.trim())).join('\n').trim()
 }
+
+// ─── Who wrote: brand or not ────────────────────────────────────────────────
+// The brand path (urgent, "Brand reply", instant alert) comes from the CRM
+// lead type, then the sender role the classifier recorded; never from the
+// email text alone. A brand found only by the sender's email domain is the
+// weakest match: when the sender writes for creators (an agency, a manager,
+// an assistant) or is a creator, it is not a brand reply.
+
+export interface RouteInput {
+  match: { lead_type: 'creator' | 'brand' | 'partner'; via: string; contact_id: string | null; thread: boolean } | null
+  sender_kind: string
+  category: string
+  manages_other_creators: boolean
+}
+
+const WRITES_FOR_CREATORS = (i: RouteInput) =>
+  i.sender_kind === 'agency_or_manager' || i.sender_kind === 'creator' || i.category === 'partner_manager' || i.manages_other_creators
+
+/** A brand lead matched by the sender's email domain only (no contact, no thread). */
+export function isDomainOnlyBrandMatch(m: RouteInput['match']): boolean {
+  return !!m && m.lead_type === 'brand' && !m.thread && !m.contact_id && m.via.startsWith('domain ')
+}
+
+/** True when the reply takes the brand path. */
+export function routeAsBrand(i: RouteInput): boolean {
+  if (i.match) {
+    if (i.match.lead_type !== 'brand') {return false}
+    return !(isDomainOnlyBrandMatch(i.match) && WRITES_FOR_CREATORS(i))
+  }
+  return i.sender_kind === 'brand' && !WRITES_FOR_CREATORS(i)
+}
+
+/** A domain-only brand match dropped because the sender writes for creators. */
+export function dropDomainBrandMatch(i: RouteInput): boolean {
+  return isDomainOnlyBrandMatch(i.match) && WRITES_FOR_CREATORS(i)
+}

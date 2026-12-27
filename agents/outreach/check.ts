@@ -1,5 +1,6 @@
 // Agent 5 pure checks: npm run outreach:check (no network, no model, no email).
 import assert from 'node:assert/strict'
+import { dropDomainBrandMatch, routeAsBrand } from './rules.ts'
 import { applyFeeOnTop, checkDraft, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
 import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
 
@@ -73,6 +74,32 @@ check('fee on top: the draft gets one runner line with the rate, in place of the
 
 check('needs you: exclusivity and quoted payment terms never skip the draft', () => {
   assert.deepEqual([...NEEDS_YOU_FLAGS], ['legal_terms', 'payment_details', 'suspicious'])
+})
+
+check('brand path: CRM lead type, then sender role; agencies and managers never', () => {
+  const dom = { lead_type: 'brand' as const, via: 'domain aipromo.io', contact_id: null, thread: false }
+  const r = (match: typeof dom | null | { lead_type: 'creator' | 'brand' | 'partner'; via: string; contact_id: string | null; thread: boolean }, sender_kind: string, extra: Partial<{ category: string; manages_other_creators: boolean }> = {}) =>
+    ({ match, sender_kind, category: extra.category ?? 'question', manages_other_creators: extra.manages_other_creators ?? false })
+  // A creator lead (C-2272, C-2280 through the thread) is never a brand.
+  assert.equal(routeAsBrand(r({ lead_type: 'creator', via: 'thread (in-reply-to) x@y.com', contact_id: null, thread: true }, 'brand')), false)
+  assert.equal(routeAsBrand(r({ lead_type: 'creator', via: 'email a@b.com', contact_id: null, thread: false }, 'agency_or_manager')), false)
+  // A brand contact or a thread with a brand stays a brand reply.
+  assert.equal(routeAsBrand(r({ lead_type: 'brand', via: 'email cmo@acme.com', contact_id: 'ct1', thread: false }, 'agency_or_manager')), true)
+  assert.equal(routeAsBrand(r({ lead_type: 'brand', via: 'thread (subject) cmo@acme.com', contact_id: null, thread: true }, 'agency_or_manager')), true)
+  // A domain-only brand match from an agency (AI Promo, TalenTube) is dropped.
+  assert.equal(dropDomainBrandMatch(r(dom, 'agency_or_manager')), true)
+  assert.equal(routeAsBrand(r(dom, 'agency_or_manager')), false)
+  assert.equal(dropDomainBrandMatch(r(dom, 'creator')), true)
+  assert.equal(dropDomainBrandMatch(r(dom, 'unknown', { category: 'partner_manager' })), true)
+  assert.equal(dropDomainBrandMatch(r(dom, 'brand', { manages_other_creators: true })), true)
+  assert.equal(dropDomainBrandMatch(r(dom, 'brand')), false)
+  assert.equal(routeAsBrand(r(dom, 'brand')), true)
+  assert.equal(routeAsBrand(r(dom, 'unknown')), true, 'a domain match with no role stays a brand (never miss a brand)')
+  // Unmatched senders: only a brand role takes the brand path.
+  assert.equal(routeAsBrand(r(null, 'brand')), true)
+  assert.equal(routeAsBrand(r(null, 'agency_or_manager')), false)
+  assert.equal(routeAsBrand(r(null, 'brand', { category: 'partner_manager' })), false)
+  assert.equal(routeAsBrand(r(null, 'unknown')), false)
 })
 
 console.log(`\n${passed} passed`)

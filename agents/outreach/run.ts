@@ -25,7 +25,7 @@ import { baseSubject, fetchByUid, fetchMailbox, type FolderCursor, type MailMess
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
 import { isLateReply, lateDays, pickPendingDrafts, QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
-import { applyFeeOnTop, bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
+import { applyFeeOnTop, bannedWords, dropDomainBrandMatch, isDomainOnlyBrandMatch, routeAsBrand, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
 import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
@@ -615,7 +615,7 @@ async function main() {
   async function handleMessage(m: MailMessage) {
     const key = msgKey(m)
     const bounce = isBounce(m)
-    const match = await matchMessage(m, bounce)
+    let match = await matchMessage(m, bounce)
     if (match) {counts.matched++} else {counts.unmatched++}
     const kind = !match ? 'none' : match.thread ? `${match.lead_type}_thread` : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
     counts.match_kinds[kind] = (counts.match_kinds[kind] ?? 0) + 1
@@ -651,6 +651,18 @@ async function main() {
       c = { category: 'other', confidence: 'low', sender_kind: 'unknown', interested: false, needs_reply: true, manages_other_creators: false, flags: [], summary: '(--no-llm: not classified)', ...none }
     }
     counts.by_category[c.category] = (counts.by_category[c.category] ?? 0) + 1
+
+    // A brand found only by the email domain, from someone who writes for
+    // creators (agency, manager, assistant) or is a creator: not a brand
+    // reply. Handled as an unmatched sender, with the domain in the note.
+    let domainNote = ''
+    const routeIn = { match, sender_kind: c.sender_kind, category: c.category, manages_other_creators: c.manages_other_creators }
+    if (match && dropDomainBrandMatch(routeIn)) {
+      domainNote = ` The sender's domain matches brand ${match.lead_id}, but they write for creators (${c.sender_kind}), so this is not treated as a brand reply.`
+      counts.match_kinds.brand_domain_not_brand = (counts.match_kinds.brand_domain_not_brand ?? 0) + 1
+      match = null
+    }
+    const asBrand = routeAsBrand({ ...routeIn, match })
 
     const base = {
       mailbox_id: m.mailbox_id,
@@ -780,7 +792,7 @@ async function main() {
     const sensitive = c.flags.some((f) => (NEEDS_YOU_FLAGS as readonly string[]).includes(f))
 
     // 4. Brands: always urgent, a suggested reply, never answered alone.
-    if (leadMatch?.lead_type === 'brand' || (!leadMatch && c.sender_kind === 'brand')) {
+    if (asBrand) {
       if (leadMatch) {
         const action = c.category === 'not_interested' ? 'not_interested' : 'replied'
         if (status !== action && !(action === 'replied' && ['replied', 'call_booked', 'won'].includes(status ?? ''))) {
@@ -816,7 +828,7 @@ async function main() {
       await propose({
         summary: `unmatched ${m.from_address}: ${c.category}`,
         fallback_key: k.fallback,
-        item: { ...base, type: 'question', priority: 'normal', note: `Not in the CRM (${c.sender_kind}). ${c.summary}`, context: ctx(), payload: {}, dedupe_key: k.dedupe_key },
+        item: { ...base, type: 'question', priority: 'normal', note: `Not in the CRM (${c.sender_kind}). ${c.summary}${domainNote}`, context: ctx(), payload: {}, dedupe_key: k.dedupe_key },
       })
       return
     }
@@ -1282,6 +1294,7 @@ async function main() {
     const l = match.lead
     const parts = [
       `CRM match: ${match.lead_type} ${match.lead_id} (matched by ${match.via})`,
+      isDomainOnlyBrandMatch(match) ? 'Matched only by the email domain: the sender is not a contact of this brand. If they write for creators (an agency, a manager, an assistant), sender_kind is agency_or_manager.' : '',
       l?.name ? `name: ${l.name}` : '', l?.company ? `company: ${l.company}` : '',
       `status: ${match.contact?.status ?? l?.status ?? '?'}`,
       match.contact ? `contact: ${match.contact.name ?? ''} ${match.contact.role ? `(${match.contact.role})` : ''}` : '',

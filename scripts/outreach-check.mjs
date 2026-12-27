@@ -3740,6 +3740,18 @@ async function agentChecks() {
     assert.equal(t('normal', null, 'unknown'), 'Unmatched sender')
     assert.equal(t('opt_out', 'creator', 'creator'), 'Opt-out')
     assert.equal(t('normal', 'creator', 'creator'), 'Creator reply')
+    // Agencies and managers (AI Promo C-2231, TalenTube C-2266, Evan Burger
+    // C-2272, Sharbel's assistant C-2280) are never brand items.
+    const b = rules.isBrandItem
+    assert.equal(b('creator', 'agency_or_manager'), false)
+    assert.equal(b('creator', 'brand'), false, 'the CRM lead type wins')
+    assert.equal(b(null, 'agency_or_manager'), false)
+    assert.equal(b(null, 'creator'), false)
+    assert.equal(b(null, null), false, 'urgent alone is not a brand')
+    assert.equal(b('partner', 'brand'), false)
+    assert.equal(b('brand', 'agency_or_manager'), true)
+    assert.equal(b(null, 'brand'), true)
+    assert.equal(t('urgent', null, 'agency_or_manager'), 'Agency inbound · needs you')
   })
 
   await check('scopes: reads, approvals and runs allowed; every lead / partner / team write refused', () => {
