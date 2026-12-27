@@ -12,6 +12,7 @@ import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoAgentOnly
 import { expiresAt, PROPOSAL_EXPIRY_DAYS } from '@/lib/seo/shadow'
 import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
+import { loadAway } from '@/lib/away/server'
 import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
 import { buildRollbackPlan, type RollbackPlan } from '@/lib/seo/verify'
 import { NICHES } from '@/utils/constants'
@@ -109,7 +110,10 @@ export async function POST(request: NextRequest) {
     if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
     const modeState = await loadSeoModeState(supabase, version)
     const hasShadow = version >= SEO_SCHEMA.shadow
-    const shadow = hasShadow && modeState.mode === 'shadow' && input.tier >= 1
+    // Away mode (src/lib/away): live Tier 1-4 proposals are saved as shadow
+    // items too, so nothing piles up in Approvals for the return.
+    const away = input.tier >= 1 && hasShadow && modeState.mode === 'live' && (await loadAway(supabase)).status === 'active'
+    const shadow = hasShadow && (modeState.mode === 'shadow' || away) && input.tier >= 1
 
     const { data: existing, error: existingError } = await supabase.from('seo_proposals').select('id, status, approval_id').eq('dedupe_key', input.dedupe_key).maybeSingle()
     if (existingError) {throw existingError}
@@ -209,7 +213,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (shadow) {
-      return NextResponse.json({ message: 'Saved in shadow mode (scored on SEO, Shadow; nothing reaches Approvals)', proposal: { id: prop.id }, shadow: true }, { status: 201 })
+      return NextResponse.json({ message: away ? 'Away mode: saved as a shadow item (scored on SEO, Shadow; nothing reaches Approvals)' : 'Saved in shadow mode (scored on SEO, Shadow; nothing reaches Approvals)', proposal: { id: prop.id }, shadow: true, away }, { status: 201 })
     }
 
     const { data: approval, error: approvalError } = await supabase.from('approvals').insert({

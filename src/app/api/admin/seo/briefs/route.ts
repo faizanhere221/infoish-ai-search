@@ -9,6 +9,7 @@ import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, WR
 import { BRIEF_EXPIRY_DAYS, expiresAt } from '@/lib/seo/shadow'
 import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
+import { loadAway } from '@/lib/away/server'
 import { normalizeKeyword } from '@/lib/seo/seed'
 import { briefCoveredBy } from '@/lib/seo/inventory'
 import { loadInventory } from '@/lib/seo/inventory-server'
@@ -115,7 +116,10 @@ export async function POST(request: NextRequest) {
     // Shadow mode (schema 4): saved with shadow = true, no Approvals item,
     // limits counted among shadow briefs; the writer never sees it.
     const hasShadow = version >= SEO_SCHEMA.shadow
-    const shadow = hasShadow && (await loadSeoModeState(supabase, version)).mode === 'shadow'
+    // Away mode (src/lib/away): a live brief is saved as a shadow item too.
+    const liveMode = hasShadow && (await loadSeoModeState(supabase, version)).mode === 'live'
+    const away = liveMode && (await loadAway(supabase)).status === 'active'
+    const shadow = hasShadow && (!liveMode || away)
     let openQ = supabase.from('seo_briefs').select('id, status, approval_id').eq('slug', b.slug).neq('status', 'rejected')
     let weekQ = supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).gte('created_at', new Date(Date.now() - 7 * DAY).toISOString()).neq('status', 'rejected')
     let pendingQ = supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).eq('status', 'proposed')
@@ -162,7 +166,7 @@ export async function POST(request: NextRequest) {
       throw briefError
     }
     if (shadow) {
-      return NextResponse.json({ message: 'Saved in shadow mode (nothing reaches Approvals)', brief: { id: brief.id }, shadow: true }, { status: 201 })
+      return NextResponse.json({ message: away ? 'Away mode: saved as a shadow brief (nothing reaches Approvals)' : 'Saved in shadow mode (nothing reaches Approvals)', brief: { id: brief.id }, shadow: true, away }, { status: 201 })
     }
 
     const text = briefText(b)

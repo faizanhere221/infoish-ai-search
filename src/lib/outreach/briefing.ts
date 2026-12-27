@@ -14,6 +14,8 @@ import { loadTechAlerts, loadTechFacts, type TechTop } from '@/lib/seo/technical
 import { budgetStatus, LANE_LABELS, type Lane } from '@/lib/costs/budget'
 import { queueSummary } from '@/lib/queue/server'
 import type { QueueSummary } from '@/lib/queue/rules'
+import { awayBriefing } from '@/lib/away/server'
+import type { AwayBriefing } from '@/lib/away/rules'
 import { costAlertsSince, costLedgerReady, monthSpend, syncCostAlerts, utcMonth } from '@/lib/costs/ledger-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -103,6 +105,8 @@ export interface BriefingFacts {
   cost: MonthCost
   // Queue caps and what expired / deferred / closed as stale in the last 24 hours (src/lib/queue).
   queue?: QueueSummary
+  // Away mode: what pauses while away, the triage list for 3 days after (src/lib/away).
+  away?: AwayBriefing
   briefing_emails_today: number // emails Agent 7 sent this Karachi day (its own send limit)
   // Schema 16 (outreach_youtube_refresh_migration.sql); absent before it.
   retention?: RetentionFacts
@@ -357,10 +361,11 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
-  const [seo, cuto, queue] = await Promise.all([
+  const [seo, cuto, queue, away] = await Promise.all([
     loadSeoFacts(supabase, now), loadCutoFacts(supabase, date),
     // Never breaks the briefing: left out on any error.
     queueSummary(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts queue' }); return undefined }),
+    awayBriefing(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts away' }); return undefined }),
   ])
 
   return {
@@ -409,6 +414,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     cost,
     briefing_emails_today: briefingEmailsToday,
     ...(queue ? { queue } : {}),
+    ...(away && away.status !== 'off' ? { away } : {}),
     ...(retention ? { retention } : {}),
     ...(seo ? { seo } : {}),
     ...(cuto ? { cuto } : {}),

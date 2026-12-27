@@ -8,6 +8,7 @@ import type { MonthCost } from '@/lib/outreach/agent-runs'
 import type { QueueSummary } from '@/lib/queue/rules'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ApprovalCard, type ApprovalItem } from '@/components/admin/outreach/ApprovalCard'
+import { AwayModeCard } from '@/components/admin/outreach/AwayModeCard'
 import { Card, ghostButtonClass, ProgressBar, selectClass } from '@/components/admin/outreach/ui'
 
 interface ListResponse {
@@ -146,6 +147,8 @@ export default function ApprovalsPage() {
           {pending.urgent > 0 && <span>{pending.urgent} brand repl{pending.urgent === 1 ? 'y' : 'ies'} waiting</span>}
         </div>
       )}
+
+      <AwayModeCard />
 
       {cost && (
         <Card title="Agent API spend this month (estimate)">

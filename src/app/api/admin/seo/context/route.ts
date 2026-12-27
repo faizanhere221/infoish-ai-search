@@ -10,6 +10,7 @@ import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import * as limits from '@/lib/seo/limits'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
 import { loadInventory } from '@/lib/seo/inventory-server'
+import { loadAway } from '@/lib/away/server'
 import { getSeoCaller, isSeoAgent, loadActiveSeed, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
@@ -121,6 +122,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       // shadow (schema 4): proposals and briefs are saved for scoring, never sent to Approvals.
       mode: modeState.mode,
+      // Away mode (src/lib/away): live proposals and briefs are saved as shadow items until it ends.
+      away: await loadAway(supabase).then((a) => ({ status: a.status, end_at: a.setting?.end_at ?? null })).catch(() => null),
       seed: seed ? { id: seed.id, version: seed.version, activated_at: seed.activated_at ?? seed.created_at, stale: limits.seedIsStale(seed.activated_at ?? seed.created_at, now) } : null,
       limits: {
         tier1_per_week: limits.TIER1_PER_WEEK,

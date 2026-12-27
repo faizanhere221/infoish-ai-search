@@ -9,6 +9,7 @@ import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { PAGE_COOLDOWN_DAYS, TIER1_PER_WEEK } from '@/lib/seo/limits'
 import { isSeedRuleChange } from '@/lib/seo/approval-rules'
+import { awayBlocks } from '@/lib/away/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -40,6 +41,9 @@ function limitMessage(error: { message?: string; details?: string }): SeoApplyEr
   if (m.includes('seo_shadow')) {
     return new SeoApplyError(409, 'SEO is in shadow mode: nothing is applied until a super admin switches it to live on SEO, Shadow.')
   }
+  if (m.includes('seo_away')) {
+    return new SeoApplyError(409, 'Away mode is on: Tier 1 changes are not applied until it ends. End away mode on the Approvals page to apply now.')
+  }
   if (m.includes('seo_expired')) {
     return new SeoApplyError(409, `This proposal expired on ${error.details ?? 'an earlier date'}. Ask Agent 2 to propose it again.`)
   }
@@ -62,6 +66,9 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
     const seed = data as SeedRow | null
     if (!seed) {throw new SeoApplyError(404, 'This seed no longer exists.')}
     if (seed.status !== 'proposed') {throw new SeoApplyError(409, `This seed is already ${seed.status}.`)}
+    // Away mode: a new seed waits (the item stays pending).
+    const awaySeed = await awayBlocks(supabase, 'seed')
+    if (awaySeed) {throw new SeoApplyError(409, awaySeed)}
     // Validation again right before it goes live (schema 8): a seed item
     // without provenance, or any other failed check, can't be approved.
     if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.seedSafety) {
@@ -107,6 +114,9 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
     if ((await loadSeoModeState(supabase, await seoSchemaVersion(supabase))).mode !== 'live') {
       throw new SeoApplyError(409, 'SEO is in shadow mode: nothing is applied until a super admin switches it to live on SEO, Shadow.')
     }
+    // Away mode: checked here and again in SQL (seo_away_active(), schema 11).
+    const awayTier1 = await awayBlocks(supabase, 'tier1')
+    if (awayTier1) {throw new SeoApplyError(409, awayTier1)}
     // The values come from the approval (an admin may have edited them),
     // checked again here, right before they go live.
     const check = checkTier1Values(String(prop.kind), item.payload.after ?? prop.after)

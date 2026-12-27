@@ -634,6 +634,7 @@ class Run {
       ...ga4Lines,
       '',
       `Findings: ${byType('striking')} striking distance, ${byType('low_ctr')} low CTR, ${byType('cannibal')} split queries, ${byType('decay')} decaying pages.`,
+      ...(this.ctx.mode === 'live' && this.ctx.away?.status === 'active' ? [`Away mode until ${this.ctx.away.end_at?.slice(0, 10) ?? 'its end date'}: proposals and briefs are saved on SEO, Shadow (${this.counts.shadow} this run); nothing is applied or published.`] : []),
       ...(this.ctx.mode === 'shadow' ? [`Shadow mode: proposals and briefs are saved on SEO, Shadow for scoring (${this.counts.shadow} this run); nothing reaches Approvals or the site.`] : []),
       `This run: ${this.counts.proposals} proposal(s) added, ${this.counts.refused} refused or dropped, ${this.counts.measured} change(s) measured.`,
       `Waiting in Approvals: ${this.ctx.pending.length + this.counts.proposals}.`,

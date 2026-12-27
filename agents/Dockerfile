@@ -16,6 +16,8 @@ COPY src/lib/seo/limits.ts src/lib/seo/values.ts src/lib/seo/measure.ts src/lib/
 COPY src/lib/costs/prices.ts src/lib/costs/budget.ts ./src/lib/costs/
 # Queue caps and stale-item rules (the briefing's queue lines, Agent 5's pause on creator-reply drafts).
 COPY src/lib/queue/rules.ts ./src/lib/queue/
+# Away mode rules (the briefing's away and return-triage lines).
+COPY src/lib/away/rules.ts ./src/lib/away/
 WORKDIR /app/agents
 # Default command (Agent 5). Each Railway service sets its own start command and cron.
 CMD ["npm", "run", "outreach"]

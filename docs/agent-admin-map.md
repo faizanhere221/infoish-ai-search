@@ -26,6 +26,7 @@ Phase 1 is reading only. The agent never sends email and never changes CRM data 
 | `database:read` | GET `/database/creators/C-0123` | A creator's Database entry and rates |
 | `approvals:write` | POST `/approvals` | Add an item to the queue |
 | `approvals:read` | GET `/approvals?status=edited\|rejected\|redo&since=` | The agent's own decided items (feedback, redo) |
+| `approvals:read` | GET `/away` | Away mode: `{status: off / scheduled / active / returned, away: {start_at, end_at, first_touch_days, note}, first_touch_allowed, pauses, continues, sql_guard, triage}`. While `active`, SEO proposals and briefs are saved as shadow items (the POST says `away: true`), and nothing is applied or published. |
 | `approvals:read` | GET `/approvals/queue` | Queue caps: `{counts: {actionable, creator_replies}, caps, paused: {drafts, creator_replies}}` (see "Queue caps") |
 | `approvals:read` | GET `/approvals/pending-drafts` | Outreach agent only (other keys 403). Creator replies waiting to be drafted, oldest first: `{ready, late_days, pending_drafts: [{id, lead_id, mailbox_id, folder, uidvalidity, uid, message_id, received_at, status, late}]}` |
 | `approvals:write` | POST `/approvals/pending-drafts`, PATCH `/approvals/pending-drafts` | Outreach agent only. POST `{run_id, items: [{lead_id, mailbox_id, folder, uidvalidity, uid, message_id, received_at}]}` (up to 50; a message already saved is left as it is); PATCH `{ids, status: drafted\|dropped, approval_id, note}` (waiting rows only). 409 `queue_migration_needed` before supabase/approval_queue_migration.sql |

@@ -1,6 +1,7 @@
 // The facts GET /api/admin/outreach/briefing returns (src/lib/outreach/briefing.ts,
 // BriefingFacts). Kept here because the runner can't import app code with @/ paths.
 import type { QueueSummary } from '../../src/lib/queue/rules.ts'
+import type { AwayBriefing } from '../../src/lib/away/rules.ts'
 
 export interface BriefingApproval {
   id: string
@@ -53,6 +54,8 @@ export interface BriefingFacts {
   }
   // Queue caps (src/lib/queue/rules.ts); absent from older servers.
   queue?: QueueSummary
+  // Away mode (src/lib/away/rules.ts); absent from older servers.
+  away?: AwayBriefing
   briefing_emails_today: number
   // Schema 17 (outreach_youtube_refresh_migration.sql + outreach_field_sources_migration.sql); absent before it.
   retention?: {

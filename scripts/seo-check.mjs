@@ -974,5 +974,98 @@ await check('queue: the migration, version and wiring', () => {
   assert.ok(readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/outreach/approvals/route.ts'), 'utf8').includes('generationAllowed('))
 })
 
+// ── Away mode (step 8, src/lib/away/rules.ts) ──
+const away = await import(tsUrl('src/lib/away/rules.ts'))
+const H = 3_600_000
+const awayAt = (startH, endH, base = new Date('2027-01-10T00:00:00Z')) => ({
+  start_at: new Date(base.getTime() + startH * H).toISOString(), end_at: new Date(base.getTime() + endH * H).toISOString(),
+  first_touch_days: 0, note: null, set_by: 'u', set_at: base.toISOString(),
+})
+
+await check('away: status off / scheduled / active / returned (3 days) / off, start inclusive, end exclusive', () => {
+  const base = new Date('2027-01-10T00:00:00Z')
+  const s = away.parseAway(awayAt(24, 72))
+  const at = (h) => away.awayStatus(s, new Date(base.getTime() + h * H))
+  assert.equal(away.awayStatus(null), 'off')
+  assert.equal(at(23), 'scheduled')
+  assert.equal(at(24), 'active')
+  assert.equal(at(71.9), 'active')
+  assert.equal(at(72), 'returned')
+  assert.equal(at(72 + 71), 'returned')
+  assert.equal(at(72 + 72), 'off')
+  assert.equal(away.isAway(s, new Date(base.getTime() + 30 * H)), true)
+})
+
+await check('away: parse refuses bad or reversed dates; first-touch days clamp to 0..3', () => {
+  assert.equal(away.parseAway(null), null)
+  assert.equal(away.parseAway({ start_at: 'x', end_at: 'y' }), null)
+  assert.equal(away.parseAway(awayAt(10, 5)), null, 'end before start')
+  assert.equal(away.parseAway({ ...awayAt(0, 5), first_touch_days: 9 }).first_touch_days, 0)
+  assert.equal(away.parseAway({ ...awayAt(0, 5), first_touch_days: 2 }).first_touch_days, 2)
+})
+
+await check('away: validate (start not in the past, end after start, at most 60 days, first touch 0..3, note 300)', () => {
+  const now = new Date('2027-01-10T00:00:00Z')
+  const iso = (h) => new Date(now.getTime() + h * H).toISOString()
+  assert.equal(away.validateAway({ start_at: iso(1), end_at: iso(48) }, now).ok, true)
+  assert.ok(away.validateAway({ start_at: iso(-2), end_at: iso(48) }, now).errors.start_at)
+  assert.equal(away.validateAway({ start_at: iso(-0.5), end_at: iso(48) }, now).ok, true, 'a few minutes of clock skew is fine')
+  assert.ok(away.validateAway({ start_at: iso(5), end_at: iso(4) }, now).errors.end_at)
+  assert.ok(away.validateAway({ start_at: iso(1), end_at: iso(1 + 61 * 24) }, now).errors.end_at)
+  assert.ok(away.validateAway({ start_at: iso(1), end_at: iso(5), first_touch_days: 4 }, now).errors.first_touch_days)
+  assert.ok(away.validateAway({ start_at: iso(1), end_at: iso(5), note: 'x'.repeat(301) }, now).errors.note)
+  assert.ok(away.validateAway({}, now).errors.start_at)
+})
+
+await check('away: first-touch sending runs only for the pre-enabled days, then pauses; normal outside away', () => {
+  const base = new Date('2027-01-10T00:00:00Z')
+  const s = away.parseAway({ ...awayAt(0, 24 * 7), first_touch_days: 3 })
+  assert.equal(away.firstTouchAllowed(s, new Date(base.getTime() + 2 * 24 * H)), true)
+  assert.equal(away.firstTouchAllowed(s, new Date(base.getTime() + 3 * 24 * H)), false)
+  assert.equal(away.firstTouchAllowed(away.parseAway(awayAt(0, 48)), new Date(base.getTime() + H)), false, '0 days: paused from the start')
+  assert.equal(away.firstTouchAllowed(s, new Date(base.getTime() + 8 * 24 * H)), true, 'after the end')
+})
+
+await check('away: briefing lines (paused list, then the return triage), no dashes or banned words', () => {
+  assert.deepEqual(away.awayLines(null), [])
+  assert.deepEqual(away.awayLines({ status: 'off', start_at: null, end_at: null }), [])
+  const act = away.awayLines({ status: 'active', start_at: '2027-01-10T00:00:00Z', end_at: '2027-01-12T07:00:00Z' })
+  assert.match(act[0], /^Away mode until 12 Jan 12:00 PKT. Paused: publishing blog drafts, applying Tier 1 SEO changes/)
+  assert.match(act[1], /opt-outs/)
+  const ret = away.awayLines({ status: 'returned', start_at: '2027-01-10T00:00:00Z', end_at: '2027-01-12T00:00:00Z',
+    triage: { pending: 30, added_while_away: 12, expired_while_away: 4, by_type: [{ type: 'status_change', count: 9 }], oldest_pending_at: '2027-01-01T00:00:00Z', shadow_while_away: 2 } })
+  assert.match(ret[0], /^Back from away mode/)
+  assert.ok(ret.some((l) => l.includes('30 approvals, 12 added while you were away; 4 expired')))
+  assert.ok(ret.some((l) => l.includes('status change 9')))
+  assert.ok(ret.some((l) => l.includes('2 SEO items were saved as shadow')))
+  const all = [...act, ...ret, ...away.AWAY_PAUSES, ...away.AWAY_CONTINUES].join(' ')
+  assert.ok(!/\u2014|\u2013/.test(all), 'no dashes')
+  assert.ok(!/\b(can|may|just|that|very|really|however|boost)\b/i.test(all), all)
+})
+
+await check('away: the migration (version 11, guard triggers, needs the queue migration first) and the wiring', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_away_mode_migration.sql'), 'utf8')
+  for (const s of ['SELECT 11', 'Run supabase/approval_queue_migration.sql first', 'FUNCTION seo_away_active()', "key = 'away_mode'",
+    'now() >= v_start AND now() < v_end', 'BEFORE INSERT ON seo_changes_log', 'BEFORE UPDATE ON blog_posts',
+    "NEW.status = 'published' AND OLD.status IS DISTINCT FROM 'published'", "RAISE EXCEPTION 'seo_away'"]) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  assert.ok(!/TO (anon|authenticated)/.test(sql))
+  assert.ok(sql.indexOf('closed_reason') < sql.indexOf('SELECT 11'), 'checks the queue migration before setting the version')
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
+  assert.ok(read('src/lib/seo/server.ts').includes('away: 11'))
+  assert.equal(away.AWAY_KEY, 'away_mode')
+  assert.ok(read('src/lib/agent-access.ts').includes('/away$'))
+  assert.ok(read('src/lib/seo/approvals.ts').includes("awayBlocks(supabase, 'tier1')"))
+  assert.ok(read('src/lib/seo/approvals.ts').includes("awayBlocks(supabase, 'seed')"))
+  assert.ok(read('src/app/api/admin/seo/drafts/[id]/publish/route.ts').includes("awayRefusal(supabase, 'publish')"))
+  for (const f of ['src/app/api/admin/seo/proposals/route.ts', 'src/app/api/admin/seo/briefs/route.ts']) {assert.ok(read(f).includes('loadAway(supabase)'), f)}
+  const route = read('src/app/api/admin/outreach/away/route.ts')
+  assert.ok(route.includes('caller.isAgent || !caller.isSuperAdmin'), 'only a super admin sets it')
+  assert.ok(route.includes('logAdminAction('))
+  assert.ok(read('agents/Dockerfile').includes('src/lib/away/rules.ts'))
+  assert.ok(read('agents/briefing/render.ts').includes('awayLines(f.away)'))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

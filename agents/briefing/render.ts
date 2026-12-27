@@ -2,6 +2,7 @@ import type { BriefingConfig } from '../lib/config.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 import { budgetLines, type LaneStatus } from '../../src/lib/costs/budget.ts'
 import { queueLines } from '../../src/lib/queue/rules.ts'
+import { awayLines } from '../../src/lib/away/rules.ts'
 
 // Pure rendering for Agent 7: every number, list and link comes from the
 // facts; the model adds only the headline and the notable-reply lines.
@@ -96,6 +97,9 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
 
   out.push(`Infoishai briefing, ${pktDate(f.date)}`)
   if (lines.headline) {out.push(lines.headline)}
+  // Away mode: what is paused, or the triage list after the return (src/lib/away/rules.ts).
+  const away = awayLines(f.away)
+  if (away.length) {out.push('', ...away)}
 
   // 1. Needs you now
   const a = f.approvals

@@ -7,6 +7,7 @@ import { requireSuperAdmin } from '@/lib/admin-auth'
 import { draftProblems } from '@/lib/seo/blocks'
 import { staticBlogSlugs } from '@/lib/seo/static-pages'
 import { getSeoCaller, NEEDS_SEO_MIGRATION, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { awayRefusal } from '@/lib/away/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -32,11 +33,19 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     if (staticBlogSlugs().includes(post.slug)) {return NextResponse.json({ error: `/blog/${post.slug} already exists as a page in code` }, { status: 409 })}
     const problems = draftProblems({ ...post, body: Array.isArray(post.body) ? post.body : [] })
     if (problems.length) {return NextResponse.json({ error: 'Fix these first', problems: problems.slice(0, 50) }, { status: 400 })}
+    // Away mode: nothing is published until it ends (checked again in SQL from schema 11).
+    if (post.status !== 'published') {
+      const away = await awayRefusal(supabase, 'publish')
+      if (away) {return away}
+    }
 
     const { data, error } = await supabase.rpc('seo_publish_post', { p_post_id: post.id, p_user: caller.userId })
     if (error) {
       if ((error.message ?? '').includes('seo_publish_limit')) {
         return NextResponse.json({ error: '3 posts went live in the last 7 days already. Publish this one later.', code: 'seo_publish_limit' }, { status: 409 })
+      }
+      if ((error.message ?? '').includes('seo_away')) {
+        return NextResponse.json({ error: 'Away mode is on: blog posts are not published until it ends.', code: 'away_mode' }, { status: 409 })
       }
       throw error
     }

@@ -86,12 +86,14 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     rules: [{ method: 'GET', path: new RegExp(`^${O}/mailboxes$`) }],
   },
   'approvals:read': {
-    label: "Read its own approval items (decisions, redo requests) and the queue caps",
+    label: "Read its own approval items (decisions, redo requests), the queue caps and away mode",
     rules: [
       { method: 'GET', path: new RegExp(`^${O}/approvals$`) },
       { method: 'GET', path: new RegExp(`^${O}/approvals/queue$`) },
       // Outreach agent only (the route checks the agent name).
       { method: 'GET', path: new RegExp(`^${O}/approvals/pending-drafts$`) },
+      // Away mode (src/lib/away): what pauses until Faizan is back.
+      { method: 'GET', path: new RegExp(`^${O}/away$`) },
     ],
   },
   'briefing:read': {

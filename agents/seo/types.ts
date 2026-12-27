@@ -24,6 +24,8 @@ export interface InventoryContextRow {
 export interface SeoContext {
   /** From schema 4 (seo_shadow_migration.sql); absent before it = live. */
   mode?: 'shadow' | 'live'
+  /** Away mode (src/lib/away): while active, live proposals and briefs are saved as shadow items. */
+  away?: { status: 'off' | 'scheduled' | 'active' | 'returned'; end_at: string | null } | null
   seed: { id: string; version: number; activated_at: string; stale: boolean } | null
   limits: {
     tier1_per_week: number
