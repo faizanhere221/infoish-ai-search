@@ -7,6 +7,7 @@ import { getSeoCaller, needsSeoFile, SEO_SCHEMA, seoForbidden, seoSchemaVersion,
 import { bulkKeepPaths, INVENTORY_INTENTS, INVENTORY_STATUSES, inventorySummary, isProfilePath, NEEDS_DECISION } from '@/lib/seo/inventory'
 import { INVENTORY_COLUMNS, loadInventory, loadInventoryRow, syncInventory } from '@/lib/seo/inventory-server'
 import { isOverridePath } from '@/lib/seo/values'
+import { missingSchemaBody } from '@/lib/seo/db-errors'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -27,6 +28,16 @@ export const fetchCache = 'force-no-store'
 //         approved needs target_path.
 
 const NEEDS = needsSeoFile('seo_url_inventory_migration.sql')
+// A table or column missing (a migration run before it was edited, or only
+// partly): 409 with the files to run, never a bare 500.
+const INVENTORY_FILES = ['seo_url_inventory_migration.sql', 'seo_url_inventory_decisions_migration.sql']
+
+function failed(err: unknown, route: string) {
+  captureError(err, { route })
+  const missing = missingSchemaBody(err, INVENTORY_FILES)
+  if (missing) {return NextResponse.json(missing, { status: 409 })}
+  return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+}
 
 const postSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('sync') }),
@@ -58,8 +69,7 @@ export async function GET(request: NextRequest) {
     const rows = await loadInventory(supabase)
     return NextResponse.json({ inventory: rows, summary: inventorySummary(rows) })
   } catch (err) {
-    captureError(err, { route: 'GET /api/admin/seo/inventory' })
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return failed(err, 'GET /api/admin/seo/inventory')
   }
 }
 
@@ -105,8 +115,7 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ message: `Added ${path}` }, { status: 201 })
   } catch (err) {
-    captureError(err, { route: 'POST /api/admin/seo/inventory' })
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return failed(err, 'POST /api/admin/seo/inventory')
   }
 }
 
@@ -163,7 +172,6 @@ export async function PATCH(request: NextRequest) {
     logAdminAction({ request, adminId: caller.userId, action: 'seo_inventory_classified', targetType: 'seo_url', targetId: path, reason: 'URL inventory review', before: row as unknown as Record<string, unknown>, after: data as unknown as Record<string, unknown> })
     return NextResponse.json({ message: `Saved ${path}`, row: data })
   } catch (err) {
-    captureError(err, { route: 'PATCH /api/admin/seo/inventory' })
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+    return failed(err, 'PATCH /api/admin/seo/inventory')
   }
 }

@@ -691,5 +691,36 @@ await check('tier1 safety: the migration replaces seo_apply_change with the new 
   assert.ok(server.includes('tier1Safety: 6'))
 })
 
+// ── Inventory on a database migrated before the decision columns ────────────
+const dbErrors = await import(tsUrl('src/lib/seo/db-errors.ts'))
+
+await check('db errors: a missing column or table answers 409 with the files to run, never a bare 500', () => {
+  const body = dbErrors.missingSchemaBody({ code: '42703', message: 'column seo_url_inventory.decision does not exist' }, ['a_migration.sql', 'b_migration.sql'])
+  assert.equal(body.code, 'seo_migration_needed')
+  assert.ok(body.error.includes('supabase/a_migration.sql, then supabase/b_migration.sql'))
+  assert.ok(!body.error.includes('decision'), 'never the database message')
+  for (const code of ['42P01', '42703', '42883', 'PGRST204', 'PGRST205']) {assert.equal(dbErrors.isMissingSchemaError({ code }), true, code)}
+  for (const e of [{ code: '23505' }, { code: '57014' }, new Error('x'), null, { code: 42703 }]) {assert.equal(dbErrors.missingSchemaBody(e, ['x']), null)}
+  const route = readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/seo/inventory/route.ts'), 'utf8')
+  assert.equal((route.match(/return failed\(err, '(GET|POST|PATCH) \/api\/admin\/seo\/inventory'\)/g) ?? []).length, 3)
+  assert.ok(route.includes("'seo_url_inventory_decisions_migration.sql'"))
+})
+
+await check('inventory: every column the app reads exists after the original table plus the decisions migration', () => {
+  const server = readFileSync(path.join(REPO_ROOT, 'src/lib/seo/inventory-server.ts'), 'utf8')
+  const cols = server.match(/INVENTORY_COLUMNS = '([^']+)'/)[1].split(',').map((c) => c.trim())
+  // The table as it first ran on production (before the in-place edit).
+  const created = ['path', 'source', 'title', 'canonical_path', 'indexable', 'intent', 'cluster', 'status', 'is_primary', 'competing_path',
+    'note', 'missing', 'first_seen_at', 'last_seen_at', 'last_reviewed_at', 'last_reviewed_by', 'updated_at']
+  const fix = readFileSync(path.join(REPO_ROOT, 'supabase/seo_url_inventory_decisions_migration.sql'), 'utf8')
+  const added = [...fix.matchAll(/ADD COLUMN IF NOT EXISTS (\w+)/g)].map((m) => m[1])
+  for (const c of cols) {assert.ok(created.includes(c) || added.includes(c), `${c} is created by no migration that ran`)}
+  for (const c of ['decision', 'target_path', 'decided_at', 'decided_by']) {assert.ok(added.includes(c), c)}
+  for (const s of ['seo_url_inventory_decision_check', 'seo_url_inventory_approved_target', 'seo_url_inventory_no_profiles', 'IF NOT EXISTS (SELECT 1 FROM pg_constraint']) {
+    assert.ok(fix.includes(s), `missing ${s}`)
+  }
+  assert.ok(!/seo_schema_version/.test(fix.replace(/^--.*$/gm, '')), 'the fix leaves the schema version alone')
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)
