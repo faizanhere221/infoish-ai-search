@@ -67,7 +67,7 @@ export async function POST(request: NextRequest) {
     const result = await proposeSeed(supabase, {
       content: parsed.data.content, note: parsed.data.note ?? null, createdBy: caller.userId, source: 'paste',
     })
-    if (!result.ok) {return NextResponse.json({ error: result.error, warnings: result.warnings }, { status: result.status })}
+    if (!result.ok) {return NextResponse.json({ error: result.error, errors: result.errors, warnings: result.warnings }, { status: result.status })}
     const { seed, approvalId } = result
 
     logAdminAction({

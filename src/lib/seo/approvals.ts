@@ -4,6 +4,7 @@ import { captureError } from '@/lib/error-tracking'
 import { checkTier1Values } from '@/lib/seo/values'
 import { activateSeed, SEO_SCHEMA, seoSchemaVersion, type SeedRow } from '@/lib/seo/server'
 import { buildRollbackPlan } from '@/lib/seo/verify'
+import { SEED_FORMAT, validateSeed } from '@/lib/seo/seed-validate'
 import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { PAGE_COOLDOWN_DAYS, TIER1_PER_WEEK } from '@/lib/seo/limits'
@@ -61,6 +62,16 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
     const seed = data as SeedRow | null
     if (!seed) {throw new SeoApplyError(404, 'This seed no longer exists.')}
     if (seed.status !== 'proposed') {throw new SeoApplyError(409, `This seed is already ${seed.status}.`)}
+    // Validation again right before it goes live (schema 8): a seed item
+    // without provenance, or any other failed check, can't be approved.
+    if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.seedSafety) {
+      const row = seed as SeedRow & { schema_version?: number | null }
+      if (row.schema_version !== SEED_FORMAT) {
+        throw new SeoApplyError(409, `This seed was saved before the seed checks. Propose it again in format ${SEED_FORMAT} (docs/seo-seed-format.md).`)
+      }
+      const v = validateSeed(seed.content)
+      if (!v.ok) {throw new SeoApplyError(409, `The seed no longer passes validation: ${v.errors.slice(0, 5).join('; ')}`)}
+    }
     const { result, warnings } = await activateSeed(supabase, seed, adminId)
     return { ...result, warnings }
   }

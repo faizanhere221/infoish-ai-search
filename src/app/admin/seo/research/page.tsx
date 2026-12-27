@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ClipboardPaste, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ClipboardPaste, RefreshCw, Undo2 } from 'lucide-react'
+import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { Card, buttonClass, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
 import { daysBetween, SEED_STALE_DAYS } from '@/lib/seo/limits'
@@ -44,7 +45,8 @@ export default function SeoResearchPage() {
   const [content, setContent] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; errors?: string[]; warnings?: string[] } | null>(null)
+  const [reactivate, setReactivate] = useState<SeedListItem | null>(null)
   const [showActive, setShowActive] = useState(false)
 
   const load = useCallback(async () => {
@@ -69,15 +71,27 @@ export default function SeoResearchPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content, note: note.trim() || null }),
     })
-    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string; fields?: Record<string, string[]> }
+    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string; errors?: string[]; warnings?: string[]; fields?: Record<string, string[]> }
     setBusy(false)
     if (!res.ok) {
-      setMessage({ kind: 'error', text: body.fields?.content?.[0] ?? body.error ?? 'Could not save the seed' })
+      setMessage({ kind: 'error', text: body.fields?.content?.[0] ?? body.error ?? 'Could not save the seed', errors: body.errors, warnings: body.warnings })
       return
     }
-    setMessage({ kind: 'ok', text: body.message ?? 'Saved' })
+    setMessage({ kind: 'ok', text: body.message ?? 'Saved', warnings: body.warnings })
     setContent('')
     setNote('')
+    void load()
+  }
+
+  const doReactivate = async (reason: string) => {
+    if (!reactivate) {return}
+    const res = await fetch(`/api/admin/seo/seeds/${encodeURIComponent(reactivate.id)}/reactivate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    if (!res.ok) {throw new Error(body.error ?? 'Could not make it active')}
+    setMessage({ kind: 'ok', text: body.message ?? 'Done' })
+    setReactivate(null)
     void load()
   }
 
@@ -126,7 +140,7 @@ export default function SeoResearchPage() {
             <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={16} placeholder="# SEO agent seed (Agent 2) ..." className={`${inputClass} font-mono text-xs`} />
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional): what changed in this research" className={inputClass} maxLength={500} />
             <div className="flex items-center justify-between gap-3">
-              <p className="text-xs text-slate-500">Saving sends it to Approvals with a diff. Nothing changes until you approve it there.</p>
+              <p className="text-xs text-slate-500">Seed format 2 (docs/seo-seed-format.md): every cluster with its intent, page type and sources. The checks run before it goes to Approvals with a diff; nothing changes until you approve it there.</p>
               <button onClick={() => void submit()} disabled={busy || content.trim().length < 200} className={buttonClass}>
                 <ClipboardPaste className="h-4 w-4" /> Send to Approvals
               </button>
@@ -137,6 +151,12 @@ export default function SeoResearchPage() {
                 {message.kind === 'ok' && <> · <Link href="/admin/outreach/approvals" className="underline">Open Approvals</Link></>}
               </p>
             )}
+            {message?.errors && message.errors.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-5 text-xs text-red-300">{message.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+            )}
+            {message?.warnings && message.warnings.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-5 text-xs text-amber-300">{message.warnings.map((e, i) => <li key={i}>{e}</li>)}</ul>
+            )}
           </div>
         </Card>
       )}
@@ -145,7 +165,7 @@ export default function SeoResearchPage() {
         <Card title="History">
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-500">
-              <tr><th className="py-1">Version</th><th className="py-1">Status</th><th className="py-1">Saved</th><th className="py-1">Active since</th><th className="py-1">Note</th></tr>
+              <tr><th className="py-1">Version</th><th className="py-1">Status</th><th className="py-1">Saved</th><th className="py-1">Active since</th><th className="py-1">Note</th><th className="py-1" /></tr>
             </thead>
             <tbody className="text-slate-300">
               {data.seeds.map((s) => (
@@ -155,11 +175,26 @@ export default function SeoResearchPage() {
                   <td className="py-2">{new Date(s.created_at).toLocaleDateString()}</td>
                   <td className="py-2">{s.activated_at ? new Date(s.activated_at).toLocaleDateString() : ''}</td>
                   <td className="py-2 text-slate-400">{s.note}</td>
+                  <td className="py-2 text-right">
+                    {s.status === 'superseded' && s.activated_at && (
+                      <button onClick={() => setReactivate(s)} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Make active again</button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </Card>
+      )}
+
+      {reactivate && (
+        <ReasonDialog
+          title={`Make seed version ${reactivate.version} active again?`}
+          description="Agent 2 reads this version from its next run, and its competitors and keywords are synced again. The current version becomes superseded."
+          confirmLabel="Make active"
+          onConfirm={doReactivate}
+          onClose={() => setReactivate(null)}
+        />
       )}
     </div>
   )

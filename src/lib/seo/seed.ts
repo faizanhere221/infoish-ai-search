@@ -9,6 +9,9 @@
 //                           "- kw one / kw two / kw three -> target" bullets.
 //                           An optional "(priority N)" at the end of a bullet
 //                           sets the priority (1 = highest, default 3).
+//                           Format 2 (docs/seo-seed-format.md) adds
+//                           "[intent: X; page: Y; sources: S1, S2]" after
+//                           the target; checked by seed-validate.ts.
 // Everything else in the seed is read by the agent as text.
 
 export interface SeedCompetitor {
@@ -27,9 +30,27 @@ export interface SeedKeyword {
   priority: number
 }
 
+/** One cluster bullet, as written. */
+export interface SeedCluster {
+  name: string
+  audience: 'brand' | 'creator'
+  keywords: string[]
+  priority: number
+  /** Format 2 annotations; null when the bullet has none. */
+  intent: string | null
+  page: string | null
+  sources: string[]
+  /** The raw annotation, for the validator (unknown keys are refused). */
+  annotation: string | null
+  line: number
+}
+
 export interface ParsedSeed {
   competitors: SeedCompetitor[]
   keywords: SeedKeyword[]
+  clusters: SeedCluster[]
+  /** Keywords written in more than one bullet (the later ones are dropped). */
+  repeated: string[]
   warnings: string[]
 }
 
@@ -63,22 +84,25 @@ export function cleanDomain(s: string): string | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) ? d : null
 }
 
-function sections(md: string): Map<string, string[]> {
-  const out = new Map<string, string[]>()
+interface Line { text: string; n: number }
+
+export function seedSections(md: string): Map<string, Line[]> {
+  const out = new Map<string, Line[]>()
   let current = ''
-  for (const line of md.replace(/\r\n/g, '\n').split('\n')) {
+  md.replace(/\r\n/g, '\n').split('\n').forEach((line, i) => {
     const h = /^##\s+(.+?)\s*$/.exec(line)
     if (h) {
       current = h[1].toLowerCase()
       out.set(current, [])
-      continue
+      return
     }
-    out.get(current)?.push(line)
-  }
+    if (!out.has(current)) {out.set(current, [])}
+    out.get(current)?.push({ text: line, n: i + 1 })
+  })
   return out
 }
 
-function findSection(all: Map<string, string[]>, word: string): string[] {
+function findSection(all: Map<string, Line[]>, word: string): Line[] {
   for (const [title, lines] of Array.from(all.entries())) {
     if (title.startsWith(word)) {return lines}
   }
@@ -87,12 +111,12 @@ function findSection(all: Map<string, string[]>, word: string): string[] {
 
 export function parseSeed(md: string): ParsedSeed {
   const warnings: string[] = []
-  const all = sections(md)
+  const all = seedSections(md)
 
   // Competitors: table rows after the header and separator rows.
   const competitors: SeedCompetitor[] = []
   const seenDomains = new Set<string>()
-  for (const line of findSection(all, 'competitors')) {
+  for (const { text: line } of findSection(all, 'competitors')) {
     if (!line.trim().startsWith('|')) {continue}
     const cells = line.split('|').slice(1, -1).map((c) => c.trim())
     if (cells.length < 2 || /^-+$/.test(cells[0].replace(/:/g, '')) || /^competitor$/i.test(cells[0])) {continue}
@@ -109,9 +133,13 @@ export function parseSeed(md: string): ParsedSeed {
 
   // Keywords: bullets under "Brand side:" / "Creator side:".
   const keywords: SeedKeyword[] = []
+  const clusters: SeedCluster[] = []
+  const repeated: string[] = []
   const seenKw = new Set<string>()
+  // A keyword in two clusters, on either side, is one intent split in two.
+  const seenAny = new Set<string>()
   let audience: 'brand' | 'creator' | null = null
-  for (const line of findSection(all, 'keyword')) {
+  for (const { text: line, n } of findSection(all, 'keyword')) {
     if (/^\s*brand side\s*:/i.test(line)) {audience = 'brand'; continue}
     if (/^\s*creator side\s*:/i.test(line)) {audience = 'creator'; continue}
     const bullet = /^\s*[-*]\s+(.+)$/.exec(line)
@@ -123,23 +151,57 @@ export function parseSeed(md: string): ParsedSeed {
       priority = Number(p[1])
       text = text.slice(0, p.index).trim()
     }
+    // Format 2: "[intent: X; page: Y; sources: S1, S2]" at the end.
+    let annotation: string | null = null
+    const a = /\[([^\]]*)\]\s*$/.exec(text)
+    if (a) {
+      annotation = a[1].trim()
+      text = text.slice(0, a.index).trim()
+    }
+    const ann = parseAnnotation(annotation)
     const [left, ...right] = text.split(/\s*->\s*/)
     const phrases = left.split(/\s+\/\s+/).map((s) => s.trim()).filter(Boolean)
     if (phrases.length === 0) {continue}
     const cluster = (right.join(' -> ').trim() || phrases[0]).slice(0, 500)
+    const clusterKeywords: string[] = []
     for (const phrase of phrases) {
       const keyword = phrase.replace(/^["“]|["”]$/g, '').slice(0, 500)
       const norm = normalizeKeyword(keyword)
       const country = keywordCountry(keyword)
       const key = `${norm}|${audience}|${country ?? ''}`
-      if (!norm || seenKw.has(key)) {continue}
+      if (!norm) {continue}
+      clusterKeywords.push(keyword)
+      const anyKey = `${norm}|${country ?? ''}`
+      if (seenAny.has(anyKey)) {repeated.push(keyword)}
+      seenAny.add(anyKey)
+      if (seenKw.has(key)) {continue}
       seenKw.add(key)
       keywords.push({ keyword, keyword_norm: norm, cluster, audience, country, priority })
     }
+    clusters.push({ name: cluster, audience, keywords: clusterKeywords, priority, intent: ann.intent, page: ann.page, sources: ann.sources, annotation, line: n })
   }
   if (keywords.length === 0) {warnings.push('No keywords found under "Brand side:" / "Creator side:".')}
 
-  return { competitors, keywords, warnings }
+  return { competitors, keywords, clusters, repeated, warnings }
+}
+
+/** "intent: commercial; page: landing; sources: S1, S2" → its parts (unknown keys kept in `other` by the validator). */
+export function parseAnnotation(s: string | null): { intent: string | null; page: string | null; sources: string[]; keys: string[] } {
+  const out = { intent: null as string | null, page: null as string | null, sources: [] as string[], keys: [] as string[] }
+  if (!s) {return out}
+  for (const part of s.split(';')) {
+    const m = /^\s*([a-z_ ]+?)\s*:\s*(.*?)\s*$/i.exec(part)
+    if (!m) {
+      if (part.trim()) {out.keys.push(part.trim())}
+      continue
+    }
+    const key = m[1].toLowerCase()
+    out.keys.push(key)
+    if (key === 'intent') {out.intent = m[2].toLowerCase()}
+    else if (key === 'page') {out.page = m[2].toLowerCase()}
+    else if (key === 'sources') {out.sources = m[2].split(/\s*,\s*/).map((x) => x.toUpperCase()).filter(Boolean)}
+  }
+  return out
 }
 
 // ─── Line diff for the rule_change card ──────────────────────────────────────

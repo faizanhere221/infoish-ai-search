@@ -22,6 +22,7 @@ import { Google } from './google.ts'
 import { googleCredsFromEnv } from './google-auth.ts'
 import { SeoModel, type BatchRequest } from './model.ts'
 import { runTechnicalCheck, type TechResult } from './technical.ts'
+import { externalBlock, stripInstructions } from '../../src/lib/seo/untrusted.ts'
 import {
   DAY, budgetGate, contentLikeUrl, coveredClusters, daysToPull, detectCandidates, isoDay, isoWeek, pickMode, tier1BlockedPaths, tier1KindsFor, urlForPath,
   webSearchesLeft, type Candidate, type GscRow, type Mode,
@@ -667,7 +668,7 @@ class Run {
     if (toClassify.length && this.canSpend()) {
       const rel = await (this.model as SeoModel).run('classify', relevanceSchema, [
         `New pages on competitors' sites since the last check. Mark a page relevant only when it targets one of our clusters (${clusters}) or a brand / creator search we should answer.`,
-        JSON.stringify(toClassify.map((p) => ({ url: p.url, title: p.title, competitor: p.competitor.name }))),
+        externalBlock('competitor sitemaps', toClassify.map((p) => ({ url: p.url, title: p.title, competitor: p.competitor.name }))),
       ].join('\n'))
       relevantPages = rel.pages.filter((p) => p.relevant && toClassify.some((t) => t.url === p.url))
       this.log(`Relevant: ${relevantPages.length}; web searches left this run: ${searchLeft}`)
@@ -677,7 +678,8 @@ class Run {
         const page = toClassify.find((t) => t.url === p.url)
         if (!page) {continue}
         await this.seo.ingestCompetitor({ competitor_id: page.competitor.id, flag: [p.url] })
-        const summary = await model.searchPage(p.url, page.competitor.domain, clusters)
+        // A web search summary is external text: cleaned before it is stored or reused.
+        const summary = stripInstructions(await model.searchPage(p.url, page.competitor.domain, clusters))
         checks.push({ url: p.url, domain: page.competitor.domain, summary })
         await this.seo.ingestCompetitor({ competitor_id: page.competitor.id, checks: [{ url: p.url, summary }] })
       }
@@ -715,9 +717,9 @@ class Run {
       `First-party facts you may put in a brief: public creator profiles ${this.ctx.creators.public}, verified ${this.ctx.creators.verified} (Infoishai, today); signups this week ${JSON.stringify(this.ctx.signups.this_week)} (Infoishai users table). No other numbers.`,
       '',
       `Seed keywords where we rank past 20 or not at all:\n${JSON.stringify(gaps)}`,
-      `Competitor pages checked this run:\n${JSON.stringify(checks)}`,
-      `Other relevant new competitor pages:\n${JSON.stringify(relevantPages.filter((p) => !checks.some((c) => c.url === p.url)).slice(0, 30))}`,
-      `AI / tech trends now (Google Trending Now):\n${JSON.stringify(trends.slice(0, 30))}`,
+      `Competitor pages checked this run:\n${externalBlock('web search summaries', checks)}`,
+      `Other relevant new competitor pages:\n${externalBlock('competitor sitemaps', relevantPages.filter((p) => !checks.some((c) => c.url === p.url)).slice(0, 30))}`,
+      `AI / tech trends now (Google Trending Now):\n${externalBlock('google trending now', trends.slice(0, 30))}`,
       `Verified creators:\n${JSON.stringify(verified)}`,
       `Our pages:\n${JSON.stringify(this.ctx.pages.map((p) => p.path))}`,
       `Clusters our kept pages already cover (no new brief for these: a Tier 2 refresh of that page instead):\n${JSON.stringify(coveredClusters(this.ctx.inventory ?? []))}`,
