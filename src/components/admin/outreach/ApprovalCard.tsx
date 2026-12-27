@@ -271,7 +271,15 @@ export function ApprovalCard({ item, onDecide }: {
           {item.apply_error && (
             <p className="mt-1 flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" /> Not applied: {item.apply_error}</p>
           )}
-          {!pending && (
+          {pending && (item.deferred_count ?? 0) > 0 && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> Draft is 3+ days old: check it still fits.</p>
+          )}
+          {!pending && item.closed_reason && (
+            <p className="mt-1 text-xs text-slate-500">
+              Closed automatically{item.decided_at ? ` · ${new Date(item.decided_at).toLocaleString()}` : ''}{item.decision_note ? ` · ${item.decision_note}` : ''}
+            </p>
+          )}
+          {!pending && !item.closed_reason && (
             <p className="mt-1 text-xs text-slate-500">
               {item.status} by {item.decided_by_name ?? 'an admin'}{item.decided_at ? ` · ${new Date(item.decided_at).toLocaleString()}` : ''}
               {item.applied_at ? ' · applied' : ''}{item.decision_note ? ` · "${item.decision_note}"` : ''}

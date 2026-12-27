@@ -244,6 +244,11 @@ export class AdminApi {
     return this.call<unknown>('PATCH', `/agent-runs/${encodeURIComponent(id)}`, body)
   }
 
+  // Queue caps (scope approvals:read): pending counts and what is paused.
+  queueStatus() {
+    return this.call<{ counts: { actionable: number; creator_replies: number }; paused: { drafts: boolean; creator_replies: boolean } }>('GET', '/approvals/queue')
+  }
+
   addApproval(item: ApprovalInput) {
     return this.call<{ message: string; duplicate?: boolean; approval?: { id: string; status?: string } }>('POST', '/approvals', item)
   }

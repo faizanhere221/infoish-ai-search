@@ -7,6 +7,7 @@ import { dailySummaryTemplate } from '@/lib/email/templates/dailySummary'
 import { signUnsubscribeToken } from '@/lib/email/unsubscribeToken'
 import { processPendingFounderEmails } from '@/lib/founder-emails'
 import { legacyRetentionDryRun, retentionSummary, runRetentionJob } from '@/lib/outreach/retention'
+import { runQueueExpiry } from '@/lib/queue/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -158,7 +159,18 @@ export async function GET(request: NextRequest) {
       captureError(retention.error, { route: 'GET /api/cron/daily-summary', step: 'outreach_retention' })
     }
 
-    return NextResponse.json({ usersConsidered: userIdsToProcess.length, summariesSent: sent, founderEmails, outreachNoReply, outreachRetention })
+    // Approval queue expiry (v4.1 section 3): Tier 1 proposals past 14 days,
+    // briefs past 21 days, creator replies deferred at 72 hours then closed
+    // when low value. Nothing is sent or published. A failure is reported
+    // but doesn't fail the summary run.
+    let queueExpiry: unknown = null
+    try {
+      queueExpiry = await runQueueExpiry(supabase)
+    } catch (err) {
+      captureError(err, { route: 'GET /api/cron/daily-summary', step: 'queue_expiry' })
+    }
+
+    return NextResponse.json({ usersConsidered: userIdsToProcess.length, summariesSent: sent, founderEmails, outreachNoReply, outreachRetention, queueExpiry })
   } catch (error) {
     captureError(error, { route: 'GET /api/cron/daily-summary' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

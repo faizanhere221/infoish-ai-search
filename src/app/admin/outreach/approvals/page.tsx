@@ -5,6 +5,7 @@ import { AlertTriangle, RefreshCw } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { APPROVAL_STATUSES, APPROVAL_TYPE_LABELS, APPROVAL_TYPES, type ApprovalDecision } from '@/lib/outreach/approvals'
 import type { MonthCost } from '@/lib/outreach/agent-runs'
+import type { QueueSummary } from '@/lib/queue/rules'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ApprovalCard, type ApprovalItem } from '@/components/admin/outreach/ApprovalCard'
 import { Card, ghostButtonClass, ProgressBar, selectClass } from '@/components/admin/outreach/ui'
@@ -16,6 +17,12 @@ interface ListResponse {
   pending?: { opt_out: number; urgent: number; normal: number }
   agents?: string[]
   cost?: MonthCost
+  queue?: QueueSummary | null
+}
+
+const QUEUE_LABELS: Record<keyof QueueSummary['pending'], string> = {
+  actionable: 'Approvals', creator_replies: 'Creator replies', seo_tier1: 'SEO Tier 1', seo_briefs: 'SEO briefs',
+  blog_drafts: 'Blog drafts', seed_pending: 'Seed versions',
 }
 
 const PAGE = 50
@@ -99,6 +106,7 @@ export default function ApprovalsPage() {
 
   const pending = data?.pending
   const cost = data?.cost
+  const queue = data?.queue
   const costState = !cost ? 'ok' : cost.pct >= 90 ? 'bad' : cost.pct >= 70 ? 'warn' : 'ok'
 
   return (
@@ -149,6 +157,23 @@ export default function ApprovalsPage() {
                 </li>
               ))}
             </ul>
+          )}
+        </Card>
+      )}
+
+      {queue && (
+        <Card title="Queue caps">
+          <ul className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-400">
+            {(Object.keys(QUEUE_LABELS) as (keyof QueueSummary['pending'])[]).map((k) => (
+              <li key={k} className={queue.pending[k] >= queue.caps[k] ? 'text-amber-300' : ''}>
+                {QUEUE_LABELS[k]} {queue.pending[k]} of {queue.caps[k]}{queue.pending[k] >= queue.caps[k] ? ' · full, new ones pause' : ''}
+              </li>
+            ))}
+          </ul>
+          {(queue.last_24h.expired + queue.last_24h.deferred + queue.last_24h.stale_low_value + queue.last_24h.superseded) > 0 && (
+            <p className="mt-2 text-xs text-slate-500">
+              Last 24 hours: {queue.last_24h.expired} expired, {queue.last_24h.deferred} deferred, {queue.last_24h.stale_low_value} closed as stale, {queue.last_24h.superseded} superseded.
+            </p>
           )}
         </Card>
       )}

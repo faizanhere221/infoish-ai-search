@@ -7,6 +7,7 @@ import { staticBlogSlugs } from '@/lib/seo/static-pages'
 import { isInternalPath, textProblems } from '@/lib/seo/values'
 import { getSeoCaller, isSeoAgent, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, WRITABLE_BRIEF_STATUSES, seoAgentOnly, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 import { BRIEF_EXPIRY_DAYS, expiresAt } from '@/lib/seo/shadow'
+import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { normalizeKeyword } from '@/lib/seo/seed'
 import { briefCoveredBy } from '@/lib/seo/inventory'
@@ -117,21 +118,28 @@ export async function POST(request: NextRequest) {
     const shadow = hasShadow && (await loadSeoModeState(supabase, version)).mode === 'shadow'
     let openQ = supabase.from('seo_briefs').select('id, status, approval_id').eq('slug', b.slug).neq('status', 'rejected')
     let weekQ = supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).gte('created_at', new Date(Date.now() - 7 * DAY).toISOString()).neq('status', 'rejected')
+    let pendingQ = supabase.from('seo_briefs').select('id', { count: 'exact', head: true }).eq('status', 'proposed')
     if (hasShadow) {
       openQ = openQ.eq('shadow', shadow)
       weekQ = weekQ.eq('shadow', shadow)
+      pendingQ = pendingQ.eq('shadow', shadow)
     }
 
-    const [post, open, week] = await Promise.all([
+    const [post, open, week, pending] = await Promise.all([
       supabase.from('blog_posts').select('id').eq('slug', b.slug).maybeSingle(),
       openQ.limit(1).maybeSingle(),
       weekQ,
+      pendingQ,
     ])
-    for (const r of [post, open, week]) {if (r.error) {throw r.error}}
+    for (const r of [post, open, week, pending]) {if (r.error) {throw r.error}}
     if (open.data) {return NextResponse.json({ message: 'Already proposed', brief: open.data, duplicate: true })}
     if (post.data) {return NextResponse.json({ error: `/blog/${b.slug} already exists` }, { status: 409 })}
     if ((week.count ?? 0) >= BRIEFS_PER_RUN) {
       return NextResponse.json({ error: `${BRIEFS_PER_RUN} briefs in the last 7 days already`, code: 'seo_brief_limit' }, { status: 409 })
+    }
+    // Queue cap (v4.1 section 3): 3 briefs waiting for a decision at most.
+    if ((pending.count ?? 0) >= QUEUE_CAPS.seo_briefs) {
+      return NextResponse.json({ error: `${QUEUE_CAPS.seo_briefs} briefs are waiting for a decision already: no new ones until some are decided or expire`, code: 'queue_full' }, { status: 409 })
     }
     // Cannibalisation (schema 7, v4.1 section 6): no new post for a cluster a
     // kept page already covers. The cluster comes from the seed keyword.

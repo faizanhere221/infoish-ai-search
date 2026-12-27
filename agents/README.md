@@ -34,6 +34,10 @@ Options: `--mailbox <address>` (one mailbox), `--limit <n>` (messages), `--start
 
 Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`). The system prompt, playbook and admin map are cached. Token use and the estimated cost go in `agent_runs.counts` / `cost_usd`; the Approvals page shows month to date against `budget.monthly_usd` ($50). At 90% the agent skips non-urgent work; reading, brand alerts and opt-outs never pause.
 
+### Queue caps
+
+At the start of a run the agent reads `GET /approvals/queue`. With 15 creator replies or 25 approvals waiting it drafts no creator replies (`counts.queue_paused_drafts`), and a 409 `queue_full` from the approvals POST is counted (`counts.approvals_queue_full`), not an error. Status changes, Database updates, opt-outs and brand replies always go in. Rules: src/lib/queue/rules.ts (copied into the image).
+
 ### Railway
 
 Three services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure,technical}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:

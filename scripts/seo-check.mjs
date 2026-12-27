@@ -842,5 +842,80 @@ await check('cost ledger: the migration mirrors the caps, the lanes and the rule
   assert.ok(docker.includes('src/lib/costs/prices.ts') && docker.includes('src/lib/costs/budget.ts'))
 })
 
+const queue = await import(tsUrl('src/lib/queue/rules.ts'))
+const qItem = (o = {}) => ({ type: 'reply', agent: 'outreach', priority: 'normal', lead_type: 'creator', payload: {}, context: { category: 'other', sender_kind: 'creator' }, ...o })
+
+await check('queue: each item gets the right kind, protected ones never capped', () => {
+  assert.equal(queue.queueKind(qItem()), 'creator_reply')
+  assert.equal(queue.queueKind(qItem({ type: 'question' })), 'creator_reply')
+  assert.equal(queue.queueKind(qItem({ lead_type: 'brand' })), 'brand_reply')
+  assert.equal(queue.queueKind(qItem({ lead_type: null, context: { sender_kind: 'agency_or_manager' } })), 'brand_reply')
+  assert.equal(queue.queueKind(qItem({ type: 'status_change' })), 'crm_change')
+  assert.equal(queue.queueKind(qItem({ type: 'opt_out', priority: 'opt_out' })), 'opt_out')
+  assert.equal(queue.queueKind(qItem({ type: 'seo_proposal', agent: 'seo', payload: { tier: 1 } })), 'seo_tier1')
+  assert.equal(queue.queueKind(qItem({ type: 'seo_proposal', agent: 'seo', payload: { tier: 2 } })), 'other')
+  assert.equal(queue.queueKind(qItem({ type: 'brief', agent: 'seo' })), 'seo_brief')
+  assert.equal(queue.queueKind(qItem({ type: 'rule_change', agent: 'seo_research', payload: { seed_id: 's1' } })), 'seed')
+  assert.equal(queue.queueKind(qItem({ type: 'report', agent: 'seo' })), 'report')
+})
+
+await check('queue: caps at 25 approvals and 15 creator replies; opt-outs, brand replies, urgent and CRM changes pass', () => {
+  const full = { actionable: 25, creator_replies: 0 }
+  const r = queue.generationAllowed(qItem(), full)
+  assert.equal(r.ok, false); assert.equal(r.code, 'queue_full')
+  for (const p of [qItem({ type: 'opt_out', priority: 'opt_out' }), qItem({ lead_type: 'brand' }), qItem({ priority: 'urgent' }), qItem({ type: 'status_change' }), qItem({ type: 'report', agent: 'seo' })]) {
+    assert.equal(queue.generationAllowed(p, { actionable: 99, creator_replies: 99 }).ok, true, p.type)
+  }
+  assert.equal(queue.generationAllowed(qItem(), { actionable: 24, creator_replies: 15 }).ok, false)
+  assert.equal(queue.generationAllowed(qItem(), { actionable: 24, creator_replies: 14 }).ok, true)
+  assert.equal(queue.generationAllowed(qItem({ type: 'seo_proposal', agent: 'seo', payload: { tier: 1 } }), { actionable: 24, creator_replies: 15 }).ok, true)
+  assert.deepEqual({ ...queue.QUEUE_CAPS }, { actionable: 25, creator_replies: 15, seo_tier1: 5, seo_briefs: 3, blog_drafts: 2, seed_pending: 1 })
+})
+
+await check('queue: creator reply deferred at 72 h, low value closed 72 h later, revenue never closed', () => {
+  const t0 = '2026-12-01T00:00:00Z'
+  const h = (n) => new Date(Date.parse(t0) + n * 3_600_000)
+  const aging = (o = {}) => ({ ...qItem(o), status: 'pending', created_at: t0, deferred_count: 0, deferred_at: null, ...o })
+  assert.equal(queue.creatorReplyAction(aging(), h(71)), 'none')
+  assert.equal(queue.creatorReplyAction(aging(), h(72)), 'defer')
+  const deferred = aging({ deferred_count: 1, deferred_at: h(72).toISOString() })
+  assert.equal(queue.creatorReplyAction(deferred, h(143)), 'none')
+  assert.equal(queue.creatorReplyAction(deferred, h(144)), 'close_stale')
+  for (const category of ['rates_shared', 'negotiation', 'partner_manager', 'inbound_new']) {
+    assert.equal(queue.creatorReplyAction({ ...deferred, context: { category } }, h(500)), 'none', category)
+  }
+  assert.equal(queue.creatorReplyAction({ ...deferred, context: { category: 'other', deadline: '2027-01-05' } }, h(500)), 'none')
+  assert.equal(queue.creatorReplyAction({ ...deferred, lead_type: 'brand' }, h(500)), 'none')
+  assert.equal(queue.creatorReplyAction({ ...deferred, priority: 'urgent' }, h(500)), 'none')
+  assert.equal(queue.creatorReplyAction({ ...deferred, status: 'approved' }, h(500)), 'none')
+})
+
+await check('queue: briefing lines name full queues and what closed', () => {
+  const s = { pending: { actionable: 25, creator_replies: 3, seo_tier1: 5, seo_briefs: 0, blog_drafts: 0, seed_pending: 0 }, caps: queue.QUEUE_CAPS, last_24h: { expired: 2, deferred: 1, stale_low_value: 0, superseded: 0 } }
+  const lines = queue.queueLines(s)
+  assert.ok(lines.some((l) => l.startsWith('Queue full: Approvals 25 of 25')))
+  assert.ok(lines.some((l) => l.startsWith('Queue full: SEO Tier 1 proposals 5 of 5')))
+  assert.ok(lines.some((l) => l.includes('2 expired, 1 deferred')))
+  assert.deepEqual(queue.queueLines({ ...s, pending: { ...s.pending, actionable: 0, seo_tier1: 0 }, last_24h: { expired: 0, deferred: 0, stale_low_value: 0, superseded: 0 } }), [])
+  for (const l of lines) {assert.ok(!/[\u2013\u2014]/.test(l), 'no dashes')}
+})
+
+await check('queue: the migration, version and wiring', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/approval_queue_migration.sql'), 'utf8')
+  for (const s of ['SELECT 10', 'ADD COLUMN IF NOT EXISTS deferred_count', 'ADD COLUMN IF NOT EXISTS deferred_at', 'ADD COLUMN IF NOT EXISTS closed_reason',
+    "closed_reason IN ('expired', 'stale_low_value', 'superseded')", "closed_reason IS NULL OR status = 'rejected'"]) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  assert.ok(!/TO (anon|authenticated)/.test(sql))
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'src/lib/seo/server.ts'), 'utf8').includes('queue: 10'))
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'src/lib/agent-access.ts'), 'utf8').includes('/approvals/queue'))
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'src/app/api/cron/daily-summary/route.ts'), 'utf8').includes('runQueueExpiry'))
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'agents/Dockerfile'), 'utf8').includes('src/lib/queue/rules.ts'))
+  for (const f of ['src/app/api/admin/seo/proposals/route.ts', 'src/app/api/admin/seo/briefs/route.ts', 'src/app/api/admin/seo/briefs/[id]/draft/route.ts']) {
+    assert.ok(readFileSync(path.join(REPO_ROOT, f), 'utf8').includes('queue_full'), f)
+  }
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/outreach/approvals/route.ts'), 'utf8').includes('generationAllowed('))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

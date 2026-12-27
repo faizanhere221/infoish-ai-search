@@ -10,6 +10,7 @@ import { STATIC_PAGES } from '@/lib/seo/static-pages'
 import { checkTier1Values, isOverridePath } from '@/lib/seo/values'
 import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoAgentOnly, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 import { expiresAt, PROPOSAL_EXPIRY_DAYS } from '@/lib/seo/shadow'
+import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
 import { buildRollbackPlan, type RollbackPlan } from '@/lib/seo/verify'
@@ -145,12 +146,13 @@ export async function POST(request: NextRequest) {
         rollbackPlan = buildRollbackPlan(path, Object.keys(values.values), await loadOverrideRow(supabase, path), input.before ?? null)
       }
 
-      const [last, pendingSame, week] = await Promise.all([
+      const [last, pendingSame, week, pendingAll] = await Promise.all([
         supabase.from('seo_changes_log').select('applied_at').eq('path', path).order('applied_at', { ascending: false }).limit(1).maybeSingle(),
         sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('path', path).eq('tier', 1).eq('status', 'pending'), hasShadow, shadow),
         sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('tier', 1).gte('created_at', weekAgo).neq('status', 'rejected'), hasShadow, shadow),
+        sameLane(supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('tier', 1).eq('status', 'pending'), hasShadow, shadow),
       ])
-      for (const r of [last, pendingSame, week]) {if (r.error) {throw r.error}}
+      for (const r of [last, pendingSame, week, pendingAll]) {if (r.error) {throw r.error}}
       if (last.data && new Date(last.data.applied_at).getTime() > now - PAGE_COOLDOWN_DAYS * DAY) {
         return NextResponse.json({ error: `${path} changed less than ${PAGE_COOLDOWN_DAYS} days ago`, code: 'seo_page_cooldown' }, { status: 409 })
       }
@@ -159,6 +161,10 @@ export async function POST(request: NextRequest) {
       }
       if ((week.count ?? 0) >= TIER1_PER_WEEK) {
         return NextResponse.json({ error: `${TIER1_PER_WEEK} Tier 1 proposals in the last 7 days already`, code: 'seo_week_limit' }, { status: 409 })
+      }
+      // Queue cap (v4.1 section 3): 5 Tier 1 proposals waiting at most; Agent 2 then measures only.
+      if ((pendingAll.count ?? 0) >= QUEUE_CAPS.seo_tier1) {
+        return NextResponse.json({ error: `${QUEUE_CAPS.seo_tier1} Tier 1 proposals are waiting already: no new ones until some are decided or expire`, code: 'queue_full' }, { status: 409 })
       }
     }
 

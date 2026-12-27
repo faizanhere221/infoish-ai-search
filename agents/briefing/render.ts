@@ -1,6 +1,7 @@
 import type { BriefingConfig } from '../lib/config.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 import { budgetLines, type LaneStatus } from '../../src/lib/costs/budget.ts'
+import { queueLines } from '../../src/lib/queue/rules.ts'
 
 // Pure rendering for Agent 7: every number, list and link comes from the
 // facts; the model adds only the headline and the notable-reply lines.
@@ -205,6 +206,11 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   out.push('', `API cost this month: $${c.spent_usd.toFixed(2)} of $${c.budget_usd} (${c.pct}%)${c.paused_non_urgent ? '. Non-urgent agent work is paused.' : '.'}`)
   // Cost ledger: one line per lane (and the shared cap) at 70% or more.
   out.push(...budgetLines((c.lanes ?? []) as LaneStatus[]))
+  // Queue caps: full queues, and what expired, deferred or closed as stale (no silent carry-over).
+  if (f.queue) {
+    const ql = queueLines(f.queue)
+    if (ql.length) {out.push('', ...ql)}
+  }
 
   const subjectBits = [a.pending ? plural(a.pending, 'approval') : '', a.by_priority.urgent ? `${a.by_priority.urgent} urgent` : '', `${t.replies} replies`]
   return { subject: `[Infoishai] Briefing ${pktDate(f.date)}: ${subjectBits.filter(Boolean).join(', ')}`, text: noDashes(out.join('\n')) + '\n' }

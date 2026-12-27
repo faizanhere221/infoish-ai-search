@@ -90,6 +90,10 @@ export interface ApprovalRow {
   apply_error: string | null
   run_id: string | null
   created_at: string
+  // Queue caps and expiry (seo_schema_version 10, approval_queue_migration.sql).
+  deferred_count?: number
+  deferred_at?: string | null
+  closed_reason?: 'expired' | 'stale_low_value' | 'superseded' | null
 }
 
 // What the reviewer sees next to the draft.

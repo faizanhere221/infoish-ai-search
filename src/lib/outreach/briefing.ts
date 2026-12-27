@@ -12,6 +12,8 @@ import { daysBetween, seedIsStale } from '@/lib/seo/limits'
 import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
 import { loadTechAlerts, loadTechFacts, type TechTop } from '@/lib/seo/technical-server'
 import { budgetStatus, LANE_LABELS, type Lane } from '@/lib/costs/budget'
+import { queueSummary } from '@/lib/queue/server'
+import type { QueueSummary } from '@/lib/queue/rules'
 import { costAlertsSince, costLedgerReady, monthSpend, syncCostAlerts, utcMonth } from '@/lib/costs/ledger-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -99,6 +101,8 @@ export interface BriefingFacts {
   last_run: Record<string, string | null> // agent -> latest started_at (any time)
   followups_due_tomorrow: { creators: number; brands: number }
   cost: MonthCost
+  // Queue caps and what expired / deferred / closed as stale in the last 24 hours (src/lib/queue).
+  queue?: QueueSummary
   briefing_emails_today: number // emails Agent 7 sent this Karachi day (its own send limit)
   // Schema 16 (outreach_youtube_refresh_migration.sql); absent before it.
   retention?: RetentionFacts
@@ -353,7 +357,11 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
-  const [seo, cuto] = await Promise.all([loadSeoFacts(supabase, now), loadCutoFacts(supabase, date)])
+  const [seo, cuto, queue] = await Promise.all([
+    loadSeoFacts(supabase, now), loadCutoFacts(supabase, date),
+    // Never breaks the briefing: left out on any error.
+    queueSummary(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts queue' }); return undefined }),
+  ])
 
   return {
     date,
@@ -400,6 +408,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     followups_due_tomorrow: { creators: dueCreators, brands: dueBrands },
     cost,
     briefing_emails_today: briefingEmailsToday,
+    ...(queue ? { queue } : {}),
     ...(retention ? { retention } : {}),
     ...(seo ? { seo } : {}),
     ...(cuto ? { cuto } : {}),

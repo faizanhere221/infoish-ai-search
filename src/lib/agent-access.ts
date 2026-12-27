@@ -86,8 +86,11 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     rules: [{ method: 'GET', path: new RegExp(`^${O}/mailboxes$`) }],
   },
   'approvals:read': {
-    label: "Read its own approval items (decisions, redo requests)",
-    rules: [{ method: 'GET', path: new RegExp(`^${O}/approvals$`) }],
+    label: "Read its own approval items (decisions, redo requests) and the queue caps",
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/approvals$`) },
+      { method: 'GET', path: new RegExp(`^${O}/approvals/queue$`) },
+    ],
   },
   'briefing:read': {
     label: 'Read the daily briefing facts and new urgent items (Agent 7)',

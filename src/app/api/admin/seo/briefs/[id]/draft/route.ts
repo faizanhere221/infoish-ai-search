@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { draftProblems, draftSchema } from '@/lib/seo/blocks'
+import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
@@ -42,6 +43,15 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     if (existingError) {throw existingError}
     if (existing && (existing.status === 'published' || (existing.brief_id && existing.brief_id !== brief.id))) {
       return NextResponse.json({ error: `/blog/${brief.slug} is already taken` }, { status: 409 })
+    }
+    // Queue cap (v4.1 section 3): 2 drafts waiting to publish at most; the
+    // writer pauses. A new version of a draft already waiting is fine.
+    if (!existing || existing.status !== 'pending_review') {
+      const { count, error: cErr } = await supabase.from('blog_posts').select('id', { count: 'exact', head: true }).eq('status', 'pending_review')
+      if (cErr) {throw cErr}
+      if ((count ?? 0) >= QUEUE_CAPS.blog_drafts) {
+        return NextResponse.json({ error: `${QUEUE_CAPS.blog_drafts} drafts are waiting to publish already: the writer pauses until one is published or archived`, code: 'queue_full' }, { status: 409 })
+      }
     }
 
     const row = {

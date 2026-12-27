@@ -10,6 +10,7 @@ import { diffText, parseSeed } from '@/lib/seo/seed'
 import { clusterDiffText, seedClusterDiff, SEED_FORMAT, sourceTrust, validateSeed, type SeedSource as SeedSourceRow } from '@/lib/seo/seed-validate'
 import { coveringUrls } from '@/lib/seo/inventory'
 import { loadInventory } from '@/lib/seo/inventory-server'
+import { supersedePendingSeeds } from '@/lib/queue/server'
 import { loadActiveSeed, SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
 
 type Db = Parameters<typeof seoSchemaVersion>[0]
@@ -157,6 +158,9 @@ export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedIn
   }).select('id').single()
   if (approvalError) {throw approvalError}
   await supabase.from('seo_seeds').update({ approval_id: approval.id }).eq('id', seed.id)
+  // One pending seed at a time (v4.1 section 3): this one supersedes older pending ones.
+  const superseded = await supersedePendingSeeds(supabase, seed.id)
+  if (superseded) {warnings.push(`Superseded ${superseded} older pending seed version${superseded === 1 ? '' : 's'}.`)}
 
   return { ok: true, seed, approvalId: approval.id, activeVersion: active?.version ?? null, warnings }
 }

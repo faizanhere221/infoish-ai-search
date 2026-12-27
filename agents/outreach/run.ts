@@ -22,6 +22,7 @@ import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../l
 import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
+import { QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
 import { applyFeeOnTop, bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
 import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
@@ -196,6 +197,10 @@ interface Counts {
   approvals_added: number
   approvals_duplicate: number
   approvals_refused: number
+  // Queue caps (src/lib/queue/rules.ts): items the server refused as queue_full,
+  // and creator-reply drafts not written because that queue was full (no model call).
+  approvals_queue_full: number
+  queue_paused_drafts: number
   learnings: number
   redrafts: number
   writing_redrafts: number // drafts that failed the writing check once
@@ -236,7 +241,7 @@ async function main() {
 
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
-    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
+    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
     paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
@@ -265,6 +270,20 @@ async function main() {
   let ownAddresses = new Set<string>()
   let fatal: string | null = null
 
+  // Queue caps: read once, then counted up as this run adds creator replies.
+  // Unknown (older server, error) = not paused; the server still refuses at the cap.
+  const queue = { actionable: 0, creator_replies: 0, known: false }
+  if (!dry) {
+    try {
+      const q = await api.queueStatus()
+      Object.assign(queue, { actionable: q.counts.actionable, creator_replies: q.counts.creator_replies, known: true })
+    } catch (err) {
+      console.warn(`Queue caps unknown (${(err as Error).message.slice(0, 120)}): the server still enforces them.`)
+    }
+  }
+  const creatorRepliesPaused = () => queue.known
+    && (queue.actionable >= QUEUE_CAPS.actionable || queue.creator_replies >= QUEUE_CAPS.creator_replies)
+
   // Queue one approval (live) or print it (dry run).
   async function propose(p: Planned): Promise<'added' | 'duplicate' | 'refused'> {
     if (dry) {
@@ -285,8 +304,17 @@ async function main() {
       }
       if (res.duplicate) {counts.approvals_duplicate++; return 'duplicate'}
       counts.approvals_added++
+      const kind = queueKind({ ...p.item, agent: 'outreach', priority: p.item.priority ?? 'normal', lead_type: p.item.lead_type ?? null })
+      if (kind !== 'report') {queue.actionable++}
+      if (kind === 'creator_reply') {queue.creator_replies++}
       return 'added'
     } catch (err) {
+      // 409 queue_full: the queue is at its cap. Not an error: logged, the run goes on.
+      if (err instanceof ApiError && err.status === 409 && (err.body as { code?: string } | null)?.code === 'queue_full') {
+        counts.approvals_queue_full++
+        console.warn(`  queue full, not added: ${p.summary}`)
+        return 'refused'
+      }
       // 400: the item failed the server's checks. Report it, keep going.
       if (err instanceof ApiError && err.status === 400) {
         counts.approvals_refused++
@@ -783,6 +811,11 @@ async function main() {
     if (!g.turns.some((t) => t.c.needs_reply)) {console.log('  draft: none (no reply needed)'); return}
     if (!claude) {return}
     if (pausedNow()) {console.log('  budget at the pause line: reply draft skipped'); return}
+    if (creatorRepliesPaused()) {
+      counts.queue_paused_drafts++
+      console.log(`  creator-reply queue full (${queue.creator_replies} waiting, cap ${QUEUE_CAPS.creator_replies}; ${queue.actionable} approvals, cap ${QUEUE_CAPS.actionable}): draft skipped`)
+      return
+    }
     const d = await writeDraft({
       kind: 'creator', match: g.match, mailbox: last.m.mailbox, messages: g.turns.map((t) => t.m), classified: g.turns.map((t) => t.c),
       extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona, feeOnTop,

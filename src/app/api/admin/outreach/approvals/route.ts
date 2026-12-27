@@ -7,6 +7,8 @@ import {
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { monthToDateCost } from '@/lib/outreach/agent-runs'
+import { generationAllowed } from '@/lib/queue/rules'
+import { queueCounts, queueReady, queueSummary } from '@/lib/queue/server'
 import { adminOnly, getOutreachCaller, leadTypeFromId, loadTeam, teamNameMap, unauthorized } from '@/lib/outreach/server'
 
 export const dynamic = 'force-dynamic'
@@ -64,8 +66,11 @@ export async function GET(request: NextRequest) {
     if (priority) {q = q.eq('priority', priority)}
     const agent = sp.get('agent')
     if (agent) {q = q.eq('agent', agent.slice(0, 50))}
+    // Pending: opt-outs, urgent, normal; deferred items (queue rules) after the rest of their priority.
+    const deferredOrder = status === 'pending' && (await queueReady(supabase))
+    if (deferredOrder) {q = q.order('priority_rank', { ascending: true }).order('deferred_count', { ascending: true })}
     q = status === 'pending'
-      ? q.order('priority_rank', { ascending: true }).order('created_at', { ascending: true })
+      ? (deferredOrder ? q : q.order('priority_rank', { ascending: true })).order('created_at', { ascending: true })
       : q.order('decided_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false })
     const { data, error, count } = await q.range(offset, offset + limit - 1)
     if (error) {throw error}
@@ -75,13 +80,15 @@ export async function GET(request: NextRequest) {
     const names = new Map<string, string>()
     const creatorIds = rows.map((r) => r.lead_id).filter((id): id is string => !!id && leadTypeFromId(id) === 'creator')
     const brandIds = rows.map((r) => r.lead_id).filter((id): id is string => !!id && leadTypeFromId(id) === 'brand')
-    const [creators, brands, pendingRows, team, cost, agentsRes] = await Promise.all([
+    const [creators, brands, pendingRows, team, cost, agentsRes, queue] = await Promise.all([
       creatorIds.length ? supabase.from('outreach_creators').select('lead_id, name, email').in('lead_id', creatorIds) : Promise.resolve({ data: [], error: null }),
       brandIds.length ? supabase.from('outreach_brands').select('lead_id, company, domain').in('lead_id', brandIds) : Promise.resolve({ data: [], error: null }),
       supabase.from('approvals').select('priority').eq('status', 'pending').limit(5000),
       loadTeam(supabase),
       monthToDateCost(supabase),
       supabase.from('approvals').select('agent').limit(1000),
+      // Never fails the list: the summary is information only.
+      queueSummary(supabase).catch((e: unknown) => { captureError(e, { route: 'approvals:queue-summary' }); return null }),
     ])
     for (const r of [creators, brands, pendingRows, agentsRes]) {if (r.error) {throw r.error}}
     for (const c of (creators.data ?? []) as { lead_id: string; name: string | null; email: string | null }[]) {names.set(c.lead_id, c.name || c.email || c.lead_id)}
@@ -101,6 +108,7 @@ export async function GET(request: NextRequest) {
       pending,
       agents: [...new Set(((agentsRes.data ?? []) as { agent: string }[]).map((a) => a.agent))].sort(),
       cost,
+      queue,
     })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/approvals' })
@@ -148,6 +156,15 @@ export async function POST(request: NextRequest) {
       if (error) {throw error}
       if (existing) {return NextResponse.json({ message: 'Already in the queue', approval: existing, duplicate: true })}
     }
+
+    // Queue caps (src/lib/queue/rules.ts): at 25 waiting approvals new drafts
+    // pause, at 15 creator replies creator-reply drafts pause. Opt-outs,
+    // brand replies, urgent items and CRM changes always come in.
+    const gate = generationAllowed({
+      type: input.type, agent: caller.agentName, priority: input.priority, lead_type: input.lead_type ?? null,
+      payload: input.payload, context: input.context,
+    }, await queueCounts(supabase))
+    if (!gate.ok) {return NextResponse.json({ error: gate.reason, code: gate.code }, { status: 409 })}
 
     const { data, error } = await supabase.from('approvals').insert({
       type: input.type,
