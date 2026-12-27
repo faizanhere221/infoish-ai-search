@@ -1208,5 +1208,101 @@ await check('blog migration: SQL, routes and approvals wired', () => {
   assert.ok(read('src/lib/seo/posts.ts').includes(".eq('status', 'published')"))
 })
 
+// ── Rate calculator (item 7, src/lib/tools/rate-calculator.ts) ──
+const rc = await import(tsUrl('src/lib/tools/rate-calculator.ts'))
+const rq = (lead, price, extra = {}) => ({
+  lead_id: lead, platform: 'youtube', format: 'integration', price, currency: 'USD', quoted_at: '2026-11-01', created_at: '2026-11-01T00:00:00Z',
+  followers: 30_000, audience_countries: ['US 40%'], niche: 'AI tools', ...extra,
+})
+const NOW = new Date('2026-12-27T00:00:00Z')
+
+await check('rate calculator: never a range from fewer than 5 creators', () => {
+  assert.equal(rc.MIN_CREATORS, 5)
+  assert.equal(rc.RATE_CALCULATOR_ENABLED, false, 'off until Faizan reviews it')
+  const four = ['a', 'b', 'c', 'd'].map((l, i) => rq(l, 500 + i * 100))
+  assert.deepEqual(rc.buildBuckets(four, NOW), [])
+  // One creator with many quotes is still one creator.
+  const one = Array.from({ length: 12 }, (_, i) => rq('solo', 400 + i))
+  assert.deepEqual(rc.buildBuckets([...four, ...one], NOW).length, 4)
+  const b = rc.buildBuckets([...four, ...one], NOW).find((x) => x.key === 'youtube|integration|10k_50k|ai|us_canada')
+  assert.equal(b.creators, 5)
+  assert.equal(b.quotes, 16)
+  assert.ok(b.low <= b.median && b.median <= b.high)
+})
+
+await check('rate calculator: only USD quotes from the last 2 years, known formats', () => {
+  const five = ['a', 'b', 'c', 'd', 'e']
+  assert.deepEqual(rc.buildBuckets(five.map((l) => rq(l, 500, { currency: 'EUR' })), NOW), [])
+  assert.deepEqual(rc.buildBuckets(five.map((l) => rq(l, 500, { quoted_at: '2024-01-01' })), NOW), [])
+  assert.deepEqual(rc.buildBuckets(five.map((l) => rq(l, 500, { format: 'newsletter' })), NOW), [])
+  assert.deepEqual(rc.buildBuckets(five.map((l) => rq(l, 0)), NOW), [])
+  assert.equal(rc.calcFormatFor('twitter', 'thread'), 'post')
+  assert.equal(rc.calcFormatFor('instagram', 'short'), 'short')
+  assert.equal(rc.calcFormatFor('linkedin', 'short'), null)
+})
+
+await check('rate calculator: fallback ladder says which group it used', () => {
+  // Five creators with sizes but mixed niches and regions: no exact bucket.
+  const rows = [
+    rq('a', 500, { niche: 'Cybersecurity' }), rq('b', 600, { audience_countries: ['IN 60%'] }), rq('c', 700),
+    rq('d', 800, { followers: null }), rq('e', 900), rq('f', 1000, { niche: 'Developer Tools' }),
+  ]
+  const buckets = rc.buildBuckets(rows, NOW)
+  const q = { platform: 'youtube', format: 'integration', followers: 30_000, niche: 'ai', region: 'us_canada' }
+  let r = rc.lookupRate(buckets, q)
+  assert.equal(r.exact, false)
+  assert.equal(r.level, 'any_niche', 'size known for 5 creators')
+  r = rc.lookupRate(buckets, { ...q, followers: null })
+  assert.equal(r.level, 'any_size')
+  r = rc.lookupRate(buckets, { ...q, format: 'short' })
+  assert.equal(r.bucket, null, 'Not enough data yet')
+  const exact = rc.buildBuckets(['a', 'b', 'c', 'd', 'e'].map((l) => rq(l, 500)), NOW)
+  assert.equal(rc.lookupRate(exact, q).level, 'exact')
+})
+
+await check('rate calculator: niche, region, size and rounding', () => {
+  assert.equal(rc.calcNiche('AI & Machine Learning'), 'ai')
+  assert.equal(rc.calcNiche('Cybersecurity'), 'cybersecurity')
+  assert.equal(rc.calcNiche('Cloud & DevOps'), 'dev_tools')
+  assert.equal(rc.calcNiche('Web Development'), 'dev_tools')
+  assert.equal(rc.calcNiche('SaaS & Software'), 'saas')
+  assert.equal(rc.calcNiche('No-Code & Low-Code'), 'saas')
+  assert.equal(rc.calcNiche('Consumer Tech & Gadgets'), 'other_tech')
+  assert.equal(rc.calcNiche('Email marketing'), 'other_tech', '"ai" inside a word is not AI')
+  assert.equal(rc.calcNiche(''), null)
+  assert.equal(rc.calcRegion(['GB 30%', 'US 20%']), 'uk_europe')
+  assert.equal(rc.calcRegion(['PK']), 'south_asia')
+  assert.equal(rc.calcRegion(['BR 50%']), 'other')
+  assert.equal(rc.calcRegion([]), null)
+  assert.equal(rc.sizeTier(9_999), 'under_10k')
+  assert.equal(rc.sizeTier(100_000), '100k_500k')
+  assert.equal(rc.sizeTier(0), null)
+  assert.equal(rc.roundPrice(437), 440)
+  assert.equal(rc.roundPrice(2_437), 2_450)
+  assert.equal(rc.roundPrice(12_437), 12_400)
+  assert.equal(rc.roundPrice(3), 10)
+})
+
+await check('rate calculator: hidden, no YouTube API fields, plain copy', () => {
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
+  const server = read('src/lib/tools/rate-calculator-server.ts')
+  for (const f of ['subscribers', 'avg_views', 'engagement_pct', 'outreach_yt_state', 'country,']) {assert.ok(!server.includes(f), `reads ${f}`)}
+  const page = read('src/app/tools/creator-rate-calculator/page.tsx')
+  assert.ok(page.includes('notFound()') && page.includes('index: false'))
+  assert.ok(page.includes("withSeoOverrides(PATH, baseMetadata)"))
+  assert.ok(!read('src/lib/seo/static-pages.ts').includes('creator-rate-calculator'), 'not in the sitemap while hidden')
+  const title = /const TITLE = '([^']+)'/.exec(page)[1]
+  const desc = /const DESCRIPTION = '([^']+)'/.exec(page)[1]
+  assert.ok(title.length >= 50 && title.length <= 60, `title ${title.length}`)
+  assert.ok(desc.length >= 120 && desc.length <= 155, `description ${desc.length}`)
+  const copy = page + read('src/components/tools/RateCalculator.tsx')
+  const text = [...copy.matchAll(/>([^<>{}]+)</g), ...copy.matchAll(/[qa]: [`']([^`']+)[`']/g)].map((m) => m[1]).join(' ')
+  const banned = /\b(can|may|just|that|very|really|could|maybe|discover|unlock|boost|powerful|however|actually)\b/i
+  assert.ok(!banned.test(text), `banned word: ${banned.exec(text)?.[0]}`)
+  assert.ok(!/\u2014/.test(copy), 'no em dashes')
+  assert.ok(copy.includes('Managed campaigns: brands pay a 10% fee ($100 minimum)'))
+  assert.ok(!/no platform fees|escrow/i.test(copy))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)
