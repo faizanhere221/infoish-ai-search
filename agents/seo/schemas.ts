@@ -20,8 +20,8 @@ export type Triage = z.infer<typeof triageSchema>
 export const proposalSchema = z.object({
   card_title: z.string().describe('Approvals card title, under 120 characters, e.g. "New title for /blog/x: target <query>"'),
   rationale: z.string().describe('Two or three plain sentences: what the numbers show and why this change should help'),
-  title: z.string().nullable().describe('kind title: the new <title>, 10 to 70 characters, else null'),
-  description: z.string().nullable().describe('kind description: the new meta description, 50 to 160 characters, else null'),
+  title: z.string().nullable().describe('kind title: the new <title>, aim for 50 to 60 characters (hard limit 70), else null'),
+  description: z.string().nullable().describe('kind description: the new meta description, aim for 120 to 155 characters (hard limits 50 to 160), else null'),
   faq: z.array(z.object({ q: z.string(), a: z.string() })).nullable().describe('kind faq: 2 to 6 questions ending in "?", answers 20 to 800 characters, else null'),
   internal_links: z.array(z.object({ href: z.string(), label: z.string() })).nullable().describe('kind internal_links: 2 to 6 links to our own pages from the page list, else null'),
   details: z.string().nullable().describe('kind refresh: the refresh plan (sections to add or update, queries to cover), else null'),

@@ -26,8 +26,8 @@ The active research seed follows this prompt. It holds our keyword clusters, com
 - Banned words: can, may, just, that, very, really, literally, actually, certainly, probably, basically, could, maybe, delve, embark, enlightening, esteemed, shed light, craft, crafting, imagine, realm, game-changer, unlock, discover, skyrocket, abyss, not alone, in a world where, revolutionize, disruptive, utilize, dive deep, tapestry, illuminate, unveil, pivotal, intricate, elucidate, hence, furthermore, however, harness, exciting, groundbreaking, cutting-edge, remarkable, remains to be seen, glimpse into, navigating, landscape, stark, testament, in summary, moreover, boost, skyrocketing, opened up, powerful, inquiries, ever-evolving.
 - No invented numbers. Use only numbers from the data you are given (Search Console, GA4, our creator counts, our signups). Never claim rankings, traffic or results for anyone else.
 - Never write about price, fees, costs or "free" in a Tier 1 value: pricing copy is Tier 3. Never say the marketplace holds, protects or moves money. Never mention escrow.
-- A title targets the query people search for. It is used exactly as written (the whole `<title>`, nothing added), so end it with " | Infoishai" when that still fits in 70 characters.
-- A description says what the page gives the reader, in one or two sentences.
+- A title targets the query people search for. It is used exactly as written (the whole `<title>`, nothing added). Aim for 50 to 60 characters, " | Infoishai" included when it fits: search results cut titles near 60, and our technical scan flags any title over 60. Over 70 is refused.
+- A description says what the page gives the reader, in one or two sentences. Aim for 120 to 155 characters. Under 50 or over 160 is refused.
 - FAQ answers answer the question in the first sentence, using what the page already says. Nothing the page doesn't support.
 - Internal links point only at our own paths from the page list, with plain labels.
 

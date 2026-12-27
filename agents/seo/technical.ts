@@ -10,6 +10,7 @@
 
 import type { SeoConfig } from '../lib/config.ts'
 import { pricingDrift, SEVERITY_ORDER, TECH_ISSUE_TYPE_LIST, TECH_ISSUE_TYPES, TECH_MAX_ISSUES_PER_REPORT, type TechIssueType } from '../../src/lib/seo/technical.ts'
+import { TITLE_TARGET_MAX } from '../../src/lib/seo/limits.ts'
 import { decodeEntities, parseSitemap, robotsAllows } from './rules.ts'
 
 export interface TechIssue {
@@ -23,7 +24,8 @@ export interface TechIssue {
 
 export interface PageFacts { url: string; title: string | null; description: string | null; links: string[]; issues: TechIssue[] }
 
-const TITLE_MAX = 60
+// The scan flags what the agent's target allows (src/lib/seo/limits.ts).
+const TITLE_MAX = TITLE_TARGET_MAX
 
 function attr(tag: string, name: string): string | null {
   const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'))

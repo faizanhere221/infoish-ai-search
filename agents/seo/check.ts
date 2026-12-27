@@ -1,6 +1,7 @@
 // Agent 2 pure checks: npm run seo:check (no network, no model, no writes).
 import assert from 'node:assert/strict'
 import { checkTier1Values } from '../../src/lib/seo/values.ts'
+import { DESCRIPTION_MAX, DESCRIPTION_TARGET_MAX, DESCRIPTION_TARGET_MIN, TITLE_MAX, TITLE_TARGET_MAX, TITLE_TARGET_MIN } from '../../src/lib/seo/limits.ts'
 import { measureVerdict, measureWindows, scoredDownKinds } from '../../src/lib/seo/measure.ts'
 import { seoConfigSchema } from '../lib/config.ts'
 import { readFileSync } from 'node:fs'
@@ -318,5 +319,16 @@ check('google auth: read-only scopes only, 401 / 403 falls back', () => {
     globalThis.fetch = realFetch
   }
 }
+
+check('prompt: title and description targets match the limits and the technical scan', () => {
+  const prompt = readFileSync(join(AGENTS_DIR, 'seo', 'prompt.md'), 'utf8')
+  assert.ok(prompt.includes(`Aim for ${TITLE_TARGET_MIN} to ${TITLE_TARGET_MAX} characters`))
+  assert.ok(prompt.includes(`Aim for ${DESCRIPTION_TARGET_MIN} to ${DESCRIPTION_TARGET_MAX} characters`))
+  assert.ok(TITLE_TARGET_MAX < TITLE_MAX && DESCRIPTION_TARGET_MAX <= DESCRIPTION_MAX)
+  // A 61-character title passes the hard limit but the scan flags it.
+  const t61 = 'x'.repeat(61)
+  assert.ok(analyzePage('https://infoishai.com/x', `<html><head><title>${t61}</title></head></html>`, 'https://infoishai.com').issues.some((i) => i.type === 'title_truncation'))
+  assert.ok(!analyzePage('https://infoishai.com/x', `<html><head><title>${'x'.repeat(60)}</title></head></html>`, 'https://infoishai.com').issues.some((i) => i.type === 'title_truncation'))
+})
 
 console.log(`\n${passed} passed`)

@@ -33,10 +33,20 @@ export type Tier1Kind = (typeof TIER1_KINDS)[number]
 /** Things the agent may never change on its own, whatever its tier label says. */
 export const TIER3_TOPICS = ['robots', 'canonical', 'redirect', 'slug', 'noindex', 'delete', 'pricing'] as const
 
-/** Field lengths for Tier 1 values. */
+/** Field lengths for Tier 1 values. Hard limits: a value outside them is refused. */
 export const TITLE_MAX = 70
 export const DESCRIPTION_MIN = 50
 export const DESCRIPTION_MAX = 160
+/**
+ * What the agent aims for (agents/seo/prompt.md): search results cut a
+ * title near 60 characters, the technical scan flags a title over 60
+ * (title_truncation), and descriptions show about 155. The hard limits
+ * above stay the safety net.
+ */
+export const TITLE_TARGET_MIN = 50
+export const TITLE_TARGET_MAX = 60
+export const DESCRIPTION_TARGET_MIN = 120
+export const DESCRIPTION_TARGET_MAX = 155
 export const FAQ_MAX_ITEMS = 6
 export const LINKS_MAX_ITEMS = 6
 
