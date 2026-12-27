@@ -6,6 +6,7 @@ import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useAdminSession } from '@/components/admin/AdminSession'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
+import { RollbackTestCard } from '@/components/admin/seo/RollbackTestCard'
 import { SHADOW_FLAG_LABELS, SHADOW_FLAGS, type RefusalRow, type ShadowFlag } from '@/lib/seo/shadow'
 
 interface Proposal {
@@ -196,6 +197,8 @@ export default function SeoShadowPage() {
           {state.started_at && <p className="mt-2 text-xs text-slate-500">Shadow started {new Date(state.started_at).toLocaleString()}.</p>}
         </Card>
       )}
+
+      {state && <RollbackTestCard isSuperAdmin={isSuperAdmin} onPassed={() => void load()} />}
 
       {state && (
         <Card title={`To score (${state.unscored_total} waiting, ${state.sample.length} shown)`}>

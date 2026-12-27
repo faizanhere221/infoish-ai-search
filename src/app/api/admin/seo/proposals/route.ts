@@ -11,6 +11,8 @@ import { checkTier1Values, isOverridePath } from '@/lib/seo/values'
 import { getSeoCaller, isSeoAgent, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoAgentOnly, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 import { expiresAt, PROPOSAL_EXPIRY_DAYS } from '@/lib/seo/shadow'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
+import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
+import { buildRollbackPlan, type RollbackPlan } from '@/lib/seo/verify'
 import { NICHES } from '@/utils/constants'
 
 export const dynamic = 'force-dynamic'
@@ -115,6 +117,7 @@ export async function POST(request: NextRequest) {
     const now = Date.now()
     const weekAgo = new Date(now - 7 * DAY).toISOString()
     let after: Record<string, unknown> | null = input.after ?? null
+    let rollbackPlan: RollbackPlan | null = null
 
     if (input.tier === 1) {
       const path = input.path ?? ''
@@ -135,6 +138,12 @@ export async function POST(request: NextRequest) {
       const values = checkTier1Values(input.kind, after)
       if (!values.ok) {return NextResponse.json({ error: values.error, fields: { after: [values.error] } }, { status: 400 })}
       after = values.values
+      if (version >= SEO_SCHEMA.tier1Safety) {
+        const pageProblem = await tier1PageProblems(supabase, path, values.values)
+        if (pageProblem) {return NextResponse.json({ error: pageProblem.error, code: pageProblem.code, fields: { after: [pageProblem.error] } }, { status: 409 })}
+        // Rollback readiness, stored before anyone approves it (v4.1 section 5).
+        rollbackPlan = buildRollbackPlan(path, Object.keys(values.values), await loadOverrideRow(supabase, path), input.before ?? null)
+      }
 
       const [last, pendingSame, week] = await Promise.all([
         supabase.from('seo_changes_log').select('applied_at').eq('path', path).order('applied_at', { ascending: false }).limit(1).maybeSingle(),
@@ -185,6 +194,7 @@ export async function POST(request: NextRequest) {
         source_ids: input.source_ids ?? [],
         expires_at: input.tier === 1 ? expiresAt(new Date(now), PROPOSAL_EXPIRY_DAYS) : null,
       } : {}),
+      ...(rollbackPlan ? { rollback_plan: rollbackPlan } : {}),
     }).select('id').single()
     if (propError) {
       if (propError.code === '23505') {return NextResponse.json({ message: 'Already proposed', duplicate: true })}

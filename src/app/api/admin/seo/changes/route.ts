@@ -26,6 +26,8 @@ interface LogRow {
   outcome: string | null
   data_through?: string | null
   annotations?: string[] | null
+  /** What the live page showed after apply / rollback (seo_tier1_safety_migration.sql). */
+  verify?: Record<string, unknown> | null
 }
 
 // GET /api/admin/seo/changes
@@ -70,13 +72,13 @@ export async function GET(request: NextRequest) {
       for (const p of props ?? []) {titles.set(p.id, { title: p.title, kind: p.kind, query: p.query })}
     }
 
-    const grouped = new Map<string, { proposal_id: string | null; path: string; applied_at: string; rolled_back_at: string | null; measured_at: string | null; measure: unknown; outcome: string | null; data_through: string | null; annotations: string[]; title: string | null; kind: string | null; query: string | null; fields: Omit<LogRow, 'proposal_id' | 'path'>[] }>()
+    const grouped = new Map<string, { proposal_id: string | null; path: string; applied_at: string; rolled_back_at: string | null; measured_at: string | null; measure: unknown; outcome: string | null; data_through: string | null; annotations: string[]; verify: unknown; title: string | null; kind: string | null; query: string | null; fields: Omit<LogRow, 'proposal_id' | 'path'>[] }>()
     for (const r of rows) {
       const key = r.proposal_id ?? r.id
       const entry = grouped.get(key) ?? {
         proposal_id: r.proposal_id, path: r.path, applied_at: r.applied_at, rolled_back_at: r.rolled_back_at,
         measured_at: r.measured_at, measure: r.measure, outcome: r.outcome,
-        data_through: r.data_through ?? null, annotations: r.annotations ?? [],
+        data_through: r.data_through ?? null, annotations: r.annotations ?? [], verify: r.verify ?? null,
         title: r.proposal_id ? titles.get(r.proposal_id)?.title ?? null : null,
         kind: r.proposal_id ? titles.get(r.proposal_id)?.kind ?? null : null,
         query: r.proposal_id ? titles.get(r.proposal_id)?.query ?? null : null,

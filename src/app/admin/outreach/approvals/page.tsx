@@ -63,7 +63,7 @@ export default function ApprovalsPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision, ...body }),
     })
-    const out = await readJson<{ message: string }>(res)
+    const out = await readJson<{ message: string; approval?: { apply_result?: { verify?: string; proposal_id?: string } | null } }>(res)
     if (!res.ok) {
       toast('error', out.error ?? 'Failed')
       await load()
@@ -72,7 +72,29 @@ export default function ApprovalsPage() {
     toast('success', out.message)
     bump()
     await load()
+    // An applied Tier 1 SEO change: check the live page now (a separate
+    // request, after the cache refresh). Not shown = rolled back at once.
+    const applied = out.approval?.apply_result
+    if (applied?.verify === 'needed' && applied.proposal_id) {void verifySeoChange(applied.proposal_id)}
     return true
+  }
+
+  const verifySeoChange = async (proposalId: string) => {
+    toast('success', 'Checking the live page...')
+    for (let round = 0; round < 2; round++) {
+      const res = await fetch('/api/admin/seo/changes/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proposal_id: proposalId }),
+      })
+      const v = await readJson<{ message?: string; rolled_back?: boolean; verify?: { ok: boolean } }>(res)
+      if (!res.ok) {
+        toast('error', v.error ?? 'Could not check the live page')
+        return
+      }
+      toast(v.verify?.ok ? 'success' : 'error', v.message ?? 'Checked')
+      if (!v.rolled_back) {return}
+    }
   }
 
   const pending = data?.pending

@@ -429,5 +429,69 @@ await check('technical: the seo key reports issues; no other agent does, and not
   }
 })
 
+const verify = await import(tsUrl('src/lib/seo/verify.ts'))
+
+await check('tier1 safety: the live page check reads title, description, FAQ and links', () => {
+  const html = '<html><head><title>Tech creators &amp; brands | Infoishai</title>' +
+    '<meta name="description" content="Find tech creators in the UK &amp; reach buyers."></head>' +
+    '<body><h2>Questions</h2><p>How do I pay a creator?</p><a href="/blog/pay-creators">Paying creators</a></body></html>'
+  assert.equal(verify.pageTitle(html), 'Tech creators & brands | Infoishai')
+  assert.equal(verify.metaDescription(html), 'Find tech creators in the UK & reach buyers.')
+  assert.equal(verify.fieldShown(html, 'title', 'Tech creators & brands | Infoishai').ok, true)
+  assert.equal(verify.fieldShown(html, 'title', 'Another title').ok, false)
+  assert.equal(verify.fieldShown(html, 'description', 'Find tech creators in the UK & reach buyers.').ok, true)
+  assert.equal(verify.fieldShown(html, 'faq', [{ q: 'How do I pay a creator?', a: 'x' }]).ok, true)
+  assert.equal(verify.fieldShown(html, 'faq', [{ q: 'Missing question?', a: 'x' }]).ok, false)
+  assert.equal(verify.fieldShown(html, 'internal_links', [{ href: '/blog/pay-creators', label: 'Paying creators' }]).ok, true)
+  assert.equal(verify.fieldShown(html, 'internal_links', [{ href: '/blog/other', label: 'Paying creators' }]).ok, false)
+  // Rolled back to the code value: the removed value must be gone.
+  assert.equal(verify.fieldShown(html, 'title', null, 'Old proposed title').ok, true)
+  assert.equal(verify.fieldShown(html, 'title', null, 'Tech creators & brands | Infoishai').ok, false)
+  assert.equal(verify.fieldShown(html, 'faq', null, [{ q: 'How do I pay a creator?' }]).ok, false)
+})
+
+await check('tier1 safety: expected value after apply and after rollback', () => {
+  const row = { field: 'title', old_value: 'Before', new_value: 'After', code_value: 'Code', rolled_back_at: null }
+  assert.deepEqual(verify.expectedFor(row), { value: 'After', absent: null })
+  assert.deepEqual(verify.expectedFor({ ...row, rolled_back_at: '2026-12-27T00:00:00Z' }), { value: 'Before', absent: 'After' })
+  assert.deepEqual(verify.expectedFor({ ...row, old_value: null, rolled_back_at: '2026-12-27T00:00:00Z' }), { value: null, absent: 'After' })
+  const ok = verify.verifyRows('<title>After</title>', [row])
+  assert.equal(ok.ok, true)
+  assert.equal(verify.verifyRows('<title>Before</title>', [row]).ok, false)
+  assert.equal(verify.verifyRows('<title>After</title>', []).ok, false)
+})
+
+await check('tier1 safety: rollback plan, link graph, duplicates, test page', () => {
+  const plan = verify.buildRollbackPlan('/blog/a', ['title'], { title: 'Old', description: 'D' }, { title: 'Code' }, new Date('2026-12-27T00:00:00Z'))
+  assert.deepEqual(plan.override_before, { title: 'Old' })
+  assert.deepEqual(plan.code_before, { title: 'Code' })
+  assert.deepEqual(plan.revalidate, ['/blog/a'])
+  assert.equal(plan.override_table, 'seo_overrides')
+  assert.deepEqual(verify.buildRollbackPlan('/blog/a', ['faq'], null, null).override_before, { faq: null })
+  const known = new Set(['/blog/a', '/blog/b', '/tools/x'])
+  assert.deepEqual(verify.linkGraphProblems('/blog/a', [{ href: '/blog/b' }, { href: '/tools/x#top' }], known), [])
+  assert.equal(verify.linkGraphProblems('/blog/a', [{ href: '/blog/a' }], known).length, 1)
+  assert.equal(verify.linkGraphProblems('/blog/a', [{ href: '/blog/gone' }], known).length, 1)
+  assert.equal(verify.duplicateValue('Same  Title', [{ path: '/blog/b', value: 'same title' }], '/blog/a'), '/blog/b')
+  assert.equal(verify.duplicateValue('Same Title', [{ path: '/blog/a', value: 'Same Title' }], '/blog/a'), null)
+  assert.equal(verify.rollbackTestPathOk('/blog/a', known), null)
+  assert.notEqual(verify.rollbackTestPathOk('/pricing', new Set(['/pricing'])), null)
+  assert.notEqual(verify.rollbackTestPathOk('/', new Set(['/'])), null)
+  assert.notEqual(verify.rollbackTestPathOk('/blog/none', known), null)
+  const t = verify.rollbackTestTitle('0123456789abcdef')
+  assert.equal(t, 'Rollback test 01234567 | Infoishai')
+  assert.ok(t.length < 60)
+})
+
+await check('tier1 safety: the migration replaces seo_apply_change with the new refusals', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_tier1_safety_migration.sql'), 'utf8')
+  for (const s of ['seo_expired', 'seo_no_rollback_plan', 'seo_rollback_test_running', 'SELECT 6', 'seo_week_limit', 'seo_page_cooldown',
+    "hashtext('seo_apply_change')", 'ENABLE ROW LEVEL SECURITY', 'TO service_role']) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  const server = readFileSync(path.join(REPO_ROOT, 'src/lib/seo/server.ts'), 'utf8')
+  assert.ok(server.includes('tier1Safety: 6'))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

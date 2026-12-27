@@ -2,7 +2,9 @@ import { revalidatePath } from 'next/cache'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { checkTier1Values } from '@/lib/seo/values'
-import { activateSeed, seoSchemaVersion, type SeedRow } from '@/lib/seo/server'
+import { activateSeed, SEO_SCHEMA, seoSchemaVersion, type SeedRow } from '@/lib/seo/server'
+import { buildRollbackPlan } from '@/lib/seo/verify'
+import { loadOverrideRow, tier1PageProblems } from '@/lib/seo/live-verify'
 import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { PAGE_COOLDOWN_DAYS, TIER1_PER_WEEK } from '@/lib/seo/limits'
 import { isSeedRuleChange } from '@/lib/seo/approval-rules'
@@ -36,6 +38,15 @@ function limitMessage(error: { message?: string; details?: string }): SeoApplyEr
   }
   if (m.includes('seo_shadow')) {
     return new SeoApplyError(409, 'SEO is in shadow mode: nothing is applied until a super admin switches it to live on SEO, Shadow.')
+  }
+  if (m.includes('seo_expired')) {
+    return new SeoApplyError(409, `This proposal expired on ${error.details ?? 'an earlier date'}. Ask Agent 2 to propose it again.`)
+  }
+  if (m.includes('seo_no_rollback_plan')) {
+    return new SeoApplyError(409, 'This proposal has no rollback plan yet. Try again.')
+  }
+  if (m.includes('seo_rollback_test_running')) {
+    return new SeoApplyError(409, 'A rollback test is running on this page. Finish it on SEO, Shadow first.')
   }
   if (m.includes('only a pending Tier 1 proposal')) {
     return new SeoApplyError(409, 'This proposal was already decided.')
@@ -89,6 +100,22 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
     // checked again here, right before they go live.
     const check = checkTier1Values(String(prop.kind), item.payload.after ?? prop.after)
     if (!check.ok) {throw new SeoApplyError(400, check.error)}
+    const version = await seoSchemaVersion(supabase)
+    if (version >= SEO_SCHEMA.tier1Safety) {
+      if (prop.expires_at && new Date(prop.expires_at).getTime() < Date.now()) {
+        throw new SeoApplyError(409, `This proposal expired on ${String(prop.expires_at).slice(0, 10)}. Ask Agent 2 to propose it again.`)
+      }
+      // Rollback readiness before it goes live (v4.1 section 5). Proposals made
+      // before this check get their plan here, from the override as it is now.
+      const pageProblem = await tier1PageProblems(supabase, String(prop.path), check.values, prop.id)
+      if (pageProblem) {throw new SeoApplyError(409, pageProblem.error)}
+      if (!prop.rollback_plan) {
+        const over = await loadOverrideRow(supabase, String(prop.path))
+        const plan = buildRollbackPlan(String(prop.path), Object.keys(check.values), over, prop.before ?? null)
+        const { error: planError } = await supabase.from('seo_proposals').update({ rollback_plan: plan }).eq('id', prop.id).is('rollback_plan', null)
+        if (planError) {throw planError}
+      }
+    }
     const { data, error } = await supabase.rpc('seo_apply_change', {
       p_proposal_id: prop.id,
       p_values: check.values,
@@ -102,7 +129,9 @@ export async function applySeoApproval(supabase: Supabase, item: Item, adminId: 
       throw new SeoApplyError(500, 'Could not apply this change.')
     }
     revalidatePath(String(prop.path))
-    return { ...(data as Record<string, unknown>), path: prop.path }
+    // The live page is checked in the next request (POST /api/admin/seo/changes/verify):
+    // the cache refresh takes effect only after this one answers.
+    return { ...(data as Record<string, unknown>), path: prop.path, proposal_id: prop.id, verify: version >= SEO_SCHEMA.tier1Safety ? 'needed' : 'skipped' }
   }
 
   // Tier 0, 2, 3, 4: approving accepts the task. Nothing changes on the site.

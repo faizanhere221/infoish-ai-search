@@ -1498,6 +1498,8 @@ async function main() {
       // supabase/seo_agent_migration.sql
       'seo_activate_seed', 'seo_apply_change', 'seo_rollback_change', 'seo_publish_post',
       'seo_gsc_totals', 'seo_refresh_keyword_positions', 'seo_ingest_competitor_pages',
+      // supabase/seo_tier1_safety_migration.sql
+      'seo_rollback_test_start', 'seo_rollback_test_restore', 'seo_rollback_test_finish',
     ]
     for (const fn of RPC_FUNCTIONS) {
       await check(`Anon POST to /rest/v1/rpc/${fn} fails`, async () => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Plus, RefreshCw, ShieldCheck, Trash2, Undo2 } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
@@ -32,6 +32,7 @@ interface Change {
   outcome: string | null
   data_through: string | null
   annotations: string[]
+  verify: { ok: boolean; state: string; checked_at: string; checks: { field: string; ok: boolean; detail: string }[]; error: string | null } | null
   fields: Field[]
 }
 
@@ -125,7 +126,31 @@ export default function SeoChangesPage() {
     const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
     if (!res.ok) {throw new Error(body.error ?? 'Could not roll back')}
     setMessage(body.message ?? 'Rolled back')
+    const id = rollback.proposal_id
     setRollback(null)
+    void load()
+    // The cache refresh takes effect after the rollback request: check the page now.
+    void verify(id)
+  }
+
+  const [verifying, setVerifying] = useState<string | null>(null)
+  const verify = async (proposalId: string) => {
+    setVerifying(proposalId)
+    for (let round = 0; round < 2; round++) {
+      const res = await fetch('/api/admin/seo/changes/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proposal_id: proposalId }),
+      })
+      const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string; rolled_back?: boolean }
+      if (!res.ok) {
+        setError(body.error ?? 'Could not check the live page')
+        break
+      }
+      setMessage(body.message ?? 'Checked')
+      if (!body.rolled_back) {break}
+    }
+    setVerifying(null)
     void load()
   }
 
@@ -167,11 +192,20 @@ export default function SeoChangesPage() {
             {c.rolled_back_at && <span className="rounded bg-slate-800 px-1.5 py-0.5 text-xs text-slate-400">rolled back</span>}
             {c.outcome && <span className={`rounded px-1.5 py-0.5 text-xs ${OUTCOME_STYLE[c.outcome] ?? OUTCOME_STYLE.inconclusive}`}>{c.outcome}{c.measure?.round && c.measure.round > 1 ? ' (second look)' : ''}</span>}
           </span>
-        } actions={!c.rolled_back_at && c.proposal_id ? (
-          <button onClick={() => setRollback(c)} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Roll back</button>
+        } actions={c.proposal_id ? (
+          <span className="flex gap-2">
+            <button disabled={verifying === c.proposal_id} onClick={() => void verify(c.proposal_id as string)} className={ghostButtonClass}><ShieldCheck className="h-4 w-4" /> {verifying === c.proposal_id ? 'Checking...' : 'Verify live page'}</button>
+            {!c.rolled_back_at && <button onClick={() => setRollback(c)} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Roll back</button>}
+          </span>
         ) : undefined}>
           <div className="space-y-3 text-sm">
             <p className="text-xs text-slate-500">Applied {new Date(c.applied_at).toLocaleString()}{c.query ? ` · query "${c.query}"` : ''}{c.rolled_back_at ? ` · rolled back ${new Date(c.rolled_back_at).toLocaleString()}` : ''}</p>
+            {c.verify ? (
+              <p className={`text-xs ${c.verify.ok ? 'text-emerald-300' : 'text-red-300'}`}>
+                Live page {c.verify.ok ? 'checked' : 'check failed'} {new Date(c.verify.checked_at).toLocaleString()} ({c.verify.state.replace('_', ' ')}):{' '}
+                {c.verify.checks.length ? c.verify.checks.map((k) => `${k.field} ${k.detail}`).join('; ') : c.verify.error ?? 'page did not load'}
+              </p>
+            ) : <p className="text-xs text-amber-300">Live page not checked yet.</p>}
             {c.fields.map((f) => (
               <div key={f.id} className="grid gap-2 md:grid-cols-2">
                 <div className="rounded-lg border border-slate-800 p-2">
