@@ -15,14 +15,14 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { AdminApi, ApiError, type ApprovalInput, type Contact, type DuplicateMatch, type Lead } from '../lib/api.ts'
+import { AdminApi, ApiError, type ApprovalInput, type Contact, type DuplicateMatch, type Lead, type PendingDraft, type PendingDraftInput } from '../lib/api.ts'
 import { Claude, RefusalError } from '../lib/claude.ts'
 import { loadOutreachConfig, type OutreachConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, imapPasswordVar, loadEnv, requireEnv } from '../lib/env.ts'
-import { baseSubject, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
+import { baseSubject, fetchByUid, fetchMailbox, type FolderCursor, type MailMessage } from '../lib/imap.ts'
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
-import { QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
+import { isLateReply, lateDays, pickPendingDrafts, QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
 import { applyFeeOnTop, bannedWords, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
 import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
@@ -170,6 +170,8 @@ interface Planned {
   // A thread-wide dedupe_key whose item was already decided: use this
   // per-message key instead, so a new message in a closed thread still counts.
   fallback_key?: string
+  draft?: boolean // a reply / question draft (re-read pending messages propose only these)
+  approval_id?: string // set once the server answered (added or duplicate)
 }
 
 type Base = Omit<ApprovalInput, 'type' | 'priority' | 'note' | 'context' | 'payload' | 'dedupe_key'> & { subject: string | null }
@@ -201,6 +203,13 @@ interface Counts {
   // and creator-reply drafts not written because that queue was full (no model call).
   approvals_queue_full: number
   queue_paused_drafts: number
+  // outreach_pending_drafts: saved (not drafted, queue full), re-read and
+  // drafted / dropped this run, drafted late (waited 7+ days).
+  pending_saved: number
+  pending_reread: number
+  pending_drafted: number
+  pending_dropped: number
+  pending_late: number
   learnings: number
   redrafts: number
   writing_redrafts: number // drafts that failed the writing check once
@@ -241,7 +250,7 @@ async function main() {
 
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
-    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
+    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
     paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
@@ -284,8 +293,51 @@ async function main() {
   const creatorRepliesPaused = () => queue.known
     && (queue.actionable >= QUEUE_CAPS.actionable || queue.creator_replies >= QUEUE_CAPS.creator_replies)
 
+  // Pending drafts (outreach_pending_drafts): creator replies an earlier run
+  // did not draft because the queue was full. Every late one (7+ days) and,
+  // while the queue has room, the oldest others are read again and drafted
+  // first, before new mail. Live runs only.
+  const runStart = new Date()
+  const uidKey = (m: { mailbox_id: string; folder: string; uidvalidity: string; uid: number }) => `${m.mailbox_id}|${m.folder}|${m.uidvalidity}|${m.uid}`
+  const replayRows = new Map<string, PendingDraft>() // uidKey -> row being re-read this run
+  const pendingDone = new Set<string>() // row ids drafted, dropped or still waiting: settled this run
+  let pendingReady = false
+  let replaying = false
+  if (!dry && !args.list && !args.pick) {
+    try {
+      const res = await api.pendingDrafts()
+      pendingReady = res.ready
+      const room = queue.known
+        ? Math.min(QUEUE_CAPS.creator_replies - queue.creator_replies, QUEUE_CAPS.actionable - queue.actionable)
+        : 0
+      for (const r of pickPendingDrafts(res.pending_drafts, room, runStart).slice(0, 50)) {replayRows.set(uidKey(r), r)}
+      if (res.pending_drafts.length) {console.log(`Pending drafts: ${res.pending_drafts.length} waiting, ${replayRows.size} read again this run.`)}
+    } catch (err) {
+      console.warn(`Pending drafts unknown (${(err as Error).message.slice(0, 120)}): new mail only.`)
+    }
+  }
+  const isReplay = (m: MailMessage) => replayRows.has(uidKey(m))
+  function keepWaiting(rows: (PendingDraft | undefined)[]) {
+    for (const r of rows) {if (r) {pendingDone.add(r.id)}}
+  }
+  async function settlePending(rows: PendingDraft[], status: 'drafted' | 'dropped', approvalId: string | null, note: string | null) {
+    const ids = rows.map((r) => r.id).filter((id) => !pendingDone.has(id))
+    if (!ids.length) {return}
+    for (const id of ids) {pendingDone.add(id)}
+    try {
+      await api.markPendingDrafts(ids, status, approvalId, note)
+      if (status === 'drafted') {counts.pending_drafted += ids.length} else {counts.pending_dropped += ids.length}
+    } catch (err) {
+      // Left waiting: the next run reads them again (dedupe keeps the item single).
+      console.warn(`  pending drafts not updated (${(err as Error).message.slice(0, 120)})`)
+    }
+  }
+
   // Queue one approval (live) or print it (dry run).
-  async function propose(p: Planned): Promise<'added' | 'duplicate' | 'refused'> {
+  async function propose(p: Planned): Promise<'added' | 'duplicate' | 'refused' | 'queue_full'> {
+    // A message re-read for a pending draft had everything but the draft
+    // proposed on its first read: only the draft goes in now.
+    if (replaying && !p.draft) {return 'duplicate'}
     if (dry) {
       // Same rule as the server: one item per dedupe_key.
       if (p.item.dedupe_key && planned.some((x) => x.item.dedupe_key === p.item.dedupe_key)) {
@@ -302,6 +354,7 @@ async function main() {
       if (res.duplicate && p.fallback_key && res.approval?.status && res.approval.status !== 'pending') {
         res = await api.addApproval({ ...p.item, dedupe_key: p.fallback_key, run_id: runId })
       }
+      p.approval_id = res.approval?.id
       if (res.duplicate) {counts.approvals_duplicate++; return 'duplicate'}
       counts.approvals_added++
       const kind = queueKind({ ...p.item, agent: 'outreach', priority: p.item.priority ?? 'normal', lead_type: p.item.lead_type ?? null })
@@ -313,7 +366,7 @@ async function main() {
       if (err instanceof ApiError && err.status === 409 && (err.body as { code?: string } | null)?.code === 'queue_full') {
         counts.approvals_queue_full++
         console.warn(`  queue full, not added: ${p.summary}`)
-        return 'refused'
+        return 'queue_full'
       }
       // 400: the item failed the server's checks. Report it, keep going.
       if (err instanceof ApiError && err.status === 400) {
@@ -339,6 +392,7 @@ async function main() {
     // --list / --pick read the whole window first, then choose.
     let room = args.list || args.pick ? 500 : args.limit ?? config.caps.max_replies_per_run
     let messages: MailMessage[] = []
+    const replayMsgs: MailMessage[] = []
     for (const box of boxes) {
       if (room <= 0) {break}
       const envName = imapPasswordVar(box.address)
@@ -379,10 +433,35 @@ async function main() {
         counts.mailboxes[box.address] = { folders: [], read: 0, error: err instanceof Error ? err.message.slice(0, 200) : 'IMAP error' }
         console.warn(`IMAP ${box.address}: ${err instanceof Error ? err.message : err}`)
       }
+      // Pending drafts in this mailbox: read again by UID (the cursor is untouched).
+      const refs = [...replayRows.values()].filter((r) => r.mailbox_id === box.id)
+      if (refs.length) {
+        try {
+          const rr = await fetchByUid({ id: box.id, address: box.address }, { host: imapHost, port: imapPort, password }, refs, {
+            maxChars: config.caps.max_message_chars,
+            maxImages: config.caps.max_images_per_reply,
+            maxPdfs: config.caps.max_pdfs_per_reply,
+            maxPdfBytes: config.caps.max_pdf_bytes,
+          })
+          replayMsgs.push(...rr.messages)
+          const gone = new Set(rr.missing.map((r) => `${box.id}|${r.folder}|${r.uidvalidity}|${r.uid}`))
+          await settlePending(refs.filter((r) => gone.has(uidKey(r))), 'dropped', null, 'The message is no longer in the mailbox.')
+        } catch (err) {
+          // Left waiting: tried again next run.
+          console.warn(`IMAP ${box.address} (pending drafts): ${err instanceof Error ? err.message : err}`)
+        }
+      }
     }
 
     // Process oldest first; a failed message holds its folder's cursor back.
     messages.sort((a, b) => (a.received_at ?? a.date ?? '').localeCompare(b.received_at ?? b.date ?? ''))
+    // Pending drafts first, oldest first: their creators are drafted before new mail.
+    if (replayMsgs.length) {
+      replayMsgs.sort((a, b) => (a.received_at ?? a.date ?? '').localeCompare(b.received_at ?? b.date ?? ''))
+      const seen = new Set(replayMsgs.map(uidKey))
+      messages = [...replayMsgs, ...messages.filter((m) => !seen.has(uidKey(m)))]
+      counts.pending_reread = replayMsgs.length
+    }
     if (args.list) {
       printList(messages, ownAddresses)
       return
@@ -401,27 +480,44 @@ async function main() {
       counts.by_folder[fk] = (counts.by_folder[fk] ?? 0) + 1
       if (m.from_address && ownAddresses.has(m.from_address)) {counts.skipped_own++; continue}
       try {
+        replaying = isReplay(m)
         await handleMessage(m)
       } catch (err) {
         counts.errors++
+        // A re-read pending message stays waiting; it never moves the cursor back.
+        if (isReplay(m)) {
+          keepWaiting([replayRows.get(uidKey(m))])
+          console.warn(`  error on pending draft ${m.mailbox} ${m.folder} #${m.uid}: ${err instanceof Error ? err.message : err}`)
+          continue
+        }
         const k = `${m.mailbox_id}|${m.folder}`
         failedUids.set(k, Math.min(failedUids.get(k) ?? Infinity, m.uid))
         console.warn(`  error on ${m.mailbox} ${m.folder} #${m.uid}: ${err instanceof Error ? err.message : err}`)
       }
     }
+    replaying = false
     // Then once per creator: one Database update, one partner check, one reply.
+    // Creators with pending drafts come first (their messages were handled first).
     for (const g of groups.values()) {
       try {
+        replaying = g.turns.every((t) => isReplay(t.m))
         await finishGroup(g)
       } catch (err) {
         counts.errors++
         for (const t of g.turns) {
+          if (isReplay(t.m)) {keepWaiting([replayRows.get(uidKey(t.m))]); continue}
           const k = `${t.m.mailbox_id}|${t.m.folder}`
           failedUids.set(k, Math.min(failedUids.get(k) ?? Infinity, t.m.uid))
         }
         console.warn(`  error on ${g.match.lead_id}: ${err instanceof Error ? err.message : err}`)
       }
     }
+    replaying = false
+    // Rows re-read this run that nothing settled (the message no longer
+    // needs a creator reply, e.g. classified differently on a second read):
+    // dropped. Rows not re-read (IMAP error, mailbox off or filtered) stay waiting.
+    const reread = new Set(replayMsgs.map(uidKey))
+    await settlePending([...replayRows.values()].filter((r) => reread.has(uidKey(r)) && !pendingDone.has(r.id)), 'dropped', null, 'No creator reply drafted on a second read.')
     for (const [k, uid] of failedUids) {
       const [boxId, folder] = k.split('|')
       const c = cursorOut.mailboxes[boxId]?.[folder]
@@ -807,20 +903,71 @@ async function main() {
     // Our 10% on top: their creator rate = net / 0.9, up to the next 5 (rules.ts).
     const feeOnTop: FeeOnTopRate[] = merged ? feeOnTopRates(merged) : []
     if (dry && feeOnTop.length) {console.log(`  fee on top:${feeOnTopNote(feeOnTop)}`)}
-    if (g.turns.some((t) => t.sensitive)) {console.log('  draft: none (flagged message, question item instead)'); return}
-    if (!g.turns.some((t) => t.c.needs_reply)) {console.log('  draft: none (no reply needed)'); return}
-    if (!claude) {return}
-    if (pausedNow()) {console.log('  budget at the pause line: reply draft skipped'); return}
-    if (creatorRepliesPaused()) {
-      counts.queue_paused_drafts++
-      console.log(`  creator-reply queue full (${queue.creator_replies} waiting, cap ${QUEUE_CAPS.creator_replies}; ${queue.actionable} approvals, cap ${QUEUE_CAPS.actionable}): draft skipped`)
+    // Pending drafts this reply answers, and how long the oldest message waited.
+    const replayed = g.turns.map((t) => replayRows.get(uidKey(t.m))).filter((r): r is PendingDraft => !!r)
+    // Late only for messages that waited in the list (not old mail read for the first time).
+    const oldest = replayed.map((r) => r.received_at).filter((d): d is string => !!d).sort()[0] ?? null
+    const late = replayed.length > 0 && isLateReply(oldest, runStart)
+    if (g.turns.some((t) => t.sensitive)) {
+      console.log('  draft: none (flagged message, question item instead)')
+      await settlePending(replayed, 'dropped', null, 'Flagged on a second read: a question item, no draft.')
       return
+    }
+    if (!g.turns.some((t) => t.c.needs_reply)) {
+      console.log('  draft: none (no reply needed)')
+      await settlePending(replayed, 'dropped', null, 'No reply needed on a second read.')
+      return
+    }
+    if (!claude) {return}
+    if (pausedNow()) {console.log('  budget at the pause line: reply draft skipped'); keepWaiting(replayed); return}
+    // Queue full: saved to outreach_pending_drafts, drafted by a later run.
+    // A reply waiting 7+ days is drafted anyway, flagged late.
+    if (creatorRepliesPaused() && !late) {
+      counts.queue_paused_drafts++
+      console.log(`  creator-reply queue full (${queue.creator_replies} waiting, cap ${QUEUE_CAPS.creator_replies}; ${queue.actionable} approvals, cap ${QUEUE_CAPS.actionable}): saved to pending drafts`)
+      keepWaiting(replayed)
+      await savePending(g)
+      return
+    }
+    const days = late ? lateDays(oldest, runStart) : 0
+    if (late) {
+      counts.pending_late++
+      console.log(`  late reply: the oldest message came ${days} days ago`)
     }
     const d = await writeDraft({
       kind: 'creator', match: g.match, mailbox: last.m.mailbox, messages: g.turns.map((t) => t.m), classified: g.turns.map((t) => t.c),
-      extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona, feeOnTop,
+      extracted: merged, unread: [...new Set(g.turns.flatMap((t) => t.unread))], persona, feeOnTop, lateDays: late ? days : undefined,
     })
-    await proposeDraft(d, { who, base: last.base, context: ctxG(), dedupe: gk('reply'), priority: 'normal', extraNote: `${personaNote}${paymentTermsNote(g.turns.map((t) => t.c))}${feeOnTopNote(feeOnTop)}` })
+    const lateNote = late ? ` Late reply: their message came ${days} days ago and waited while the approval queue was full.` : ''
+    const r = await proposeDraft(d, {
+      who, base: last.base, context: ctxG(late ? { late_reply: true, late_days: days } : {}), dedupe: gk('reply'), priority: 'normal',
+      extraNote: `${lateNote}${personaNote}${paymentTermsNote(g.turns.map((t) => t.c))}${feeOnTopNote(feeOnTop)}`,
+    })
+    if (r.result === 'queue_full') {
+      keepWaiting(replayed)
+      await savePending(g)
+      return
+    }
+    if (r.result === 'refused') {
+      await settlePending(replayed, 'dropped', null, 'The server refused the draft (see approvals_refused in the run).')
+      return
+    }
+    await settlePending(replayed, 'drafted', r.approvalId ?? null, late ? `Drafted late (${days} days).` : null)
+  }
+
+  // Save a creator's new messages (not re-read ones) to outreach_pending_drafts.
+  // A failure throws: finishGroup's caller holds the cursor back, so the
+  // messages are read again next run and never lost.
+  async function savePending(g: Group) {
+    const items: PendingDraftInput[] = g.turns.filter((t) => !isReplay(t.m)).map((t) => ({
+      lead_id: g.match.lead_id, mailbox_id: t.m.mailbox_id, folder: t.m.folder, uidvalidity: t.m.uidvalidity, uid: t.m.uid,
+      message_id: t.m.message_id, received_at: t.m.received_at ?? t.m.date,
+    }))
+    if (!items.length) {return}
+    if (dry) {console.log(`  would save ${items.length} message(s) to pending drafts`); return}
+    if (!pendingReady) {throw new Error('pending drafts need supabase/approval_queue_migration.sql: the message is read again next run')}
+    const res = await api.savePendingDrafts(runId, items)
+    counts.pending_saved += res.saved
   }
 
   // Payment terms they quoted never stop a draft: they go in the note.
@@ -839,6 +986,7 @@ async function main() {
     extracted: Extracted | null
     unread: string[]
     persona: string | null
+    lateDays?: number // a pending draft answered 7+ days late
   }
   interface WrittenDraft { text: string; needs: string | null; note: string | null; problems: string[]; redrafted: boolean }
 
@@ -886,10 +1034,13 @@ async function main() {
       d.problems.length ? `Writing check still failing after a redraft: ${d.problems.join('; ')}.` : '',
       o.extraNote?.trim() ?? '',
     ].filter(Boolean).join(' ')
-    await propose({
+    const p: Planned = {
       summary: `${d.needs ? 'question with draft' : 'reply draft'} to ${o.who}${d.problems.length ? ' [writing check failed]' : ''}`,
+      draft: true,
       item: { ...o.base, type: d.needs ? 'question' : 'reply', priority: o.priority, subject: o.base.subject, draft: d.text, note: note || null, context: o.context, payload: {}, dedupe_key: o.dedupe },
-    })
+    }
+    const result = await propose(p)
+    return { result, approvalId: p.approval_id }
   }
 
   // ─── Matching ──────────────────────────────────────────────────────────────
@@ -1089,6 +1240,7 @@ async function main() {
       opts.askedBudget ? '' : 'Do not mention budgets.',
       o.unread.length ? `We could not read these links or files: ${o.unread.join(', ')}. Ask them to put the key details (rates per platform and format, top audience countries with %) in the email.` : '',
       o.persona ? `Possible persona account (${o.persona}). Ask politely which accounts they run themselves, without accusing them.` : '',
+      o.lateDays ? `Their message came ${o.lateDays} days ago and this reply is late. Open with one short line thanking them for their patience. No excuse or explanation for the delay.` : '',
     ].filter(Boolean).map((r) => `- ${r}`).join('\n')
     const n = o.messages.length
     return [

@@ -27,6 +27,8 @@ const QUEUE_LABELS: Record<keyof QueueSummary['pending'], string> = {
 
 const PAGE = 50
 
+interface PendingDraft { id: string; lead_id: string; lead_name: string | null; received_at: string | null; late: boolean }
+
 // /admin/outreach/approvals (admin, super_admin): everything the agents want
 // to do that needs a person. Opt-outs first, then brand replies, then the rest.
 export default function ApprovalsPage() {
@@ -61,6 +63,17 @@ export default function ApprovalsPage() {
     if (!data || !hash.startsWith('#approval-')) {return}
     document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
   }, [data])
+  // Creator replies not drafted while the queue was full: listed on the Queue caps card.
+  const [waitingDrafts, setWaitingDrafts] = useState<PendingDraft[]>([])
+  const waitingCount = data?.queue?.pending_drafts?.waiting ?? 0
+  useEffect(() => {
+    if (!waitingCount) {setWaitingDrafts([]); return}
+    void (async () => {
+      const res = await fetch('/api/admin/outreach/approvals/pending-drafts?limit=50')
+      const body = await readJson<{ pending_drafts?: PendingDraft[] }>(res)
+      if (res.ok) {setWaitingDrafts(body.pending_drafts ?? [])}
+    })()
+  }, [waitingCount])
 
   if (me && !me.is_admin) {return <p className="text-sm text-slate-400">Only admins review agent work.</p>}
 
@@ -170,6 +183,24 @@ export default function ApprovalsPage() {
               </li>
             ))}
           </ul>
+          {queue.pending_drafts && queue.pending_drafts.waiting > 0 && (
+            <div className="mt-3 text-xs text-slate-400">
+              <p className="text-slate-300">
+                {queue.pending_drafts.waiting} creator repl{queue.pending_drafts.waiting === 1 ? 'y' : 'ies'} waiting to be drafted. The next run below the cap drafts them oldest first, before new mail; after 7 days they are drafted anyway as late replies.
+              </p>
+              <ul className="mt-1 space-y-0.5">
+                {waitingDrafts.slice(0, 20).map((d) => (
+                  <li key={d.id}>
+                    <a href={`/admin/outreach/creators?q=${encodeURIComponent(d.lead_id)}`} className="text-violet-300 hover:underline">{d.lead_name ?? d.lead_id}</a>
+                    <span className="ml-1 font-mono text-slate-500">{d.lead_id}</span>
+                    {d.received_at && <span> · received {new Date(d.received_at).toLocaleString()}</span>}
+                    {d.late && <span className="ml-1 text-amber-300">· late</span>}
+                  </li>
+                ))}
+                {waitingDrafts.length > 20 && <li>and {waitingDrafts.length - 20} more</li>}
+              </ul>
+            </div>
+          )}
           {(queue.last_24h.expired + queue.last_24h.deferred + queue.last_24h.stale_low_value + queue.last_24h.superseded) > 0 && (
             <p className="mt-2 text-xs text-slate-500">
               Last 24 hours: {queue.last_24h.expired} expired, {queue.last_24h.deferred} deferred, {queue.last_24h.stale_low_value} closed as stale, {queue.last_24h.superseded} superseded.

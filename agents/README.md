@@ -36,7 +36,7 @@ Classify with Haiku 5.5, extract and draft with Sonnet 5.5 (config.yaml `models`
 
 ### Queue caps
 
-At the start of a run the agent reads `GET /approvals/queue`. With 15 creator replies or 25 approvals waiting it drafts no creator replies (`counts.queue_paused_drafts`), and a 409 `queue_full` from the approvals POST is counted (`counts.approvals_queue_full`), not an error. Status changes, Database updates, opt-outs and brand replies always go in. Rules: src/lib/queue/rules.ts (copied into the image).
+At the start of a run the agent reads `GET /approvals/queue`. With 15 creator replies or 25 approvals waiting it drafts no creator replies (`counts.queue_paused_drafts`), and a 409 `queue_full` from the approvals POST is counted (`counts.approvals_queue_full`), not an error. Status changes, Database updates, opt-outs and brand replies always go in. A creator reply not drafted is saved to the pending drafts list (mailbox, folder, UID, Message-ID; never the text); when the queue has room the next run reads those messages again and drafts them oldest first, before new mail, and one waiting 7+ days is drafted anyway as a late reply. If the save fails (for example before supabase/approval_queue_migration.sql), the cursor is held back so the message is read again. Rules: src/lib/queue/rules.ts (copied into the image).
 
 ### Railway
 

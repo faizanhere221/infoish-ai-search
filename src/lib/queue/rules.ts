@@ -16,6 +16,10 @@ export const QUEUE_CAPS = {
 } as const
 
 export const CREATOR_REPLY_STALE_HOURS = 72
+// A creator reply not drafted because the queue was full waits in
+// outreach_pending_drafts; after this many days it is drafted anyway,
+// flagged as a late reply, so nobody waits forever.
+export const PENDING_DRAFT_LATE_DAYS = 7
 // Tier 1 proposals expire after 14 days and briefs after 21
 // (PROPOSAL_EXPIRY_DAYS / BRIEF_EXPIRY_DAYS in src/lib/seo/shadow.ts, stored
 // as expires_at when they are made).
@@ -74,6 +78,9 @@ export type GenerationDecision = { ok: true } | { ok: false; code: 'queue_full';
 export function generationAllowed(i: QueueItem, c: QueueCounts): GenerationDecision {
   const kind = queueKind(i)
   if (isProtected(kind, i.priority) || kind === 'report') {return { ok: true }}
+  // A late reply (waited PENDING_DRAFT_LATE_DAYS in outreach_pending_drafts) is
+  // drafted at any queue length instead of waiting again.
+  if (kind === 'creator_reply' && i.context?.late_reply === true) {return { ok: true }}
   if (c.actionable >= QUEUE_CAPS.actionable) {
     return { ok: false, code: 'queue_full', reason: `${c.actionable} approvals are waiting (cap ${QUEUE_CAPS.actionable}): new drafts pause until the queue is shorter. Brand replies and opt-outs still come in.` }
   }
@@ -124,6 +131,40 @@ export interface QueueSummary {
   pending: { actionable: number; creator_replies: number; seo_tier1: number; seo_briefs: number; blog_drafts: number; seed_pending: number }
   caps: typeof QUEUE_CAPS
   last_24h: { expired: number; deferred: number; stale_low_value: number; superseded: number }
+  // Creator replies not drafted yet because the queue was full (schema 10).
+  pending_drafts?: { waiting: number; late: number; oldest_at: string | null }
+}
+
+/** Waited long enough to be drafted at any queue length. */
+export function isLateReply(receivedAt: string | null, now: Date): boolean {
+  const t = receivedAt ? Date.parse(receivedAt) : NaN
+  return Number.isFinite(t) && now.getTime() - t > PENDING_DRAFT_LATE_DAYS * 86_400_000
+}
+
+export function lateDays(receivedAt: string | null, now: Date): number {
+  const t = receivedAt ? Date.parse(receivedAt) : NaN
+  return Number.isFinite(t) ? Math.floor((now.getTime() - t) / 86_400_000) : 0
+}
+
+export interface PendingDraftRow { id: string; lead_id: string; received_at: string | null }
+
+/**
+ * Which waiting replies the next run drafts, oldest first: every late one,
+ * then the others while the queue has room (room = creator replies the
+ * queue still takes; the run counts each draft it adds, so this is a ceiling).
+ */
+export function pickPendingDrafts<T extends PendingDraftRow>(rows: T[], room: number, now: Date): T[] {
+  const sorted = [...rows].sort((a, b) => (a.received_at ?? '').localeCompare(b.received_at ?? ''))
+  const leads = new Set<string>()
+  const out: T[] = []
+  for (const r of sorted) {
+    // Every waiting message of a creator goes together (one reply covers them).
+    if (isLateReply(r.received_at, now) || leads.has(r.lead_id) || leads.size < Math.max(0, room)) {
+      leads.add(r.lead_id)
+      out.push(r)
+    }
+  }
+  return out
 }
 
 /** Briefing lines: queues at or over their cap, and what closed or deferred in the last day. */
@@ -135,6 +176,10 @@ export function queueLines(s: QueueSummary): string[] {
   }
   for (const k of Object.keys(labels) as (keyof QueueSummary['pending'])[]) {
     if (s.pending[k] >= s.caps[k]) {out.push(`Queue full: ${labels[k]} ${s.pending[k]} of ${s.caps[k]}, new ones pause.`)}
+  }
+  const p = s.pending_drafts
+  if (p && p.waiting > 0) {
+    out.push(`${p.waiting} creator repl${p.waiting === 1 ? 'y' : 'ies'} waiting to be drafted (queue was full)${p.late ? `, ${p.late} older than ${PENDING_DRAFT_LATE_DAYS} days: drafted next run as late replies` : ''}.`)
   }
   const l = s.last_24h
   if (l.expired || l.deferred || l.stale_low_value || l.superseded) {

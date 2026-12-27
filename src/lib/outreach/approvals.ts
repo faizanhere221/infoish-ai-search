@@ -116,6 +116,9 @@ export interface ApprovalContext {
   match_via?: string | null
   // Who wrote, as Agent 5 classified the sender: creator, brand, agency_or_manager, service, unknown.
   sender_kind?: string | null
+  // Drafted late: it waited in outreach_pending_drafts while the queue was full.
+  late_reply?: boolean
+  late_days?: number
 }
 
 const text = (max: number) => z.string().max(max).nullable().optional()
@@ -132,6 +135,10 @@ const contextSchema = z.object({
   // How the reply was matched: email, domain, thread (in_reply_to) or thread (subject).
   match_via: text(255),
   sender_kind: text(50),
+  // A creator reply drafted after waiting in outreach_pending_drafts past
+  // PENDING_DRAFT_LATE_DAYS (src/lib/queue/rules.ts): passes the queue cap.
+  late_reply: z.boolean().optional(),
+  late_days: z.number().int().min(0).max(3650).optional(),
 }).strict()
 
 export const approvalCreateSchema = z.object({

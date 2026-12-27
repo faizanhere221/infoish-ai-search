@@ -90,6 +90,8 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     rules: [
       { method: 'GET', path: new RegExp(`^${O}/approvals$`) },
       { method: 'GET', path: new RegExp(`^${O}/approvals/queue$`) },
+      // Outreach agent only (the route checks the agent name).
+      { method: 'GET', path: new RegExp(`^${O}/approvals/pending-drafts$`) },
     ],
   },
   'briefing:read': {
@@ -118,7 +120,12 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
   },
   'approvals:write': {
     label: 'Add items to the approval queue',
-    rules: [{ method: 'POST', path: new RegExp(`^${O}/approvals$`) }],
+    rules: [
+      { method: 'POST', path: new RegExp(`^${O}/approvals$`) },
+      // Creator replies not drafted while the queue is full (outreach agent only, checked in the route).
+      { method: 'POST', path: new RegExp(`^${O}/approvals/pending-drafts$`) },
+      { method: 'PATCH', path: new RegExp(`^${O}/approvals/pending-drafts$`) },
+    ],
   },
   'runs:write': {
     label: 'Record its runs, reserve and settle its API cost, and read the month-to-date cost',

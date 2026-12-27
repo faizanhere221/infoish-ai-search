@@ -900,15 +900,48 @@ await check('queue: briefing lines name full queues and what closed', () => {
   for (const l of lines) {assert.ok(!/[\u2013\u2014]/.test(l), 'no dashes')}
 })
 
+await check('queue: pending drafts drafted oldest first, late ones always, one creator together', () => {
+  const now = new Date('2026-12-27T12:00:00Z')
+  const ago = (d) => new Date(now.getTime() - d * 86_400_000).toISOString()
+  const rows = [
+    { id: 'a', lead_id: 'C-1', received_at: ago(2) },
+    { id: 'b', lead_id: 'C-2', received_at: ago(9) },
+    { id: 'c', lead_id: 'C-3', received_at: ago(3) },
+    { id: 'd', lead_id: 'C-1', received_at: ago(1) },
+    { id: 'e', lead_id: 'C-4', received_at: ago(4) },
+  ]
+  assert.deepEqual(queue.pickPendingDrafts(rows, 0, now).map((r) => r.id), ['b'])
+  assert.deepEqual(queue.pickPendingDrafts(rows, 2, now).map((r) => r.id), ['b', 'e'])
+  assert.deepEqual(queue.pickPendingDrafts(rows, 3, now).map((r) => r.id), ['b', 'e', 'c'])
+  assert.deepEqual(queue.pickPendingDrafts(rows, 4, now).map((r) => r.id), ['b', 'e', 'c', 'a', 'd'])
+  assert.equal(queue.isLateReply(ago(7.01), now), true)
+  assert.equal(queue.isLateReply(ago(6.9), now), false)
+  assert.equal(queue.isLateReply(null, now), false)
+  assert.equal(queue.lateDays(ago(9.5), now), 9)
+  // A late reply passes a full queue; a normal one does not.
+  assert.equal(queue.generationAllowed(qItem({ context: { category: 'other', late_reply: true } }), { actionable: 30, creator_replies: 20 }).ok, true)
+  assert.equal(queue.generationAllowed(qItem({ context: { category: 'other' } }), { actionable: 30, creator_replies: 20 }).ok, false)
+  const lines = queue.queueLines({ pending: { actionable: 0, creator_replies: 0, seo_tier1: 0, seo_briefs: 0, blog_drafts: 0, seed_pending: 0 }, caps: queue.QUEUE_CAPS,
+    last_24h: { expired: 0, deferred: 0, stale_low_value: 0, superseded: 0 }, pending_drafts: { waiting: 3, late: 1, oldest_at: ago(9) } })
+  assert.ok(lines.some((l) => l.startsWith('3 creator replies waiting to be drafted') && l.includes('1 older than 7 days')), lines.join(' | '))
+})
+
 await check('queue: the migration, version and wiring', () => {
   const sql = readFileSync(path.join(REPO_ROOT, 'supabase/approval_queue_migration.sql'), 'utf8')
   for (const s of ['SELECT 10', 'ADD COLUMN IF NOT EXISTS deferred_count', 'ADD COLUMN IF NOT EXISTS deferred_at', 'ADD COLUMN IF NOT EXISTS closed_reason',
-    "closed_reason IN ('expired', 'stale_low_value', 'superseded')", "closed_reason IS NULL OR status = 'rejected'"]) {
+    "closed_reason IN ('expired', 'stale_low_value', 'superseded')", "closed_reason IS NULL OR status = 'rejected'",
+    'CREATE TABLE IF NOT EXISTS outreach_pending_drafts', 'REFERENCES outreach_creators(lead_id) ON DELETE CASCADE', 'UNIQUE (mailbox_id, folder, uidvalidity, uid)',
+    'ALTER TABLE outreach_pending_drafts ENABLE ROW LEVEL SECURITY', 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.outreach_pending_drafts TO service_role']) {
     assert.ok(sql.includes(s), `missing ${s}`)
   }
   assert.ok(!/TO (anon|authenticated)/.test(sql))
   assert.ok(readFileSync(path.join(REPO_ROOT, 'src/lib/seo/server.ts'), 'utf8').includes('queue: 10'))
   assert.ok(readFileSync(path.join(REPO_ROOT, 'src/lib/agent-access.ts'), 'utf8').includes('/approvals/queue'))
+  assert.ok(readFileSync(path.join(REPO_ROOT, 'src/lib/agent-access.ts'), 'utf8').includes('/approvals/pending-drafts'))
+  // The pending list never stores the message text, and only the outreach key writes it.
+  assert.ok(!/\btext\b\s+TEXT|body\s+TEXT/i.test(sql.slice(sql.indexOf('CREATE TABLE IF NOT EXISTS outreach_pending_drafts'))))
+  const pd = readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/outreach/approvals/pending-drafts/route.ts'), 'utf8')
+  assert.ok(pd.includes("caller.agentName === 'outreach'"))
   assert.ok(readFileSync(path.join(REPO_ROOT, 'src/app/api/cron/daily-summary/route.ts'), 'utf8').includes('runQueueExpiry'))
   assert.ok(readFileSync(path.join(REPO_ROOT, 'agents/Dockerfile'), 'utf8').includes('src/lib/queue/rules.ts'))
   for (const f of ['src/app/api/admin/seo/proposals/route.ts', 'src/app/api/admin/seo/briefs/route.ts', 'src/app/api/admin/seo/briefs/[id]/draft/route.ts']) {

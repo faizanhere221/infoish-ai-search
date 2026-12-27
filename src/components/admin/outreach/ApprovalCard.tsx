@@ -271,6 +271,9 @@ export function ApprovalCard({ item, onDecide }: {
           {item.apply_error && (
             <p className="mt-1 flex items-center gap-1 text-xs text-red-300"><AlertTriangle className="h-3.5 w-3.5" /> Not applied: {item.apply_error}</p>
           )}
+          {ctx.late_reply && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> Late reply: their message came {ctx.late_days ?? 7}+ days ago and waited while the queue was full.</p>
+          )}
           {pending && (item.deferred_count ?? 0) > 0 && (
             <p className="mt-1 flex items-center gap-1 text-xs text-amber-300"><AlertTriangle className="h-3.5 w-3.5" /> Draft is 3+ days old: check it still fits.</p>
           )}

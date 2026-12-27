@@ -224,6 +224,72 @@ async function findFolders(client: ImapFlow, wanted: string[]): Promise<string[]
   return [...new Set(out)]
 }
 
+// One message from its raw source (shared by the cursor fetch and the
+// pending-draft fetch by UID).
+async function parseMessage(
+  source: Buffer, uid: number, internal: Date | null,
+  mailbox: { id: string; address: string }, path: string, uidvalidity: string,
+  win: Pick<FetchWindow, 'maxChars' | 'maxImages' | 'maxPdfs' | 'maxPdfBytes'>,
+): Promise<MailMessage> {
+  const parsed = await simpleParser(source)
+  const from = firstAddress(parsed.from)
+  const replyTo = firstAddress(parsed.replyTo)
+  const header = (k: string) => {
+    const v = parsed.headers.get(k)
+    return typeof v === 'string' ? v : v && typeof v === 'object' && 'value' in v ? String((v as { value: unknown }).value) : null
+  }
+  const body = cleanBody(parsed, win.maxChars)
+  const auto = header('auto-submitted')
+  const images: MailImage[] = []
+  for (const a of parsed.attachments) {
+    if (images.length >= win.maxImages) {break}
+    if (!IMAGE_TYPES.has(a.contentType)) {continue}
+    images.push({
+      filename: a.filename ?? 'image',
+      content_type: a.contentType,
+      size: a.size,
+      base64: a.size <= IMAGE_MAX_BYTES ? a.content.toString('base64') : null,
+    })
+  }
+  const pdfs: MailImage[] = []
+  for (const a of parsed.attachments) {
+    if (pdfs.length >= win.maxPdfs) {break}
+    const isPdf = a.contentType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? '')
+    if (!isPdf) {continue}
+    pdfs.push({
+      filename: a.filename ?? 'file.pdf',
+      content_type: 'application/pdf',
+      size: a.size,
+      base64: a.size <= win.maxPdfBytes ? a.content.toString('base64') : null,
+    })
+  }
+  const date = parsed.date ?? internal
+  return {
+    mailbox_id: mailbox.id,
+    mailbox: mailbox.address,
+    folder: path,
+    uid: uid,
+    uidvalidity,
+    message_id: parsed.messageId ?? null,
+    in_reply_to: parsed.inReplyTo ?? null,
+    references: Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [],
+    date: date ? date.toISOString() : null,
+    received_at: internal ? internal.toISOString() : null,
+    from_address: from.address,
+    from_name: from.name,
+    reply_to: replyTo.address,
+    to: allAddresses(parsed.to),
+    subject: parsed.subject ?? null,
+    text: body.text,
+    quoted: body.quoted,
+    auto_submitted: !!auto && auto.toLowerCase() !== 'no',
+    attachments: parsed.attachments.map((a) => ({ filename: a.filename ?? 'file', content_type: a.contentType, size: a.size })),
+    images,
+    pdfs,
+    thread: null,
+  }
+}
+
 export async function fetchMailbox(
   mailbox: { id: string; address: string },
   conn: { host: string; port: number; password: string },
@@ -299,64 +365,8 @@ export async function fetchMailbox(
           for await (const msg of client.fetch(uids.join(','), { uid: true, source: true, internalDate: true }, { uid: true })) {
             lastUid = Math.max(lastUid, msg.uid)
             if (!msg.source) {continue}
-            const parsed = await simpleParser(msg.source)
-            const from = firstAddress(parsed.from)
-            const replyTo = firstAddress(parsed.replyTo)
-            const header = (k: string) => {
-              const v = parsed.headers.get(k)
-              return typeof v === 'string' ? v : v && typeof v === 'object' && 'value' in v ? String((v as { value: unknown }).value) : null
-            }
-            const body = cleanBody(parsed, win.maxChars)
-            const auto = header('auto-submitted')
-            const images: MailImage[] = []
-            for (const a of parsed.attachments) {
-              if (images.length >= win.maxImages) {break}
-              if (!IMAGE_TYPES.has(a.contentType)) {continue}
-              images.push({
-                filename: a.filename ?? 'image',
-                content_type: a.contentType,
-                size: a.size,
-                base64: a.size <= IMAGE_MAX_BYTES ? a.content.toString('base64') : null,
-              })
-            }
-            const pdfs: MailImage[] = []
-            for (const a of parsed.attachments) {
-              if (pdfs.length >= win.maxPdfs) {break}
-              const isPdf = a.contentType === 'application/pdf' || /\.pdf$/i.test(a.filename ?? '')
-              if (!isPdf) {continue}
-              pdfs.push({
-                filename: a.filename ?? 'file.pdf',
-                content_type: 'application/pdf',
-                size: a.size,
-                base64: a.size <= win.maxPdfBytes ? a.content.toString('base64') : null,
-              })
-            }
             const internal = msg.internalDate instanceof Date ? msg.internalDate : receivedAt.get(msg.uid) ?? null
-            const date = parsed.date ?? internal
-            messages.push({
-              mailbox_id: mailbox.id,
-              mailbox: mailbox.address,
-              folder: path,
-              uid: msg.uid,
-              uidvalidity,
-              message_id: parsed.messageId ?? null,
-              in_reply_to: parsed.inReplyTo ?? null,
-              references: Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [],
-              date: date ? date.toISOString() : null,
-              received_at: internal ? internal.toISOString() : null,
-              from_address: from.address,
-              from_name: from.name,
-              reply_to: replyTo.address,
-              to: allAddresses(parsed.to),
-              subject: parsed.subject ?? null,
-              text: body.text,
-              quoted: body.quoted,
-              auto_submitted: !!auto && auto.toLowerCase() !== 'no',
-              attachments: parsed.attachments.map((a) => ({ filename: a.filename ?? 'file', content_type: a.contentType, size: a.size })),
-              images,
-              pdfs,
-              thread: null,
-            })
+            messages.push(await parseMessage(msg.source, msg.uid, internal, mailbox, path, uidvalidity, win))
           }
         }
         // --start-from with nothing read past it: start after the newest
@@ -377,4 +387,68 @@ export async function fetchMailbox(
     await client.logout().catch(() => undefined)
   }
   return { messages, cursor, folders: paths, more }
+}
+
+export interface UidRef { folder: string; uidvalidity: string; uid: number }
+
+/**
+ * Read given messages again by UID (pending drafts: replies saved while the
+ * approval queue was full). Read-only (EXAMINE + BODY.PEEK, as above); the
+ * cursor is untouched. A folder whose UIDVALIDITY changed, or a message no
+ * longer there, comes back in `missing`.
+ */
+export async function fetchByUid(
+  mailbox: { id: string; address: string },
+  conn: { host: string; port: number; password: string },
+  refs: UidRef[],
+  win: Pick<FetchWindow, 'maxChars' | 'maxImages' | 'maxPdfs' | 'maxPdfBytes'>,
+): Promise<{ messages: MailMessage[]; missing: UidRef[] }> {
+  const client = new ImapFlow({
+    host: conn.host,
+    port: conn.port,
+    secure: conn.port === 993,
+    auth: { user: mailbox.address, pass: conn.password },
+    logger: false,
+  })
+  const messages: MailMessage[] = []
+  const missing: UidRef[] = []
+  const byFolder = new Map<string, UidRef[]>()
+  for (const r of refs) {byFolder.set(r.folder, [...(byFolder.get(r.folder) ?? []), r])}
+  await client.connect()
+  try {
+    for (const [path, list] of byFolder) {
+      let lock: Awaited<ReturnType<typeof client.getMailboxLock>>
+      try {
+        lock = await client.getMailboxLock(path, { readOnly: true, description: 'agent-outreach pending drafts' })
+      } catch {
+        missing.push(...list)
+        continue
+      }
+      try {
+        const uidvalidity = String(client.mailbox ? client.mailbox.uidValidity : '')
+        const wanted = list.filter((r) => r.uidvalidity === uidvalidity)
+        missing.push(...list.filter((r) => r.uidvalidity !== uidvalidity))
+        const found = new Set<number>()
+        if (wanted.length) {
+          for await (const msg of client.fetch(wanted.map((r) => r.uid).join(','), { uid: true, source: true, internalDate: true }, { uid: true })) {
+            if (!msg.source) {continue}
+            found.add(msg.uid)
+            const internal = msg.internalDate instanceof Date ? msg.internalDate : null
+            messages.push(await parseMessage(msg.source, msg.uid, internal, mailbox, path, uidvalidity, win))
+          }
+        }
+        missing.push(...wanted.filter((r) => !found.has(r.uid)))
+      } finally {
+        lock.release()
+      }
+    }
+    try {
+      await lookupThreads(client, mailbox.address.toLowerCase(), messages.filter((m) => m.in_reply_to || m.references.length || /^\s*re\s*:/i.test(m.subject ?? '')))
+    } catch {
+      // Thread matching is a fallback.
+    }
+  } finally {
+    await client.logout().catch(() => undefined)
+  }
+  return { messages, missing }
 }

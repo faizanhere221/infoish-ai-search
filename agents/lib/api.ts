@@ -62,6 +62,22 @@ export interface Activity {
   undone_at?: string | null
 }
 
+export interface PendingDraftInput {
+  lead_id: string
+  mailbox_id: string
+  folder: string
+  uidvalidity: string
+  uid: number
+  message_id: string | null
+  received_at: string | null
+}
+
+export interface PendingDraft extends PendingDraftInput {
+  id: string
+  status: 'waiting' | 'drafted' | 'dropped'
+  late: boolean
+}
+
 export interface ApprovalInput {
   type: string
   priority?: 'opt_out' | 'urgent' | 'normal'
@@ -247,6 +263,21 @@ export class AdminApi {
   // Queue caps (scope approvals:read): pending counts and what is paused.
   queueStatus() {
     return this.call<{ counts: { actionable: number; creator_replies: number }; paused: { drafts: boolean; creator_replies: boolean } }>('GET', '/approvals/queue')
+  }
+
+  // Creator replies not drafted while the queue was full (outreach agent only;
+  // GET approvals:read, POST / PATCH approvals:write). 409 before
+  // supabase/approval_queue_migration.sql (GET answers ready: false).
+  pendingDrafts() {
+    return this.call<{ ready: boolean; late_days: number; pending_drafts: PendingDraft[] }>('GET', '/approvals/pending-drafts?limit=200')
+  }
+
+  savePendingDrafts(runId: string | null, items: PendingDraftInput[]) {
+    return this.call<{ saved: number }>('POST', '/approvals/pending-drafts', { run_id: runId, items })
+  }
+
+  markPendingDrafts(ids: string[], status: 'drafted' | 'dropped', approvalId: string | null, note: string | null) {
+    return this.call<{ updated: number }>('PATCH', '/approvals/pending-drafts', { ids, status, approval_id: approvalId, note })
   }
 
   addApproval(item: ApprovalInput) {

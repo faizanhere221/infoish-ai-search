@@ -1,7 +1,7 @@
 import { createServerSupabase } from '@/lib/db'
 import { SEO_SCHEMA } from '@/lib/seo/server'
 import {
-  CLOSED_NOTES, creatorReplyAction, QUEUE_CAPS, queueKind, type AgeingItem, type QueueCounts, type QueueItem, type QueueSummary,
+  CLOSED_NOTES, creatorReplyAction, isLateReply, QUEUE_CAPS, queueKind, type AgeingItem, type QueueCounts, type QueueItem, type QueueSummary,
 } from '@/lib/queue/rules'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -82,8 +82,21 @@ export async function queueSummary(supabase: Supabase, now = new Date()): Promis
     pending: { ...counts, blog_drafts: drafts ?? 0 },
     caps: QUEUE_CAPS,
     last_24h: last,
+    ...(ready ? { pending_drafts: await pendingDraftCounts(supabase, now) } : {}),
   }
 }
+
+/** Creator replies waiting to be drafted (outreach_pending_drafts). */
+export async function pendingDraftCounts(supabase: Supabase, now = new Date()): Promise<NonNullable<QueueSummary['pending_drafts']>> {
+  const { data, error } = await supabase.from('outreach_pending_drafts').select('received_at')
+    .eq('status', 'waiting').order('received_at', { ascending: true }).limit(5000)
+  if (error) {throw error}
+  const rows = (data ?? []) as { received_at: string | null }[]
+  return { waiting: rows.length, late: rows.filter((r) => isLateReply(r.received_at, now)).length, oldest_at: rows[0]?.received_at ?? null }
+}
+
+// Drafted / dropped rows are kept this long for the record, then removed.
+export const PENDING_DRAFT_KEEP_DAYS = 30
 
 /** Closes pending approval items (no person decided): status rejected with the reason. */
 async function closeApprovals(supabase: Supabase, ids: string[], reason: keyof typeof CLOSED_NOTES, ready: boolean, now: string): Promise<number> {
@@ -98,7 +111,7 @@ async function closeApprovals(supabase: Supabase, ids: string[], reason: keyof t
   return n
 }
 
-export interface ExpiryResult { tier1_expired: number; briefs_expired: number; deferred: number; stale_low_value: number }
+export interface ExpiryResult { tier1_expired: number; briefs_expired: number; deferred: number; stale_low_value: number; pending_drafts_removed: number }
 
 /**
  * The daily expiry (/api/cron/daily-summary): Tier 1 proposals past 14
@@ -110,7 +123,7 @@ export interface ExpiryResult { tier1_expired: number; briefs_expired: number; d
 export async function runQueueExpiry(supabase: Supabase, now = new Date()): Promise<ExpiryResult> {
   const ready = await queueReady(supabase)
   const iso = now.toISOString()
-  const out: ExpiryResult = { tier1_expired: 0, briefs_expired: 0, deferred: 0, stale_low_value: 0 }
+  const out: ExpiryResult = { tier1_expired: 0, briefs_expired: 0, deferred: 0, stale_low_value: 0, pending_drafts_removed: 0 }
 
   // SEO Tier 1 proposals (expires_at set at propose, 14 days). Shadow rows have no approval and stay for scoring.
   const { data: props, error: pErr } = await supabase.from('seo_proposals').select('id, approval_id')
@@ -153,6 +166,13 @@ export async function runQueueExpiry(supabase: Supabase, now = new Date()): Prom
       out.deferred += (data ?? []).length
     }
     out.stale_low_value = await closeApprovals(supabase, stale, 'stale_low_value', ready, iso)
+
+    // Pending drafts already drafted or dropped: kept 30 days, then removed.
+    const cutoff = new Date(now.getTime() - PENDING_DRAFT_KEEP_DAYS * 86_400_000).toISOString()
+    const { data: gone, error: gErr } = await supabase.from('outreach_pending_drafts').delete()
+      .neq('status', 'waiting').lt('done_at', cutoff).select('id')
+    if (gErr) {throw gErr}
+    out.pending_drafts_removed = (gone ?? []).length
   }
   return out
 }
