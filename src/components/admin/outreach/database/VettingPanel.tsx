@@ -7,7 +7,7 @@ import { countryCode, countryName } from '@/lib/outreach/database'
 import { karachiToday } from '@/lib/outreach/rules'
 import {
   VETTING_PERIOD_LABELS, VETTING_PERIODS, VETTING_SOURCE_LABELS, VETTING_SOURCES, VETTING_STATUS_LABELS, VETTING_VALID_DAYS,
-  isVettingValid, targetShareFromCountries, vettingReasons, type VettingRow, type VettingStatus, type VettingSummary,
+  isVettingValid, targetShareFromCountries, vettingReasons, vettingVerdict, type VettingRow, type VettingStatus, type VettingSummary,
 } from '@/lib/outreach/vetting'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, Card, ghostButtonClass, inputClass, safeHref, selectClass } from '@/components/admin/outreach/ui'
@@ -240,7 +240,9 @@ export function VettingPanel({ leadId, vetting }: { leadId: string; vetting: { c
             <tbody className="divide-y divide-slate-800/70">
               {checks.map((c) => {
                 const valid = isVettingValid(c, today)
-                const reasons = vettingReasons(Number(c.ads_share_pct), Number(c.target_country_share_pct))
+                // The rules in code, so a row reads the same before and after the presenter migration.
+                const verdict = vettingVerdict(Number(c.ads_share_pct), Number(c.target_country_share_pct), c.presenter_real)
+                const reasons = vettingReasons(Number(c.ads_share_pct), Number(c.target_country_share_pct), c.presenter_real)
                 return (
                   <tr key={c.id} className={cn('align-top text-slate-300', !valid && 'opacity-60')}>
                     <td className="whitespace-nowrap py-2 pr-3">
@@ -248,7 +250,7 @@ export function VettingPanel({ leadId, vetting }: { leadId: string; vetting: { c
                       <div className="text-[11px] text-slate-500">{VETTING_PERIOD_LABELS[c.period]}{valid ? `, valid until ${c.expires_on}` : ', expired'}</div>
                     </td>
                     <td className="py-2 pr-3">
-                      <VettingBadge status={c.verdict} />
+                      <VettingBadge status={verdict} />
                       {reasons.length > 0 && <div className="mt-0.5 text-[11px] text-amber-200/80">{reasons.join(', ')}</div>}
                     </td>
                     <td className="py-2 pr-3 text-right">{pct(c.ads_share_pct)}</td>
@@ -278,7 +280,7 @@ export function VettingPanel({ leadId, vetting }: { leadId: string; vetting: { c
         </div>
       )}
       <p className="mt-3 text-xs text-slate-500">
-        Numbers come from the creator&apos;s own analytics, as shown. No score or ratio is built from YouTube API data. Red: ads traffic over 20% or target countries under 40%. Amber: ads 10 to 20% or target 40 to 60%. A check counts for {VETTING_VALID_DAYS} days. Brands only ever see &quot;Audience and traffic verified on &lt;date&gt;&quot;.
+        Numbers come from the creator&apos;s own analytics, as shown. No score or ratio is built from YouTube API data. Red: presenter not real, ads traffic over 20% or target countries under 40%. Amber: ads 10 to 20% or target 40 to 60%. A check counts for {VETTING_VALID_DAYS} days. Brands only ever see &quot;Audience and traffic verified on &lt;date&gt;&quot;.
       </p>
     </Card>
   )

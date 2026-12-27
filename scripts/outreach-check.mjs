@@ -578,6 +578,24 @@ async function databaseChecks() {
     assert.deepEqual(vet.vettingReasons(5, 80), [])
   })
 
+  await check('vetting: presenter not real is red whatever the numbers; not checked changes nothing', () => {
+    const v = vet.vettingVerdict
+    assert.equal(v(0, 100, false), 'red')
+    assert.equal(v(15, 90, false), 'red')
+    assert.equal(v(0, 100, true), 'green'); assert.equal(v(0, 100, null), 'green'); assert.equal(v(0, 100), 'green')
+    assert.equal(v(15, 90, null), 'amber'); assert.equal(v(15, 90, true), 'amber')
+    assert.deepEqual(vet.vettingReasons(5, 80, false), ['Presenter not real'])
+    assert.deepEqual(vet.vettingReasons(5, 80, null), [])
+    const row = { checked_at: '2026-12-01', created_at: '2026-12-01T10:00:00Z', expires_on: '2027-03-01', ads_share_pct: 5, target_country_share_pct: 80 }
+    assert.equal(vet.vettingSummary([{ ...row, presenter_real: false }], '2026-12-28').status, 'red')
+    assert.equal(vet.vettingSummary([{ ...row, presenter_real: null }], '2026-12-28').status, 'green')
+    assert.ok(!vet.shortlistEligible(vet.vettingSummary([{ ...row, presenter_real: false }], '2026-12-28').status))
+    // The SQL generated column (outreach_vetting_presenter_migration.sql) has the same rule.
+    const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_vetting_presenter_migration.sql'), 'utf8')
+    assert.match(sql, /WHEN presenter_real IS FALSE OR ads_share_pct > 20 OR target_country_share_pct < 40 THEN 'red'/)
+    assert.match(sql, /WHEN ads_share_pct >= 10 OR target_country_share_pct <= 60 THEN 'amber'/)
+  })
+
   await check('vetting: valid for 90 days; the latest check counts, even a red one; shortlists take green or amber only', () => {
     assert.equal(vet.vettingExpiresOn('2026-10-01'), '2026-12-30')
     assert.ok(vet.isVettingValid({ checked_at: '2026-10-01' }, '2026-12-29'))

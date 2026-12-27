@@ -68,9 +68,12 @@ export interface VettingRow {
   created_at: string
 }
 
-// The fixed rules. Red first, then amber, else green.
-export function vettingVerdict(adsSharePct: number, targetCountrySharePct: number): VettingVerdict {
-  if (adsSharePct > VETTING_ADS_RED || targetCountrySharePct < VETTING_TARGET_RED) {return 'red'}
+// The fixed rules. Red first, then amber, else green. A presenter checked
+// and found not real is red whatever the numbers; not checked (null or
+// left out) changes nothing. Mirrored by creator_vetting.verdict
+// (supabase/outreach_vetting_presenter_migration.sql).
+export function vettingVerdict(adsSharePct: number, targetCountrySharePct: number, presenterReal: boolean | null = null): VettingVerdict {
+  if (presenterReal === false || adsSharePct > VETTING_ADS_RED || targetCountrySharePct < VETTING_TARGET_RED) {return 'red'}
   if (adsSharePct >= VETTING_ADS_AMBER || targetCountrySharePct <= VETTING_TARGET_AMBER) {return 'amber'}
   return 'green'
 }
@@ -78,8 +81,9 @@ export function vettingVerdict(adsSharePct: number, targetCountrySharePct: numbe
 const pctText = (n: number) => `${Number(n.toFixed(1))}%`
 
 // Why a check is amber or red, one line per rule it hit. Empty for green.
-export function vettingReasons(adsSharePct: number, targetCountrySharePct: number): string[] {
+export function vettingReasons(adsSharePct: number, targetCountrySharePct: number, presenterReal: boolean | null = null): string[] {
   const out: string[] = []
+  if (presenterReal === false) {out.push('Presenter not real')}
   if (adsSharePct > VETTING_ADS_RED) {out.push(`Ads traffic ${pctText(adsSharePct)} (over ${VETTING_ADS_RED}%)`)}
   else if (adsSharePct >= VETTING_ADS_AMBER) {out.push(`Ads traffic ${pctText(adsSharePct)} (${VETTING_ADS_AMBER} to ${VETTING_ADS_RED}%)`)}
   if (targetCountrySharePct < VETTING_TARGET_RED) {out.push(`Target countries ${pctText(targetCountrySharePct)} (under ${VETTING_TARGET_RED}%)`)}
@@ -121,18 +125,19 @@ export interface VettingSummary {
   reasons: string[]
 }
 
-export function vettingSummary(rows: Pick<VettingRow, 'checked_at' | 'created_at' | 'expires_on' | 'ads_share_pct' | 'target_country_share_pct'>[], today: string): VettingSummary {
+export function vettingSummary(rows: (Pick<VettingRow, 'checked_at' | 'created_at' | 'expires_on' | 'ads_share_pct' | 'target_country_share_pct'> & { presenter_real?: boolean | null })[], today: string): VettingSummary {
   const latest = latestVetting(rows)
   if (!latest) {return { status: 'none', verdict: null, checked_at: null, expires_on: null, reasons: [] }}
   const ads = Number(latest.ads_share_pct)
   const target = Number(latest.target_country_share_pct)
-  const verdict = vettingVerdict(ads, target)
+  const presenter = latest.presenter_real ?? null
+  const verdict = vettingVerdict(ads, target, presenter)
   return {
     status: isVettingValid(latest, today) ? verdict : 'expired',
     verdict,
     checked_at: latest.checked_at,
     expires_on: latest.expires_on || vettingExpiresOn(latest.checked_at),
-    reasons: vettingReasons(ads, target),
+    reasons: vettingReasons(ads, target, presenter),
   }
 }
 

@@ -69,7 +69,8 @@ function seoMetaLine(p: Payload): string | null {
 function VettingProposal({ vetting, onChange, onRemove }: { vetting: Payload; onChange: (v: Payload) => void; onRemove: () => void }) {
   const ads = Number(vetting.ads_share_pct)
   const target = Number(vetting.target_country_share_pct)
-  const verdict = Number.isFinite(ads) && Number.isFinite(target) ? vettingVerdict(ads, target) : null
+  const presenter = typeof vetting.presenter_real === 'boolean' ? vetting.presenter_real : null
+  const verdict = Number.isFinite(ads) && Number.isFinite(target) ? vettingVerdict(ads, target, presenter) : null
   const countries = Array.isArray(vetting.top_countries) ? (vetting.top_countries as VettingCountry[]) : []
   const num = (v: string) => (v.trim() === '' ? null : Number(v))
   return (
@@ -109,7 +110,7 @@ function VettingProposal({ vetting, onChange, onRemove }: { vetting: Payload; on
       {verdict && (
         <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300">
           Verdict when saved: <VettingBadge status={verdict} />
-          {vettingReasons(ads, target).join(', ')}
+          {vettingReasons(ads, target, presenter).join(', ')}
         </p>
       )}
       <p className="mt-1 text-xs text-slate-500">Check the numbers against the screenshot or PDF in the thread.</p>
