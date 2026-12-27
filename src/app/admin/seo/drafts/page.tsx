@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Archive, ExternalLink, RefreshCw, Rocket, Save, Undo2 } from 'lucide-react'
+import { Archive, ExternalLink, LifeBuoy, RefreshCw, Rocket, Save, Undo2 } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { useAdminSession } from '@/components/admin/AdminSession'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { Card, buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 import BlogBlocks from '@/components/blog/BlogBlocks'
+import { BlogMigrationCard } from '@/components/admin/seo/BlogMigrationCard'
 import { blockSchema, draftProblems, type Block } from '@/lib/seo/blocks'
 
 interface DraftRow {
@@ -16,14 +17,20 @@ interface DraftRow {
   title: string
   description: string
   category: string | null
-  status: 'pending_review' | 'published' | 'archived'
+  status: 'pending_review' | 'published' | 'archived' | 'quarantined'
   keyword: string | null
+  /** From schema 13: writer, old_task (the retired daily task) or import. */
+  origin?: string
+  origin_note?: string | null
+  origin_date?: string | null
+  salvaged_at?: string | null
   review_note: string | null
   updated_at: string
   published_at: string | null
 }
 
 interface DraftFull extends DraftRow {
+  brief_id: string | null
   /** From schema 12: publish sends it, so a draft changed since you opened it is not published. */
   version?: number
   meta_title: string | null
@@ -40,11 +47,13 @@ interface Brief {
   sources: { url: string; note?: string }[]
 }
 
-const STATUS_LABEL: Record<DraftRow['status'], string> = { pending_review: 'Waiting for review', published: 'Live', archived: 'Archived' }
+const STATUS_LABEL: Record<DraftRow['status'], string> = { pending_review: 'Waiting for review', published: 'Live', archived: 'Archived', quarantined: 'Quarantined' }
+const ORIGIN_LABEL: Record<string, string> = { old_task: 'old daily task', import: 'imported' }
 const STATUS_STYLE: Record<DraftRow['status'], string> = {
   pending_review: 'bg-amber-500/15 text-amber-300',
   published: 'bg-emerald-500/15 text-emerald-300',
   archived: 'bg-slate-800 text-slate-400',
+  quarantined: 'bg-red-500/15 text-red-300',
 }
 
 // /admin/seo/drafts (admins): blog posts the writing task saved from an
@@ -76,6 +85,21 @@ export default function SeoDraftsPage() {
     setRows(body.drafts ?? [])
     setWeek({ published: body.published_7d ?? 0, limit: body.publish_limit ?? 3 })
   }, [status])
+
+  const salvage = async () => {
+    if (!open) {return}
+    setBusy(true)
+    const res = await fetch(`/api/admin/seo/drafts/${encodeURIComponent(open.draft.id)}/salvage`, { method: 'POST' })
+    setBusy(false)
+    const r = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    if (!res.ok) {
+      setProblems([r.error ?? 'Could not salvage'])
+      return
+    }
+    setMessage(r.message ?? 'Salvaged')
+    setOpen(null)
+    void load()
+  }
 
   useEffect(() => { void load() }, [load])
 
@@ -185,6 +209,7 @@ export default function SeoDraftsPage() {
             <option value="pending_review">Waiting for review</option>
             <option value="published">Live</option>
             <option value="archived">Archived</option>
+            <option value="quarantined">Quarantined (old drafts)</option>
             <option value="">All</option>
           </select>
           <button onClick={() => void load()} className={ghostButtonClass}><RefreshCw className="h-4 w-4" /> Refresh</button>
@@ -192,6 +217,8 @@ export default function SeoDraftsPage() {
       </div>
       {error && <p className="text-sm text-red-300">{error}</p>}
       {message && <p className="text-sm text-emerald-300">{message}</p>}
+
+      {!open && <BlogMigrationCard isSuperAdmin={isSuperAdmin} onChanged={() => void load()} />}
 
       {!open && (
         <Card>
@@ -202,6 +229,9 @@ export default function SeoDraftsPage() {
                 <button onClick={() => void openDraft(r.id)} className="text-left">
                   <p className="font-medium text-slate-100 hover:underline">{r.title}</p>
                   <p className="text-xs text-slate-500">/blog/{r.slug}{r.keyword ? ` · ${r.keyword}` : ''} · updated {new Date(r.updated_at).toLocaleString()}</p>
+                  {r.origin && ORIGIN_LABEL[r.origin] && (
+                    <p className="text-xs text-slate-500">Old draft ({ORIGIN_LABEL[r.origin]}{r.origin_date ? `, ${r.origin_date}` : ''}{r.origin_note ? `, ${r.origin_note}` : ''}){r.salvaged_at ? `, salvaged ${new Date(r.salvaged_at).toLocaleDateString()}` : ''}</p>
+                  )}
                   {r.review_note && <p className="mt-1 text-xs text-amber-300">Your note: {r.review_note}</p>}
                 </button>
                 <span className={`rounded px-2 py-0.5 text-xs ${STATUS_STYLE[r.status]}`}>{STATUS_LABEL[r.status]}</span>
@@ -222,9 +252,17 @@ export default function SeoDraftsPage() {
               {(open.draft.status !== 'published' || isSuperAdmin) && (
                 <button onClick={() => void save()} disabled={busy} className={ghostButtonClass}><Save className="h-4 w-4" /> Save edits</button>
               )}
+              {open.draft.status === 'quarantined' && (
+                <>
+                  <button onClick={() => setDialog('archive')} className={ghostButtonClass}><Archive className="h-4 w-4" /> Archive</button>
+                  {isSuperAdmin && (
+                    <button onClick={() => void salvage()} disabled={busy} className={buttonClass}><LifeBuoy className="h-4 w-4" /> Salvage for review</button>
+                  )}
+                </>
+              )}
               {open.draft.status === 'pending_review' && (
                 <>
-                  <button onClick={() => setDialog('send_back')} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Send back</button>
+                  {open.draft.brief_id && <button onClick={() => setDialog('send_back')} className={ghostButtonClass}><Undo2 className="h-4 w-4" /> Send back</button>}
                   <button onClick={() => setDialog('archive')} className={ghostButtonClass}><Archive className="h-4 w-4" /> Archive</button>
                   {isSuperAdmin && !confirmPublish && (
                     <button onClick={() => setConfirmPublish(true)} disabled={busy || problems.length > 0} className={buttonClass}><Rocket className="h-4 w-4" /> Publish</button>

@@ -13,6 +13,8 @@ export const APPROVAL_TYPES = [
   'status_change', 'database_update', 'partner_link', 'opt_out',
   // Agent 2 (SEO), supabase/seo_agent_migration.sql; rules in src/lib/seo/approval-rules.ts
   'seo_proposal', 'brief', 'task',
+  // A blog draft waiting for review (supabase/seo_blog_migration_migration.sql); approving publishes nothing.
+  'blog_draft',
 ] as const
 export type ApprovalType = (typeof APPROVAL_TYPES)[number]
 
@@ -20,7 +22,7 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   reply: 'Reply draft', post: 'Post', dm: 'DM to send', shortlist: 'Shortlist', question: 'Question',
   report: 'Report', rule_change: 'Rule change', status_change: 'Status change',
   database_update: 'Creator Database', partner_link: 'Partner', opt_out: 'Opt-out',
-  seo_proposal: 'SEO change', brief: 'Blog brief', task: 'Task for you',
+  seo_proposal: 'SEO change', brief: 'Blog brief', task: 'Task for you', blog_draft: 'Blog draft',
 }
 
 // Approving one of these applies the change, as the approving admin,

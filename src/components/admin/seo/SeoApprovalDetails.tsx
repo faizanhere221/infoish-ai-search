@@ -118,6 +118,40 @@ export function SeoApprovalDetails({ type, payload, pending, onChange }: {
   if (isSeedRuleChange({ type, payload })) {
     return <p className="text-sm text-slate-300">Approving makes seed version {String(payload.version ?? '?')} the active seed and re-syncs competitors and keywords. The diff against the active seed is below.</p>
   }
+  if (type === 'blog_draft') {
+    const facts = Array.isArray(payload.facts) ? (payload.facts as { fact?: string; source?: string }[]).slice(0, 20) : []
+    const links = Array.isArray(payload.internal_links) ? (payload.internal_links as { href?: string; label?: string }[]).slice(0, 20) : []
+    const id = typeof payload.post_id === 'string' ? payload.post_id : ''
+    return (
+      <div className="space-y-3 text-sm text-slate-300">
+        <p>
+          {payload.salvaged ? 'An old draft salvaged from quarantine: check every number against a source. ' : ''}
+          Approving marks this draft version reviewed. Nothing is published: a super admin publishes it on{' '}
+          <a href={`/admin/seo/drafts${id ? `#${encodeURIComponent(id)}` : ''}`} className="underline">SEO, Drafts</a>. Redo sends it back to the writer with your note; Reject archives it.
+        </p>
+        <dl className="grid gap-1 text-xs md:grid-cols-[8rem_1fr]">
+          <dt className="text-slate-500">Page</dt><dd className="font-mono">/blog/{String(payload.slug ?? '')}</dd>
+          <dt className="text-slate-500">Title</dt><dd>{String(payload.title ?? '')}</dd>
+          {typeof payload.meta_title === 'string' && <><dt className="text-slate-500">Meta title</dt><dd>{payload.meta_title} ({payload.meta_title.length})</dd></>}
+          <dt className="text-slate-500">Description</dt><dd>{String(payload.description ?? '')} ({String(payload.description ?? '').length})</dd>
+          {typeof payload.keyword === 'string' && <><dt className="text-slate-500">Keyword</dt><dd>{payload.keyword}</dd></>}
+          {typeof payload.version === 'number' && <><dt className="text-slate-500">Version</dt><dd>{payload.version}</dd></>}
+        </dl>
+        {facts.length > 0 && (
+          <div>
+            <p className="text-xs uppercase tracking-wide text-slate-500">Facts from the approved brief</p>
+            <ul className="list-disc pl-5">{facts.map((f, i) => <li key={i}>{f.fact} <span className="text-slate-500">({f.source})</span></li>)}</ul>
+          </div>
+        )}
+        {links.length > 0 && (
+          <div>
+            <p className="text-xs uppercase tracking-wide text-slate-500">Internal links</p>
+            <ul>{links.map((l, i) => <li key={i}>{l.label} <span className="font-mono text-xs text-slate-500">{l.href}</span></li>)}</ul>
+          </div>
+        )}
+      </div>
+    )
+  }
   if (type === 'brief') {
     return <p className="text-sm text-slate-300">Approving lets the writing task draft this post. The draft comes back as pending review; nothing publishes until you press Publish.</p>
   }

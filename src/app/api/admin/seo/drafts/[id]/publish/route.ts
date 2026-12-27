@@ -9,6 +9,7 @@ import { staticBlogSlugs } from '@/lib/seo/static-pages'
 import { getSeoCaller, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 import { briefClaimError } from '@/lib/seo/brief-claims'
 import { awayRefusal } from '@/lib/away/server'
+import { closeBlogDraftItems } from '@/lib/seo/blog-migration-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -65,6 +66,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     revalidatePath(`/blog/${post.slug}`)
     revalidatePath('/blog')
     revalidatePath('/sitemap.xml')
+    await closeBlogDraftItems(supabase, post.id, 'approved', caller.userId, 'Published on SEO, Drafts')
     logAdminAction({ request, adminId: caller.userId, action: 'blog_post_published', targetType: 'blog_post', targetId: post.id, reason: 'Published from SEO, Drafts', after: { slug: post.slug, title: post.title } })
     return NextResponse.json({ message: 'Published', slug: post.slug, url: `/blog/${post.slug}` })
   } catch (err) {

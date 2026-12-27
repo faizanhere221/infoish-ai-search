@@ -13,7 +13,7 @@ import {
 type Row = InventoryRow & { first_seen_at: string; last_seen_at: string }
 
 const SOURCE_LABELS: Record<string, string> = {
-  static_page: 'Page', blog_post: 'Post', draft: 'Draft', brief: 'Brief', manual: 'Planned',
+  static_page: 'Page', blog_post: 'Post', draft: 'Draft', old_draft: 'Old draft (quarantined)', brief: 'Brief', manual: 'Planned',
 }
 
 function RowEditor({ row, onSaved }: { row: Row; onSaved: (msg: string) => void }) {

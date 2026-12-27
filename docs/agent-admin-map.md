@@ -168,11 +168,11 @@ Agent 2 (`seo`, runner `agents/seo/`) reads Search Console, GA4 and competitors'
 
 **Shadow mode** (schema 4, `seo_shadow_migration.sql`; `mode` on GET `/context`): while `outreach_settings.seo_mode` is `shadow` (the default), POST `/proposals` (tier 1-4) and POST `/briefs` save the row with `shadow: true`, add no Approvals item and answer `{shadow: true}` (201); the limits count shadow rows and live rows apart. Tier 0 reports still go to Approvals. Shadow rows are scored by an admin on `/admin/seo/shadow` and are never applied (refused by the approval code and by `seo_apply_change()`). A Tier 1 proposal carries `expires_at` (14 days), a brief 21 days; `source_ids` (optional, up to 50) links its evidence.
 
-No agent key reaches `/seeds` (the admin paste page, kept as the manual fallback), `/changes` without `due=1`, `/changes/rollback`, `/site-notes`, `/shadow`, `/mode`, `/drafts`, `/drafts/<id>` or `/drafts/<id>/publish` (super admin only). Agents can't POST `seo_proposal`, `brief`, `task` or `report` items to `/api/admin/outreach/approvals`: they go through `/proposals` and `/briefs`, which check the limits first.
+No agent key reaches `/seeds` (the admin paste page, kept as the manual fallback), `/changes` without `due=1`, `/changes/rollback`, `/site-notes`, `/shadow`, `/mode`, `/drafts`, `/drafts/<id>`, `/drafts/<id>/publish` (super admin only), `/drafts/import`, `/drafts/<id>/salvage` or `/blog-migration` (schema 13, people only). Agents can't POST `seo_proposal`, `brief`, `task` or `report` items to `/api/admin/outreach/approvals`: they go through `/proposals` and `/briefs`, which check the limits first.
 
 Approvals: approving a Tier 1 `seo_proposal` applies it (`seo_apply_change()`, then the page refreshes); an admin may edit only `after` first. Approving a `brief` makes it readable by the writer. A `rule_change` with `payload.seed_id` activates that research seed, pasted or proposed by key (`payload.source` paste / agent). Every other SEO item is a note for a person: approving it changes nothing on the site.
 
-Statuses: `seo_proposals` pending / approved / rejected / applied / rolled_back / done; `seo_briefs` proposed → approved → drafting (sent back) → drafted → published, or rejected; `blog_posts` pending_review → published, or archived.
+Statuses: `seo_proposals` pending / approved / rejected / applied / rolled_back / done; `seo_briefs` proposed → approved → drafting (sent back) → drafted → published, or rejected; `blog_posts` pending_review → published, or archived; from schema 13 also `quarantined` (old drafts from the retired daily task or imported, `origin` old_task / import), which only a super admin salvages to pending_review (3 in 7 days). The writer never sees or writes a quarantined post.
 
 ### v4.1 names (docs/infoishai-agent-system-hybrid-v4-1-amendment.md)
 
@@ -192,5 +192,5 @@ The amendment names records and approval types that already exist under other na
 | Approval `seo_technical_issue` | `seo_proposal` with tier 2 / 3 (`schema`, `broken_link`, `tier3`) or `task` |
 | Approval `seo_brief` | `brief` |
 | Approval `seo_seed` | `rule_change` with `payload.seed_id` |
-| Approval `seo_blog_draft` | No approval item: drafts wait on `/admin/seo/drafts` (publish super admin only) |
+| Approval `seo_blog_draft` | From schema 13 type `blog_draft`: one item per draft version waiting for review (`dedupe_key` `blog_draft:<post id>:<version>`, made by the app after a save or a salvage, never by an agent POST); approving marks it reviewed, publish stays on `/admin/seo/drafts` (super admin only) |
 | `directory_submission` | `task` (Tier 4) |

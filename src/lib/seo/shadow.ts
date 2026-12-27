@@ -45,7 +45,7 @@ export interface ShadowScore {
 }
 
 export interface GateCheck {
-  key: 'week' | 'monday' | 'thursday' | 'scored' | 'good_share' | 'blocking' | 'rollback_test' | 'inventory'
+  key: 'week' | 'monday' | 'thursday' | 'scored' | 'good_share' | 'blocking' | 'rollback_test' | 'inventory' | 'blog_migration'
   ok: boolean
   label: string
 }
@@ -71,6 +71,8 @@ export function shadowGate(input: {
   rollbackTestPassedAt: string | null
   /** URL inventory (schema 7): rows, competing groups with no primary, merge / redirect rows without a decision. Absent before the migration. */
   inventory?: { total: number; competing: number; undecided: number } | null
+  /** Blog migration (schema 13): the cutover date passed and every old blog post and draft classified. Absent before it. */
+  blogMigration?: { passed: boolean; unclassified: number } | null
 }): GateResult {
   const started = input.startedAt ? Date.parse(input.startedAt) : NaN
   const days = Number.isFinite(started) ? Math.floor((input.now.getTime() - started) / DAY) : 0
@@ -100,6 +102,18 @@ export function shadowGate(input: {
         : inv.competing === 0 && inv.undecided === 0
           ? 'URL inventory: no competing pages, every merge and redirect decided'
           : `URL inventory: ${inv.competing} clusters with competing pages and no primary, ${inv.undecided} merges or redirects not decided`,
+    })
+  }
+  if (input.blogMigration) {
+    const b = input.blogMigration
+    checks.push({
+      key: 'blog_migration',
+      ok: b.passed && b.unclassified === 0,
+      label: !b.passed
+        ? 'Blog cutover date set and passed (SEO, Drafts)'
+        : b.unclassified === 0
+          ? 'Blog migration: every old post and draft classified'
+          : `Blog migration: ${b.unclassified} old posts or drafts not classified (SEO, Inventory)`,
     })
   }
   return { ok: checks.every((c) => c.ok), checks, good, scored }

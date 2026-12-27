@@ -6,6 +6,7 @@ import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import { BLOG_CATEGORIES, blockSchema, draftProblems } from '@/lib/seo/blocks'
 import { getSeoCaller, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { closeBlogDraftItems } from '@/lib/seo/blog-migration-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -100,6 +101,11 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     if (post.status === 'published') {return NextResponse.json({ error: 'This post is live. Edit it instead.' }, { status: 409 })}
 
     if (input.action === 'send_back') {
+      // An old draft (quarantined or salvaged) has no brief and no writer:
+      // marking it sent back would block its publish for good.
+      if (!post.brief_id) {
+        return NextResponse.json({ error: 'No writer drafts this one. Edit it here, or archive it.', code: 'seo_no_writer' }, { status: 409 })
+      }
       // From schema 12: the draft is marked sent back (only then the writer
       // replaces it) and the brief is open for a new claim (approved).
       const claims = (await seoSchemaVersion(supabase)) >= SEO_SCHEMA.briefClaims
@@ -110,6 +116,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
           .eq('id', post.brief_id).neq('status', 'published')
         if (bError) {throw bError}
       }
+      await closeBlogDraftItems(supabase, post.id, 'redo', caller.userId, input.note)
       return NextResponse.json({ message: 'Sent back to the writing task' })
     }
 
@@ -119,6 +126,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       const { error: bError } = await supabase.from('seo_briefs').update({ status: 'rejected' }).eq('id', post.brief_id).neq('status', 'published')
       if (bError) {throw bError}
     }
+    await closeBlogDraftItems(supabase, post.id, 'rejected', caller.userId, input.note ?? 'Archived on SEO, Drafts')
     return NextResponse.json({ message: 'Archived' })
   } catch (err) {
     captureError(err, { route: 'PATCH /api/admin/seo/drafts/[id]' })

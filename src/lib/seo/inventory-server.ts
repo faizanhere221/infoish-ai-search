@@ -28,7 +28,8 @@ export async function loadInventoryRow(supabase: Supabase, path: string): Promis
  */
 export async function syncInventory(supabase: Supabase): Promise<{ added: number; updated: number; missing: number; total: number }> {
   const [posts, briefs, keywords, existing] = await Promise.all([
-    supabase.from('blog_posts').select('slug, title, status').in('status', ['published', 'pending_review']).limit(2000),
+    // quarantined exists from schema 13 (old drafts, source old_draft).
+    supabase.from('blog_posts').select('slug, title, status').in('status', ['published', 'pending_review', 'quarantined']).limit(2000),
     supabase.from('seo_briefs').select('slug, title, status').in('status', ['proposed', 'approved', 'drafting', 'drafted']).eq('shadow', false).limit(2000),
     supabase.from('seo_keywords').select('cluster, gsc_page').eq('active', true).not('gsc_page', 'is', null).limit(2000),
     loadInventory(supabase),
@@ -40,6 +41,7 @@ export async function syncInventory(supabase: Supabase): Promise<{ added: number
     posts: (posts.data ?? []).filter((p) => p.status === 'published'),
     drafts: (posts.data ?? []).filter((p) => p.status === 'pending_review'),
     briefs: briefs.data ?? [],
+    oldDrafts: (posts.data ?? []).filter((p) => p.status === 'quarantined'),
   })
   const kw = (keywords.data ?? []) as { cluster: string; gsc_page: string | null }[]
   const byPath = new Map(existing.map((r) => [r.path, r]))

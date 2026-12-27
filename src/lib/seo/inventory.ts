@@ -19,7 +19,8 @@ export const INVENTORY_STATUS_LABELS: Record<InventoryStatus, string> = {
   salvage: 'Salvage as a brief',
 }
 
-export type InventorySource = 'static_page' | 'blog_post' | 'draft' | 'brief' | 'manual'
+/** old_draft: a quarantined old draft (schema 13, src/lib/seo/blog-migration.ts). */
+export type InventorySource = 'static_page' | 'blog_post' | 'draft' | 'brief' | 'manual' | 'old_draft'
 
 export interface InventoryRow {
   path: string
@@ -67,6 +68,7 @@ export function inventoryFromSources(input: {
   posts: { slug: string; title: string | null }[]
   drafts: { slug: string; title: string | null }[]
   briefs: { slug: string; title: string | null }[]
+  oldDrafts?: { slug: string; title: string | null }[]
 }): FoundUrl[] {
   const out = new Map<string, FoundUrl>()
   const add = (path: string, source: InventorySource, title: string | null) => {
@@ -76,6 +78,7 @@ export function inventoryFromSources(input: {
   for (const p of input.posts) {add(`/blog/${p.slug}`, 'blog_post', p.title)}
   for (const p of input.drafts) {add(`/blog/${p.slug}`, 'draft', p.title)}
   for (const b of input.briefs) {add(`/blog/${b.slug}`, 'brief', b.title)}
+  for (const p of input.oldDrafts ?? []) {add(`/blog/${p.slug}`, 'old_draft', p.title)}
   return Array.from(out.values())
 }
 

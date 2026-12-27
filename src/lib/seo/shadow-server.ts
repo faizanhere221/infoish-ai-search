@@ -2,6 +2,7 @@ import { createServerSupabase } from '@/lib/db'
 import { SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
 import { inventorySummary } from '@/lib/seo/inventory'
 import { loadInventory } from '@/lib/seo/inventory-server'
+import { BLOG_CUTOVER_KEY, blogMigrationStatus, parseCutover } from '@/lib/seo/blog-migration'
 import {
   parseSeoMode, SEO_MODE_KEY, SEO_ROLLBACK_TEST_KEY, SEO_SHADOW_STARTED_KEY, shadowGate,
   type GateResult, type SeoMode, type ShadowScore,
@@ -58,9 +59,19 @@ export async function loadShadowGate(supabase: Supabase, state: SeoModeState, no
   if (scored.error) {throw scored.error}
   // "Migration inventory complete" (v4.1 section 6, Phase 2B gate), from schema 7.
   let inventory: { total: number; competing: number; undecided: number } | null = null
-  if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.inventory) {
-    const s = inventorySummary(await loadInventory(supabase))
+  let blogMigration: { passed: boolean; unclassified: number } | null = null
+  const version = await seoSchemaVersion(supabase)
+  if (version >= SEO_SCHEMA.inventory) {
+    const rows = await loadInventory(supabase)
+    const s = inventorySummary(rows)
     inventory = { total: s.total, competing: s.competing.length, undecided: s.undecided.length }
+    // Blog migration (schema 13): cutover passed, old posts and drafts classified.
+    if (version >= SEO_SCHEMA.blogMigration) {
+      const { data: cut, error: cutErr } = await supabase.from('outreach_settings').select('value').eq('key', BLOG_CUTOVER_KEY).maybeSingle()
+      if (cutErr) {throw cutErr}
+      const m = blogMigrationStatus(rows, parseCutover(cut?.value), now)
+      blogMigration = { passed: m.passed, unclassified: m.unclassified }
+    }
   }
   return shadowGate({
     startedAt: state.started_at,
@@ -71,5 +82,6 @@ export async function loadShadowGate(supabase: Supabase, state: SeoModeState, no
     scores: (scored.data ?? []).map((s) => ({ verdict: s.shadow_verdict as ShadowScore['verdict'], flags: (s.shadow_flags as string[] | null) ?? [] })),
     rollbackTestPassedAt: state.rollback_test?.passed_at ?? null,
     inventory,
+    blogMigration,
   })
 }

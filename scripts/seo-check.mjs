@@ -1138,5 +1138,75 @@ await check('brief claims: routes, scope and cron wired', () => {
   assert.ok(!/\/publish/.test(read('src/lib/agent-access.ts').split("'briefs:draft'")[1].split('  },')[0]))
 })
 
+// ── Blog migration (step 11, src/lib/seo/blog-migration.ts) ──
+const bm = await import(tsUrl('src/lib/seo/blog-migration.ts'))
+
+await check('blog migration: cutover parsing and passing', () => {
+  assert.equal(bm.parseCutover(null), null)
+  assert.equal(bm.parseCutover('not a date'), null)
+  const c = bm.parseCutover('2027-01-05T00:00:00+05:00')
+  assert.ok(c)
+  assert.equal(bm.cutoverPassed(c, new Date('2027-01-04T18:00:00Z')), false)
+  assert.equal(bm.cutoverPassed(c, new Date('2027-01-05T00:00:00Z')), true)
+  assert.equal(bm.cutoverPassed(null), false)
+})
+
+await check('blog migration: old text becomes blocks, never HTML', () => {
+  const b = bm.textToBlocks('# Title\n\nFirst <b>para</b>\nline two.\n\n## Heading\n- one\n- two\n\n1. a\n2. b\n\n> quoted\n\n### Sub\nLast.')
+  assert.deepEqual(b.map((x) => x.type), ['p', 'h2', 'ul', 'ol', 'quote', 'h3', 'p'])
+  assert.equal(b[0].text, 'First para line two.')
+  assert.deepEqual(b[2].items, ['one', 'two'])
+  assert.ok(!JSON.stringify(b).includes('<'))
+  const parsed = blocks.blockSchema.array().safeParse(b)
+  assert.ok(parsed.success)
+})
+
+await check('blog migration: salvage rules', () => {
+  const now = new Date('2027-02-01T00:00:00Z')
+  const ok = { status: 'quarantined', cutover: '2027-01-05T00:00:00.000Z', inventory: { status: 'salvage', competing_path: null, missing: false }, salvagedLast7d: 0, staticSlug: false }
+  assert.equal(bm.salvageProblem(ok, now), null)
+  assert.match(bm.salvageProblem({ ...ok, status: 'pending_review' }, now), /quarantined/)
+  assert.match(bm.salvageProblem({ ...ok, cutover: null }, now), /cutover/)
+  assert.match(bm.salvageProblem({ ...ok, cutover: '2027-03-01T00:00:00.000Z' }, now), /cutover/)
+  assert.match(bm.salvageProblem({ ...ok, staticSlug: true }, now), /in code/)
+  assert.match(bm.salvageProblem({ ...ok, inventory: null }, now), /Sync/)
+  assert.match(bm.salvageProblem({ ...ok, inventory: { ...ok.inventory, status: 'keep' } }, now), /salvage/)
+  assert.match(bm.salvageProblem({ ...ok, inventory: { ...ok.inventory, competing_path: '/blog/x' } }, now), /competes/)
+  assert.match(bm.salvageProblem({ ...ok, salvagedLast7d: 3 }, now), /3 drafts/)
+  assert.equal(bm.SALVAGE_PER_WEEK, 3)
+})
+
+await check('blog migration: gate status counts old rows only', () => {
+  const rows = [
+    { path: '/blog/old-a', source: 'static_page', status: 'keep', missing: false },
+    { path: '/blog/old-b', source: 'static_page', status: 'unreviewed', missing: false },
+    { path: '/blog/draft-c', source: 'old_draft', status: 'unreviewed', missing: false },
+    { path: '/blog/gone', source: 'old_draft', status: 'unreviewed', missing: true },
+    { path: '/blog', source: 'static_page', status: 'unreviewed', missing: false },
+    { path: '/pricing', source: 'static_page', status: 'unreviewed', missing: false },
+    { path: '/blog/new', source: 'draft', status: 'unreviewed', missing: false },
+  ]
+  const s = bm.blogMigrationStatus(rows, '2027-01-05T00:00:00.000Z', new Date('2027-02-01T00:00:00Z'))
+  assert.deepEqual({ old: s.old, unclassified: s.unclassified, q: s.quarantined_rows, ok: s.ok }, { old: 3, unclassified: 2, q: 1, ok: false })
+})
+
+await check('blog migration: SQL, routes and approvals wired', () => {
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
+  const sql = read('supabase/seo_blog_migration_migration.sql')
+  assert.ok(sql.includes("'quarantined'") && sql.includes("'old_draft'") && sql.includes("'blog_draft'"))
+  assert.ok(sql.includes('seo_salvage_draft') && sql.includes('pg_advisory_xact_lock') && sql.includes("interval '7 days'"))
+  assert.ok(sql.includes('SELECT 13'))
+  assert.ok(read('src/lib/seo/server.ts').includes('blogMigration: 13'))
+  assert.ok(read('src/app/api/admin/seo/drafts/[id]/salvage/route.ts').includes('requireSuperAdmin(request)'))
+  assert.ok(read('src/app/api/admin/seo/blog-migration/route.ts').includes('requireSuperAdmin(request)'))
+  assert.ok(read('src/app/api/admin/seo/drafts/import/route.ts').includes("status: 'quarantined'"))
+  assert.ok(read('src/lib/seo/approval-rules.ts').includes("'blog_draft'"))
+  // No agent scope reaches the migration, import or salvage routes.
+  const acc = read('src/lib/agent-access.ts')
+  assert.ok(!acc.includes('salvage') && !acc.includes('blog-migration') && !acc.includes('drafts/import'))
+  // Published posts never read a quarantined row.
+  assert.ok(read('src/lib/seo/posts.ts').includes(".eq('status', 'published')"))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

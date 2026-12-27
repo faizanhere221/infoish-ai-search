@@ -12,12 +12,17 @@
 //                 (seo_technical_issues); approving acknowledges the issues.
 //   rule_change   payload {seed_id, version}: a pasted seed; approving makes
 //                 it active and re-syncs competitors and keywords.
+//   blog_draft    payload {post_id, slug, title, description, version, brief_id,
+//                 keyword, facts, internal_links, salvaged}: a draft waiting for
+//                 review (schema 13). Approving marks it reviewed and publishes
+//                 nothing (publish stays on SEO, Drafts); redo sends it back to
+//                 the writer with the note; reject archives it.
 // These items are created only by the SEO routes and the research page,
 // never through POST /api/admin/outreach/approvals.
 
 import { checkTier1Values } from './values.ts'
 
-export const SEO_APPROVAL_TYPES = ['seo_proposal', 'brief', 'task'] as const
+export const SEO_APPROVAL_TYPES = ['seo_proposal', 'brief', 'task', 'blog_draft'] as const
 
 type ItemLike = { type: string; payload?: Record<string, unknown> | null }
 
@@ -61,6 +66,7 @@ export function seoSummary(item: ItemLike): string {
   const p = item.payload ?? {}
   if (isSeedRuleChange(item)) {return `Make seed version ${String(p.version ?? '?')} active and re-sync competitors and keywords`}
   if (item.type === 'brief') {return `Brief: ${String(p.title ?? p.slug ?? '')}`}
+  if (item.type === 'blog_draft') {return `${p.salvaged ? 'Salvaged old draft' : 'Blog draft'} for /blog/${String(p.slug ?? '')}: review it, then publish on SEO, Drafts (approving publishes nothing)`}
   if (item.type === 'task' && Array.isArray(p.issue_ids)) {return `Tier ${String(p.tier ?? 2)} technical fix for a person (never automatic): ${String(p.title ?? '')}`}
   if (item.type === 'task') {return `Tier 4 task: ${String(p.title ?? '')}`}
   if (item.type === 'report') {return `${p.kind === 'measurement' ? 'Monthly results' : 'Weekly report'}: ${String(p.title ?? '')}`}

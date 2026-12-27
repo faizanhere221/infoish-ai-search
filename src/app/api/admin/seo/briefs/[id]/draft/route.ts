@@ -5,6 +5,7 @@ import { draftProblems, draftSchema } from '@/lib/seo/blocks'
 import { QUEUE_CAPS } from '@/lib/queue/rules'
 import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
 import { briefClaimError } from '@/lib/seo/brief-claims'
+import { queueBlogDraftItem } from '@/lib/seo/blog-migration-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -64,6 +65,10 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         throw error
       }
       const r = data as { replay?: boolean; created?: boolean; post_id: string; slug: string; version: number; status: string }
+      // An Approvals item for this version (schema 13); a replay queued it already.
+      if (!r.replay) {
+        await queueBlogDraftItem(supabase, { id: r.post_id, slug: r.slug, title: d.title, description: d.description, meta_title: d.meta_title ?? null, version: r.version, brief_id: briefId }, { keyId: caller.agentKeyId })
+      }
       return NextResponse.json({
         message: r.replay ? 'Already saved: this claim produced this draft' : 'Draft saved for review',
         post: { id: r.post_id, slug: r.slug, status: r.status, version: r.version }, replay: !!r.replay,

@@ -20,6 +20,9 @@ interface Item {
   id: string
   type: string
   payload: Record<string, unknown>
+  /** Set on a decided item (closeSeoItem tells reject from redo by it). */
+  status?: string
+  decision_note?: string | null
 }
 
 export class SeoApplyError extends Error {
@@ -172,6 +175,23 @@ export async function closeSeoItem(supabase: Supabase, item: Item, adminId: stri
   }
   if (item.type === 'brief') {
     await supabase.from('seo_briefs').update({ status: 'rejected' }).eq('id', String(item.payload.brief_id)).eq('status', 'proposed')
+    return
+  }
+  // A blog draft (schema 13): redo = back to the writer with the note, the
+  // brief open for a new claim; reject = archived, its brief rejected.
+  if (item.type === 'blog_draft' && typeof item.payload.post_id === 'string') {
+    const { data: post } = await supabase.from('blog_posts').select('id, status, brief_id').eq('id', item.payload.post_id).maybeSingle()
+    if (!post || post.status !== 'pending_review') {return}
+    const redo = item.status === 'redo'
+    const note = item.decision_note ?? (redo ? 'Sent back from Approvals' : 'Rejected in Approvals')
+    // An old draft has no brief and no writer: redo only leaves the note,
+    // so it stays publishable once a person edits it on SEO, Drafts.
+    const sentBack = redo && post.brief_id ? { sent_back_at: now } : {}
+    await supabase.from('blog_posts').update(redo ? { review_note: note, ...sentBack, updated_at: now } : { status: 'archived', review_note: note, updated_at: now }).eq('id', post.id)
+    if (post.brief_id) {
+      await supabase.from('seo_briefs').update(redo ? { status: 'approved', claim_token: null, claim_expires_at: null, claimed_by: null } : { status: 'rejected' })
+        .eq('id', post.brief_id).neq('status', 'published')
+    }
     return
   }
   if (item.type === 'task' && Array.isArray(item.payload.issue_ids)) {
