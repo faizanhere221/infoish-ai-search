@@ -52,18 +52,34 @@ export async function withPartnerExtras(supabase: Supabase, partners: OutreachPa
 }
 
 // Duplicates and DNC hits for a partner's keys, other than itself.
+// shareWith: creator leads the partner is (or will be) linked to. Their
+// email is no clash (schema 22, outreach_partner_shared_email_migration.sql):
+// a manager often writes from the creator's own address. It comes back in
+// `shared`; LinkedIn and website stay unique.
 export async function partnerKeyCheck(
   supabase: Supabase,
   fields: { email?: unknown; linkedin?: unknown; website?: unknown },
   excludeId: string | null,
-): Promise<{ duplicates: DuplicateMatch[]; dnc: string[] }> {
+  shareWith: string[] = [],
+): Promise<{ duplicates: DuplicateMatch[]; dnc: string[]; shared: DuplicateMatch[] }> {
   const keys = partnerKeys(fields)
   const dncKeys = partnerDncKeys(fields)
   const [dups, dnc] = await Promise.all([findDuplicates(supabase, keys), findDncHits(supabase, dncKeys)])
-  return {
-    duplicates: [...dups.values()].filter((d) => !(d.lead_type === 'partner' && d.lead_id === excludeId)),
-    dnc: [...dnc],
-  }
+  const others = [...dups.values()].filter((d) => !(d.lead_type === 'partner' && d.lead_id === excludeId))
+  const isShared = (d: DuplicateMatch) => isSharedCreatorEmail(d, shareWith)
+  return { duplicates: others.filter((d) => !isShared(d)), dnc: [...dnc], shared: others.filter(isShared) }
+}
+
+// A creator lead's email that a partner linked to that creator may keep.
+export function isSharedCreatorEmail(d: DuplicateMatch, shareWith: string[]): boolean {
+  return d.key_type === 'email' && d.lead_type === 'creator' && !d.deleted && !d.contact_id && shareWith.includes(d.lead_id)
+}
+
+// The creator leads a partner is linked to (the email it may share).
+export async function partnerLinkedLeadIds(supabase: Supabase, partnerId: string): Promise<string[]> {
+  const { data, error } = await supabase.from('outreach_partner_creators').select('lead_id').eq('partner_id', partnerId)
+  if (error) {throw error}
+  return (data ?? []).map((r) => r.lead_id as string)
 }
 
 // One answer for a save / action error: duplicates name the holder, DNC and
@@ -73,13 +89,14 @@ export async function partnerWriteError(
   error: { message?: string; code?: string; details?: string },
   fields: { email?: unknown; linkedin?: unknown; website?: unknown },
   excludeId: string | null,
+  shareWith: string[] = [],
 ): Promise<NextResponse | null> {
   const mapped = mapDbError(error)
   if (!mapped) {return null}
   if (mapped.code === 'outreach_not_found') {return NextResponse.json({ error: 'Partner or creator not found' }, { status: 404 })}
   if (mapped.code === 'outreach_deleted') {return NextResponse.json({ error: 'This partner was deleted. A super admin restores it first.', code: mapped.code }, { status: 409 })}
   if (mapped.code === 'outreach_duplicate') {
-    const { duplicates } = await partnerKeyCheck(supabase, fields, excludeId)
+    const { duplicates } = await partnerKeyCheck(supabase, fields, excludeId, shareWith)
     const first = duplicates[0]
     return NextResponse.json({
       error: first ? `Already used by ${first.lead_id || 'a removed record'}${first.owner_name ? `, owned by ${first.owner_name}` : ''}.` : mapped.message,

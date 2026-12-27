@@ -3,9 +3,9 @@ import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { PARTNER_STATUSES, PARTNER_TYPES, validatePartnerFields } from '@/lib/outreach/rules'
-import { NEEDS_PARTNERS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
-import { getOutreachCaller, loadTeam, unauthorized } from '@/lib/outreach/server'
-import { PARTNER_LISTS, partnerKeyCheck, partnerWriteError, withPartnerExtras } from '@/lib/outreach/partners-server'
+import { NEEDS_PARTNERS_MIGRATION, NEEDS_PARTNER_SHARED_EMAIL_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { getOutreachCaller, leadAccess, loadTeam, unauthorized } from '@/lib/outreach/server'
+import { PARTNER_LISTS, isSharedCreatorEmail, partnerKeyCheck, partnerWriteError, withPartnerExtras } from '@/lib/outreach/partners-server'
 import type { OutreachPartner, OutreachPartnerRow } from '@/lib/outreach/types'
 import { RETENTION_DUE_SOON_DAYS } from '@/lib/outreach/youtube'
 import { countryCode } from '@/lib/outreach/database'
@@ -98,6 +98,10 @@ export async function GET(request: NextRequest) {
 // POST: add a partner. Members own what they add; admins pick the owner
 // (default themselves). Duplicates (any lead, contact or partner with the
 // same email, LinkedIn or website) and do-not-contact hits answer 409.
+// One exception (schema 22): the email of the "Introduced by" creator, when
+// the caller may reach that creator. A manager often writes from the
+// creator's address, so the partner is added and linked to that creator
+// ("Managed by") in one transaction; the creator keeps the email key.
 export async function POST(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -106,7 +110,8 @@ export async function POST(request: NextRequest) {
     const parsed = createSchema.safeParse(await request.json().catch(() => null))
     if (!parsed.success) {return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })}
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).partners) {return NextResponse.json(NEEDS_PARTNERS_MIGRATION, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.partners) {return NextResponse.json(NEEDS_PARTNERS_MIGRATION, { status: 409 })}
 
     const { values, errors } = validatePartnerFields(parsed.data, PARTNER_LISTS, false)
     if (Object.keys(errors).length > 0) {return NextResponse.json({ error: 'Check the highlighted fields', fields: errors }, { status: 400 })}
@@ -116,13 +121,34 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Owner must be an active team member', fields: { owner_user_id: 'Pick an active team member' } }, { status: 400 })
     }
 
-    const check = await partnerKeyCheck(supabase, values, null)
+    const intro = typeof values.introduced_by === 'string' ? values.introduced_by : null
+    const reachable = intro ? await leadAccess(supabase, caller, 'creator', intro) : false
+    const shareWith = intro && reachable ? [intro] : []
+    const check = await partnerKeyCheck(supabase, values, null, features.partnerSharedEmail ? shareWith : [])
     if (check.duplicates.length > 0) {
       const d = check.duplicates[0]
+      if (!features.partnerSharedEmail && check.duplicates.every((x) => isSharedCreatorEmail(x, shareWith))) {
+        return NextResponse.json({ ...NEEDS_PARTNER_SHARED_EMAIL_MIGRATION, duplicates: check.duplicates }, { status: 409 })
+      }
       return NextResponse.json({ error: `Already used by ${d.lead_id || 'a removed record'}${d.owner_name ? `, owned by ${d.owner_name}` : ''}.`, code: 'outreach_duplicate', duplicates: check.duplicates }, { status: 409 })
     }
     if (check.dnc.length > 0) {
       return NextResponse.json({ error: 'This email, LinkedIn or website is on the do-not-contact list.', code: 'outreach_dnc', dnc: check.dnc }, { status: 409 })
+    }
+
+    if (check.shared.length > 0) {
+      const { data, error } = await supabase.rpc('outreach_partner_add_linked', { p_fields: values, p_user_id: caller.userId, p_lead_ids: shareWith })
+      if (error) {
+        const answer = await partnerWriteError(supabase, error, values, null, shareWith)
+        if (answer) {return answer}
+        throw error
+      }
+      const result = data as { partner: OutreachPartner; linked: string[] }
+      const [partner] = await withPartnerExtras(supabase, [result.partner])
+      return NextResponse.json({
+        message: `${partner.partner_id} added and linked to ${shareWith[0]}: same email as the creator`,
+        partner, linked: result.linked, shared_email_with: shareWith,
+      }, { status: 201 })
     }
 
     const { data, error } = await supabase.rpc('outreach_partner_save', { p_partner_id: null, p_fields: values, p_user_id: caller.userId })

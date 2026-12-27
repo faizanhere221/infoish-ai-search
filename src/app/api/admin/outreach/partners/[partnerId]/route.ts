@@ -7,7 +7,7 @@ import { validatePartnerFields } from '@/lib/outreach/rules'
 import { NEEDS_PARTNERS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, loadTeam, superAdminOnly, unauthorized } from '@/lib/outreach/server'
 import {
-  PARTNER_LISTS, partnerAccess, partnerKeyCheck, partnerNotFound, partnerWriteError, withPartnerExtras,
+  PARTNER_LISTS, partnerAccess, partnerKeyCheck, partnerLinkedLeadIds, partnerNotFound, partnerWriteError, withPartnerExtras,
 } from '@/lib/outreach/partners-server'
 import type { OutreachPartner, PartnerCreatorLink } from '@/lib/outreach/types'
 
@@ -79,7 +79,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const parsed = editSchema.safeParse(await request.json().catch(() => null))
     if (!parsed.success) {return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })}
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).partners) {return NextResponse.json(NEEDS_PARTNERS_MIGRATION, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.partners) {return NextResponse.json(NEEDS_PARTNERS_MIGRATION, { status: 409 })}
     const p = await partnerAccess(supabase, caller, params.partnerId)
     if (!p) {return partnerNotFound()}
     if (p.deleted_at) {return NextResponse.json({ error: 'This partner was deleted. A super admin restores it first.', code: 'outreach_deleted' }, { status: 409 })}
@@ -97,10 +98,12 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       return NextResponse.json({ partner, changed: false })
     }
 
-    // A key held elsewhere or on the DNC list: 409 on that field.
+    // A key held elsewhere or on the DNC list: 409 on that field. The email
+    // of a creator this partner is linked to is no clash (schema 22).
+    const shareWith = features.partnerSharedEmail ? await partnerLinkedLeadIds(supabase, p.partner_id) : []
     if ('email' in values || 'linkedin' in values || 'website' in values) {
       const merged = { email: 'email' in values ? values.email : p.email, linkedin: 'linkedin' in values ? values.linkedin : p.linkedin, website: 'website' in values ? values.website : p.website }
-      const check = await partnerKeyCheck(supabase, merged, p.partner_id)
+      const check = await partnerKeyCheck(supabase, merged, p.partner_id, shareWith)
       if (check.duplicates.length > 0) {
         const d = check.duplicates[0]
         return NextResponse.json({ error: `Already used by ${d.lead_id || 'a removed record'}${d.owner_name ? `, owned by ${d.owner_name}` : ''}.`, code: 'outreach_duplicate', duplicates: check.duplicates }, { status: 409 })
@@ -112,7 +115,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
     const { data, error } = await supabase.rpc('outreach_partner_save', { p_partner_id: p.partner_id, p_fields: values, p_user_id: caller.userId })
     if (error) {
-      const answer = await partnerWriteError(supabase, error, values, p.partner_id)
+      const answer = await partnerWriteError(supabase, error, values, p.partner_id, shareWith)
       if (answer) {return answer}
       throw error
     }

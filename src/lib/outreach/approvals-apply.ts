@@ -3,7 +3,7 @@ import { captureError } from '@/lib/error-tracking'
 import { mergeAudienceCountries, rateForSchema, validateDbItem } from '@/lib/outreach/database'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { saveContact } from '@/lib/outreach/contacts'
-import { partnerKeyCheck } from '@/lib/outreach/partners-server'
+import { isSharedCreatorEmail, partnerKeyCheck } from '@/lib/outreach/partners-server'
 import { applyInterestedRule, findDuplicates, loadTeam, mapDbError } from '@/lib/outreach/server'
 import type { ApprovalRow } from '@/lib/outreach/approvals'
 
@@ -230,12 +230,26 @@ async function linkPartner(supabase: Supabase, item: ApprovalRow, adminId: strin
     const values = { ...((item.payload.partner as Record<string, unknown> | undefined) ?? {}) }
     // The approving admin owns the new partner (when on the team).
     if ((await loadTeam(supabase)).some((t) => t.user_id === adminId && t.is_active)) {values.owner_user_id = adminId}
-    const check = await partnerKeyCheck(supabase, values, null)
+    // A manager often writes from the creator's own address: the email of a
+    // creator this item links is no clash (schema 22). The partner is added
+    // and linked in one transaction; the creator keeps the email key.
+    const leadIds = ((item.payload.lead_ids as string[] | undefined) ?? []).filter((id) => typeof id === 'string')
+    const sharedOk = (await outreachFeatures(supabase)).partnerSharedEmail
+    const check = await partnerKeyCheck(supabase, values, null, sharedOk ? leadIds : [])
     if (check.duplicates.length > 0) {
       const d = check.duplicates[0]
+      if (!sharedOk && check.duplicates.every((x) => isSharedCreatorEmail(x, leadIds))) {
+        throw new ApplyError(409, `This partner has the same email as ${d.lead_id}. Run supabase/outreach_partner_shared_email_migration.sql to save it and keep the link.`)
+      }
       throw new ApplyError(409, `This email, LinkedIn or website is already used by ${d.lead_id || 'a removed record'}${d.owner_name ? ` (owned by ${d.owner_name})` : ''}. Link that record instead.`)
     }
     if (check.dnc.length > 0) {throw new ApplyError(409, 'This email, LinkedIn or website is on the do-not-contact list.')}
+    if (check.shared.length > 0) {
+      const { data, error } = await supabase.rpc('outreach_partner_add_linked', { p_fields: values, p_user_id: adminId, p_lead_ids: leadIds })
+      if (error) {dbFail(error, 'Could not add the partner.')}
+      const result = data as { partner: { partner_id: string }; linked: string[] }
+      return { partner_id: result.partner.partner_id, created: true, linked: result.linked, shared_email_with: check.shared.map((d) => d.lead_id) }
+    }
     const { data, error } = await supabase.rpc('outreach_partner_save', { p_partner_id: null, p_fields: values, p_user_id: adminId })
     if (error) {dbFail(error, 'Could not add the partner.')}
     partnerId = (data as { partner_id: string }).partner_id

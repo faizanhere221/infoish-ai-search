@@ -101,6 +101,9 @@ export function PartnerPanel({ partnerId, onClose, onSaved }: {
   const [introducedBy, setIntroducedBy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([])
+  // A creator's email this partner keeps (it manages them): no clash, the
+  // save links that creator (schema 22).
+  const [shared, setShared] = useState<DuplicateMatch[]>([])
   const [dnc, setDnc] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
   const [note, setNote] = useState('')
@@ -147,22 +150,25 @@ export function PartnerPanel({ partnerId, onClose, onSaved }: {
   useEffect(() => {
     if (!keySig.replace(/\|/g, '').trim()) {
       setDuplicates([])
+      setShared([])
       setDnc([])
       return
     }
     const t = setTimeout(async () => {
       const qs = new URLSearchParams({ email: values.email ?? '', linkedin: values.linkedin ?? '', website: values.website ?? '' })
       if (partnerId) {qs.set('exclude', partnerId)}
+      if (introducedBy) {qs.set('introduced_by', introducedBy)}
       const res = await fetch(`/api/admin/outreach/partners/check?${qs}`)
-      const data = await readJson<{ duplicates: DuplicateMatch[]; dnc: string[] }>(res)
+      const data = await readJson<{ duplicates: DuplicateMatch[]; dnc: string[]; shared?: DuplicateMatch[] }>(res)
       if (res.ok) {
         setDuplicates(data.duplicates)
+        setShared(data.shared ?? [])
         setDnc(data.dnc)
       }
     }, 400)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keySig covers the three key fields
-  }, [keySig, partnerId])
+  }, [keySig, partnerId, introducedBy])
 
   const set = (k: string, v: string) => setValues((prev) => ({ ...prev, [k]: v }))
 
@@ -281,6 +287,11 @@ export function PartnerPanel({ partnerId, onClose, onSaved }: {
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
             {isDeleted && <div className="rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">Deleted. A super admin restores it below.</div>}
             <DuplicateNotice duplicates={duplicates} />
+            {shared.length > 0 && duplicates.length === 0 && (
+              <div className="rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-2 text-sm text-slate-300">
+                Same email as {shared.map((d) => d.lead_id).join(', ')}. {partnerId ? 'This partner manages that creator, so the email stays.' : 'Saving adds the partner and links that creator ("Managed by").'}
+              </div>
+            )}
             {dnc.length > 0 && (
               <div className="flex items-start gap-2 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">
                 <Ban className="mt-0.5 h-4 w-4 flex-shrink-0" />

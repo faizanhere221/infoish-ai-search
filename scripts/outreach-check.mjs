@@ -3033,6 +3033,26 @@ async function partnerChecks() {
     assert.deepEqual([...rules.PARTNER_RETENTION_EXEMPT], ['active', 'paused'])
     assert.deepEqual([...rules.PARTNER_TYPES], ['agency', 'talent_manager', 'connector'])
   })
+
+  await check('partner shared email (schema 22): only a linked / named creator\'s email is skipped, LinkedIn and website still claimed, add + link in one call', () => {
+    const read = (...p) => readFileSync(path.join(REPO_ROOT, ...p), 'utf8').replace(/\r\n/g, '\n')
+    const sql = read('supabase', 'outreach_partner_shared_email_migration.sql')
+    assert.match(sql, /SELECT 22 \$fn\$/, 'schema version 22')
+    assert.match(sql, /v_holder\.lead_type <> 'creator' THEN RETURN false/, 'only a creator lead\'s email is shared')
+    assert.match(sql, /outreach_partner_creators pc WHERE pc\.partner_id = p_partner_id/, 'a linked creator')
+    assert.match(sql, /current_setting\('outreach\.partner_shared_leads', true\)/, 'or one named for this transaction')
+    assert.match(sql, /IF NOT outreach_partner_email_shared\([\s\S]*?PERFORM outreach_claim_key\('email'/, 'the email claim is the only one skipped')
+    assert.match(sql, /PERFORM outreach_claim_key\('profile_url', NEW\.linkedin_norm/, 'LinkedIn still claimed')
+    assert.match(sql, /outreach_partner_save\(NULL, p_fields, p_user_id\)[\s\S]*outreach_partner_link\(/, 'insert then link, one function')
+    assert.match(sql, /GRANT EXECUTE ON FUNCTION[\s\S]*outreach_partner_add_linked\(JSONB, VARCHAR, TEXT\[\]\)[\s\S]*TO service_role/)
+    assert.doesNotMatch(sql, /TO (anon|authenticated)/)
+    const post = read('src', 'app', 'api', 'admin', 'outreach', 'partners', 'route.ts')
+    assert.match(post, /leadAccess\(supabase, caller, 'creator', intro\)/, 'a member shares only with a creator they reach')
+    assert.match(post, /outreach_partner_add_linked/)
+    const apply = read('src', 'lib', 'outreach', 'approvals-apply.ts')
+    assert.match(apply, /partnerKeyCheck\(supabase, values, null, sharedOk \? leadIds : \[\]\)/, 'Approvals: the item\'s creators')
+    assert.match(apply, /outreach_partner_add_linked/)
+  })
 }
 
 // Partners over HTTP. Needs SUPER_ADMIN_TOKEN; OUTREACH_TOKEN and
@@ -3140,6 +3160,43 @@ async function partnersHttpChecks() {
       assert.equal(check2.status, 200)
       assert.equal(check2.json.duplicates.length, 0, 'a partner never clashes with itself')
     })
+
+    // Schema 22: a manager writing from the creator's own address.
+    const sharedVersion = db ? Number((await db.rpc('outreach_schema_version')).data) || 0 : 0
+    if (sharedVersion < 22) {
+      skip('partners: same email as the introduced creator', db ? 'run supabase/outreach_partner_shared_email_migration.sql first' : 'SUPABASE_SERVICE_ROLE_KEY not set (reads the schema version)')
+    } else {
+      await check('partners: same email as the "Introduced by" creator → added, linked, creator keeps the key; edits keep it; others still 409', async () => {
+        const c = await addCreator({ name: `${tag} Sharbel`, profile_url: `https://youtube.com/@${tag}sharbel`, email: `team@${tag}-sharbel.example` })
+        assert.equal(c.status, 201, JSON.stringify(c.json))
+        const leadId = c.json.lead.lead_id
+        const email = `team@${tag}-sharbel.example`
+        const live = await sup('GET', `${api}/check?email=${encodeURIComponent(email)}&introduced_by=${leadId}`)
+        assert.equal(live.status, 200)
+        assert.equal(live.json.duplicates.length, 0, 'the form does not block it')
+        assert.equal(live.json.shared[0].lead_id, leadId)
+        const noIntro = await addPartner('super', { name: 'assistant no intro', email })
+        assert.equal(noIntro.status, 409, 'without the link it is still a duplicate')
+        const r = await addPartner('super', { name: 'assistant', type: 'talent_manager', email: email.toUpperCase(), introduced_by: leadId })
+        assert.equal(r.status, 201, JSON.stringify(r.json))
+        const pid = r.json.partner.partner_id
+        assert.deepEqual(r.json.linked, [leadId])
+        assert.equal(r.json.partner.email_norm, email)
+        const mgr = await sup('GET', `/api/admin/outreach/leads/creators/${leadId}/managers`)
+        assert.equal(mgr.status, 200)
+        assert.ok(mgr.json.managers.some((m) => m.partner_id === pid), 'creator shows "Managed by" the partner')
+        if (db) {
+          const { data: key } = await db.from('outreach_keys').select('lead_type, lead_id').eq('key_type', 'email').eq('key_value', email).single()
+          assert.deepEqual(key, { lead_type: 'creator', lead_id: leadId }, 'the creator keeps the email key')
+        }
+        const edit = await sup('PATCH', `${api}/${pid}`, { notes: 'edit keeps the shared email' })
+        assert.equal(edit.status, 200, JSON.stringify(edit.json))
+        const third = await addPartner('super', { name: 'third', email, introduced_by: creators[0] })
+        assert.equal(third.status, 409, 'another creator as introducer does not unlock it')
+        const lead2 = await sup('POST', '/api/admin/outreach/leads/creators', { name: `${tag} dup`, email, source: 'outreach-check' })
+        assert.equal(lead2.status, 409, 'a new lead still cannot take the email')
+      })
+    }
 
     await check('partners: two people on linktr.ee don\'t clash; the same linktr.ee page does', async () => {
       const a = await addPartner('super', { name: 'lt a', website: `linktr.ee/${tag}a` })
