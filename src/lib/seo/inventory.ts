@@ -32,6 +32,8 @@ export interface InventoryRow {
   status: InventoryStatus
   is_primary: boolean
   competing_path: string | null
+  decision: 'approved' | 'declined' | null
+  target_path: string | null
   note: string | null
   missing: boolean
   last_reviewed_at: string | null
@@ -43,6 +45,17 @@ const COVERING: readonly InventoryStatus[] = ['keep', 'refresh']
 const NO_TIER1: readonly InventoryStatus[] = ['merge', 'redirect_proposed', 'archive']
 
 export interface FoundUrl { path: string; source: InventorySource; title: string | null }
+
+/**
+ * Creator profiles and campaign pages are dynamic and user-owned: never in
+ * the inventory (the table CHECK says the same), only in the technical scan.
+ */
+export function isProfilePath(path: string): boolean {
+  return /^\/(creators|campaigns)\/./.test(path)
+}
+
+/** Statuses that need Faizan's decision before go-live. */
+export const NEEDS_DECISION: readonly InventoryStatus[] = ['merge', 'redirect_proposed']
 
 /**
  * Every URL from its sources, one per path. A path seen in more than one
@@ -57,7 +70,7 @@ export function inventoryFromSources(input: {
 }): FoundUrl[] {
   const out = new Map<string, FoundUrl>()
   const add = (path: string, source: InventorySource, title: string | null) => {
-    if (!out.has(path)) {out.set(path, { path, source, title })}
+    if (!out.has(path) && !isProfilePath(path)) {out.set(path, { path, source, title })}
   }
   for (const p of input.staticPaths) {add(p, 'static_page', null)}
   for (const p of input.posts) {add(`/blog/${p.slug}`, 'blog_post', p.title)}
@@ -124,6 +137,8 @@ export interface InventorySummary {
   total: number
   reviewed: number
   unreviewed: number
+  /** merge / redirect_proposed rows with no decision yet. */
+  undecided: string[]
   /** intent + cluster groups with 2+ covering URLs and no primary. */
   competing: { intent: InventoryIntent; cluster: string; paths: string[] }[]
 }
@@ -140,10 +155,30 @@ export function inventorySummary(rows: InventoryRow[]): InventorySummary {
     .filter((g) => g.length > 1 && !g.some((r) => r.is_primary))
     .map((g) => ({ intent: g[0].intent, cluster: g[0].cluster as string, paths: g.map((r) => r.path) }))
   const reviewed = live.filter((r) => r.status !== 'unreviewed').length
-  return { total: live.length, reviewed, unreviewed: live.length - reviewed, competing }
+  const undecided = live.filter((r) => NEEDS_DECISION.includes(r.status) && !r.decision).map((r) => r.path)
+  return { total: live.length, reviewed, unreviewed: live.length - reviewed, undecided, competing }
 }
 
-/** Go-live gate check: every URL reviewed, and no intent + cluster left with competing pages and no primary. */
-export function inventoryComplete(s: InventorySummary): boolean {
-  return s.total > 0 && s.unreviewed === 0 && s.competing.length === 0
+/**
+ * Go-live gate check: synced, no intent + cluster with competing pages and
+ * no primary, no merge / redirect without a decision. Unreviewed rows that
+ * compete with nothing don't block.
+ */
+export function inventoryReady(s: InventorySummary): boolean {
+  return s.total > 0 && s.competing.length === 0 && s.undecided.length === 0
+}
+
+/**
+ * The rows "Mark all unreviewed, non-competing rows as keep" changes: not
+ * reviewed, not gone, no competing page, nobody's competing page, and
+ * marking it keep leaves no intent + cluster with two covering pages and
+ * no primary.
+ */
+export function bulkKeepPaths(rows: InventoryRow[]): string[] {
+  const live = rows.filter((r) => !r.missing)
+  const named = new Set(live.map((r) => r.competing_path).filter(Boolean) as string[])
+  const candidates = live.filter((r) => r.status === 'unreviewed' && !r.competing_path && !named.has(r.path))
+  const after = live.map((r) => (candidates.includes(r) ? { ...r, status: 'keep' as const } : r))
+  const crowded = new Set(inventorySummary(after).competing.flatMap((g) => g.paths))
+  return candidates.filter((r) => !crowded.has(r.path)).map((r) => r.path)
 }

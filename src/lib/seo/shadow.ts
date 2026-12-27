@@ -69,8 +69,8 @@ export function shadowGate(input: {
   runs: ShadowRun[]
   scores: ShadowScore[]
   rollbackTestPassedAt: string | null
-  /** URL inventory (schema 7): reviewed rows of all, competing groups with no primary. Absent before the migration. */
-  inventory?: { total: number; reviewed: number; competing: number } | null
+  /** URL inventory (schema 7): rows, competing groups with no primary, merge / redirect rows without a decision. Absent before the migration. */
+  inventory?: { total: number; competing: number; undecided: number } | null
 }): GateResult {
   const started = input.startedAt ? Date.parse(input.startedAt) : NaN
   const days = Number.isFinite(started) ? Math.floor((input.now.getTime() - started) / DAY) : 0
@@ -94,10 +94,12 @@ export function shadowGate(input: {
     const inv = input.inventory
     checks.push({
       key: 'inventory',
-      ok: inv.total > 0 && inv.reviewed === inv.total && inv.competing === 0,
+      ok: inv.total > 0 && inv.competing === 0 && inv.undecided === 0,
       label: inv.total === 0
-        ? 'URL inventory synced and reviewed (SEO, Inventory)'
-        : `URL inventory reviewed (${inv.reviewed} of ${inv.total}${inv.competing ? `, ${inv.competing} clusters with competing pages and no primary` : ''})`,
+        ? 'URL inventory synced (SEO, Inventory)'
+        : inv.competing === 0 && inv.undecided === 0
+          ? 'URL inventory: no competing pages, every merge and redirect decided'
+          : `URL inventory: ${inv.competing} clusters with competing pages and no primary, ${inv.undecided} merges or redirects not decided`,
     })
   }
   return { ok: checks.every((c) => c.ok), checks, good, scored }

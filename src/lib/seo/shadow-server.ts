@@ -57,10 +57,10 @@ export async function loadShadowGate(supabase: Supabase, state: SeoModeState, no
   if (runs.error) {throw runs.error}
   if (scored.error) {throw scored.error}
   // "Migration inventory complete" (v4.1 section 6, Phase 2B gate), from schema 7.
-  let inventory: { total: number; reviewed: number; competing: number } | null = null
+  let inventory: { total: number; competing: number; undecided: number } | null = null
   if ((await seoSchemaVersion(supabase)) >= SEO_SCHEMA.inventory) {
     const s = inventorySummary(await loadInventory(supabase))
-    inventory = { total: s.total, reviewed: s.reviewed, competing: s.competing.length }
+    inventory = { total: s.total, competing: s.competing.length, undecided: s.undecided.length }
   }
   return shadowGate({
     startedAt: state.started_at,

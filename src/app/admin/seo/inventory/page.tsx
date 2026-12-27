@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Plus, RefreshCw, Save } from 'lucide-react'
+import { CheckCheck, Plus, RefreshCw, Save } from 'lucide-react'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
 import {
-  INVENTORY_INTENTS, INVENTORY_STATUS_LABELS, INVENTORY_STATUSES,
+  INVENTORY_INTENTS, INVENTORY_STATUS_LABELS, INVENTORY_STATUSES, NEEDS_DECISION,
   type InventoryIntent, type InventoryRow, type InventoryStatus, type InventorySummary,
 } from '@/lib/seo/inventory'
 
@@ -22,6 +22,9 @@ function RowEditor({ row, onSaved }: { row: Row; onSaved: (msg: string) => void 
   const [status, setStatus] = useState<InventoryStatus>(row.status)
   const [primary, setPrimary] = useState(row.is_primary)
   const [competing, setCompeting] = useState(row.competing_path ?? '')
+  const [decision, setDecision] = useState<'' | 'approved' | 'declined'>(row.decision ?? '')
+  const [target, setTarget] = useState(row.target_path ?? '')
+  const needsDecision = (NEEDS_DECISION as readonly string[]).includes(status)
   const [indexable, setIndexable] = useState(row.indexable)
   const [note, setNote] = useState(row.note ?? '')
   const [error, setError] = useState<string | null>(null)
@@ -36,6 +39,7 @@ function RowEditor({ row, onSaved }: { row: Row; onSaved: (msg: string) => void 
       body: JSON.stringify({
         path: row.path, intent, cluster: cluster.trim() || null, status, is_primary: primary,
         competing_path: competing.trim() || null, indexable, note: note.trim() || null,
+        decision: needsDecision ? decision || null : null, target_path: needsDecision ? target.trim() || null : null,
       }),
     })
     const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
@@ -64,6 +68,16 @@ function RowEditor({ row, onSaved }: { row: Row; onSaved: (msg: string) => void 
         <select value={status} onChange={(e) => setStatus(e.target.value as InventoryStatus)} className={inputClass}>
           {INVENTORY_STATUSES.map((s) => <option key={s} value={s}>{INVENTORY_STATUS_LABELS[s]}</option>)}
         </select>
+        {needsDecision && (
+          <span className="mt-1 block space-y-1">
+            <select value={decision} onChange={(e) => setDecision(e.target.value as '' | 'approved' | 'declined')} className={`${inputClass} ${decision ? '' : 'border-amber-500/60'}`} aria-label="Decision">
+              <option value="">Not decided</option>
+              <option value="approved">Approved</option>
+              <option value="declined">Declined (page stays)</option>
+            </select>
+            <input value={target} maxLength={300} onChange={(e) => setTarget(e.target.value)} className={`${inputClass} w-40`} placeholder="into /blog/other" aria-label="Into" />
+          </span>
+        )}
       </td>
       <td className="py-2 pr-2 text-center"><input type="checkbox" checked={primary} onChange={(e) => setPrimary(e.target.checked)} aria-label="Primary" /></td>
       <td className="py-2 pr-2 text-center"><input type="checkbox" checked={indexable} onChange={(e) => setIndexable(e.target.checked)} aria-label="Indexable" /></td>
@@ -144,7 +158,17 @@ export default function SeoInventoryPage() {
         <Card title={`Reviewed ${summary.reviewed} of ${summary.total}`}>
           <div className="space-y-2 text-sm">
             {summary.total === 0 && <p className="text-slate-400">Empty. Press Sync to add every page, post, draft and brief.</p>}
-            {summary.unreviewed > 0 && <p className="text-amber-300">{summary.unreviewed} not reviewed yet. The go-live gate on SEO, Shadow needs all of them.</p>}
+            {summary.unreviewed > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-slate-300">{summary.unreviewed} not reviewed yet. They don't block go-live unless they compete with another page.</p>
+                <button disabled={busy} onClick={() => {
+                  if (window.confirm('Mark every unreviewed row that competes with nothing as Keep? Rows sharing an intent and cluster with another page stay unreviewed.')) {
+                    void post({ action: 'keep_unreviewed', confirm: 'KEEP' })
+                  }
+                }} className={ghostButtonClass}><CheckCheck className="h-4 w-4" /> Mark all unreviewed, non-competing rows as keep</button>
+              </div>
+            )}
+            {summary.undecided.length > 0 && <p className="text-amber-300">Merge or redirect without a decision (blocks go-live): {summary.undecided.join(', ')}</p>}
             {summary.competing.length > 0 && (
               <div>
                 <p className="text-amber-300">Clusters with competing pages and no primary (pick one, mark the others merge or refresh):</p>
@@ -153,7 +177,7 @@ export default function SeoInventoryPage() {
                 </ul>
               </div>
             )}
-            {summary.total > 0 && summary.unreviewed === 0 && summary.competing.length === 0 && <p className="text-emerald-300">Inventory complete.</p>}
+            {summary.total > 0 && summary.undecided.length === 0 && summary.competing.length === 0 && <p className="text-emerald-300">Ready for go-live: no competing pages, every merge and redirect decided.</p>}
           </div>
         </Card>
       )}

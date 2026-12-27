@@ -433,18 +433,21 @@ const inv = await import(tsUrl('src/lib/seo/inventory.ts'))
 
 const invRow = (o) => ({
   path: '/blog/a', source: 'blog_post', title: null, canonical_path: null, indexable: true, intent: 'informational', cluster: 'sponsorship rates',
-  status: 'keep', is_primary: false, competing_path: null, note: null, missing: false, last_reviewed_at: '2026-12-27T00:00:00Z', ...o,
+  status: 'keep', is_primary: false, competing_path: null, decision: null, target_path: null, note: null, missing: false, last_reviewed_at: '2026-12-27T00:00:00Z', ...o,
 })
 
 await check('inventory: sources merge into one row per path, strongest source wins', () => {
   const rows = inv.inventoryFromSources({
-    staticPaths: ['/', '/blog/tsx-post'],
+    staticPaths: ['/', '/blog/tsx-post', '/creators', '/creators/some-creator', '/campaigns/some-campaign'],
     posts: [{ slug: 'live', title: 'Live' }, { slug: 'tsx-post', title: 'Dup' }],
     drafts: [{ slug: 'draft-one', title: 'Draft' }],
     briefs: [{ slug: 'live', title: 'Brief of live' }, { slug: 'planned', title: 'Planned' }],
   })
   const by = Object.fromEntries(rows.map((r) => [r.path, r.source]))
-  assert.deepEqual(by, { '/': 'static_page', '/blog/tsx-post': 'static_page', '/blog/live': 'blog_post', '/blog/draft-one': 'draft', '/blog/planned': 'brief' })
+  assert.equal(inv.isProfilePath('/creators/x'), true)
+  assert.equal(inv.isProfilePath('/campaigns/x'), true)
+  assert.equal(inv.isProfilePath('/creators'), false)
+  assert.deepEqual(by, { '/': 'static_page', '/blog/tsx-post': 'static_page', '/creators': 'static_page', '/blog/live': 'blog_post', '/blog/draft-one': 'draft', '/blog/planned': 'brief' })
 })
 
 await check('inventory: cluster guessed from Search Console pages of seed keywords', () => {
@@ -482,17 +485,42 @@ await check('inventory: summary and the go-live check', async () => {
   assert.equal(s.reviewed, 2)
   assert.equal(s.unreviewed, 1)
   assert.deepEqual(s.competing, [{ intent: 'informational', cluster: 'sponsorship rates', paths: ['/blog/a', '/blog/b'] }])
-  assert.equal(inv.inventoryComplete(s), false)
-  const done = inv.inventorySummary([invRow({ is_primary: true }), invRow({ path: '/blog/b', status: 'merge' })])
-  assert.equal(inv.inventoryComplete(done), true)
-  assert.equal(inv.inventoryComplete(inv.inventorySummary([])), false)
+  assert.equal(inv.inventoryReady(s), false)
+  // A merge needs a decision; unreviewed rows that compete with nothing don't block.
+  const merging = inv.inventorySummary([invRow({ is_primary: true }), invRow({ path: '/blog/b', status: 'merge' }), invRow({ path: '/u', status: 'unreviewed' })])
+  assert.deepEqual(merging.undecided, ['/blog/b'])
+  assert.equal(inv.inventoryReady(merging), false)
+  const done = inv.inventorySummary([invRow({ is_primary: true }), invRow({ path: '/blog/b', status: 'merge', decision: 'approved', target_path: '/blog/a' }), invRow({ path: '/u', status: 'unreviewed' })])
+  assert.equal(inv.inventoryReady(done), true)
+  assert.equal(inv.inventoryReady(inv.inventorySummary([])), false)
   // The gate check appears once the inventory is known, and blocks until it is complete.
   const shadow = await import(tsUrl('src/lib/seo/shadow.ts'))
   const base = { startedAt: '2026-12-01T00:00:00Z', now: new Date('2026-12-27T00:00:00Z'), runs: [], scores: [], rollbackTestPassedAt: null }
   assert.equal(shadow.shadowGate(base).checks.some((c) => c.key === 'inventory'), false)
-  const g = shadow.shadowGate({ ...base, inventory: { total: 3, reviewed: 2, competing: 0 } })
-  assert.equal(g.checks.find((c) => c.key === 'inventory').ok, false)
-  assert.equal(shadow.shadowGate({ ...base, inventory: { total: 3, reviewed: 3, competing: 0 } }).checks.find((c) => c.key === 'inventory').ok, true)
+  const gate = (inventory) => shadow.shadowGate({ ...base, inventory }).checks.find((c) => c.key === 'inventory').ok
+  assert.equal(gate({ total: 3, competing: 1, undecided: 0 }), false)
+  assert.equal(gate({ total: 3, competing: 0, undecided: 1 }), false)
+  assert.equal(gate({ total: 0, competing: 0, undecided: 0 }), false)
+  assert.equal(gate({ total: 3, competing: 0, undecided: 0 }), true)
+})
+
+await check('inventory: bulk keep leaves competing rows unreviewed', () => {
+  const rows = [
+    invRow({ path: '/k', status: 'keep' }),
+    invRow({ path: '/same', status: 'unreviewed' }), // same intent + cluster as /k: would compete
+    invRow({ path: '/free', status: 'unreviewed', cluster: 'other' }),
+    invRow({ path: '/unknown', status: 'unreviewed', intent: 'unknown' }),
+    invRow({ path: '/c', status: 'unreviewed', cluster: 'z', competing_path: '/d' }),
+    invRow({ path: '/d', status: 'unreviewed', cluster: 'y' }), // named as /c's competing page
+    invRow({ path: '/gone', status: 'unreviewed', missing: true }),
+  ]
+  assert.deepEqual(inv.bulkKeepPaths(rows).sort(), ['/free', '/unknown'])
+  // Two unreviewed rows sharing an intent + cluster both stay.
+  assert.deepEqual(inv.bulkKeepPaths([invRow({ path: '/a1', status: 'unreviewed' }), invRow({ path: '/a2', status: 'unreviewed' })]), [])
+  // With a primary there, the other one is fine.
+  assert.deepEqual(inv.bulkKeepPaths([invRow({ path: '/p', is_primary: true }), invRow({ path: '/a3', status: 'unreviewed' })]), ['/a3'])
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_url_inventory_migration.sql'), 'utf8')
+  assert.ok(sql.includes("path !~ '^/(creators|campaigns)/.'"))
 })
 
 await check('inventory: Agent 2 and the research key read it, nothing else does, nobody writes it', () => {

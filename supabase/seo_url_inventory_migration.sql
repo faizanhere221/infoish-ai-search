@@ -15,13 +15,19 @@
 --   * no Tier 1 edit on a page marked merge / redirect_proposed /
 --     archive or with a competing page (409 seo_page_competing: propose
 --     a Tier 2 consolidation task instead);
---   * the go-live gate needs every row reviewed.
+--   * the go-live gate: no intent + cluster with competing pages and no
+--     primary, and no row in merge / redirect_proposed without a decision.
+--     Unreviewed rows that compete with nothing don't block it.
+--
+-- Creator profiles (/creators/<slug>) and campaign pages (/campaigns/<slug>)
+-- are dynamic and user-owned: never in the inventory (CHECK below), only
+-- in the technical scan.
 
 CREATE OR REPLACE FUNCTION seo_schema_version() RETURNS INTEGER
 LANGUAGE sql IMMUTABLE AS $$ SELECT 7 $$;
 
 CREATE TABLE IF NOT EXISTS seo_url_inventory (
-  path             TEXT PRIMARY KEY CHECK (path ~ '^/[a-z0-9/_-]*$'),
+  path             TEXT PRIMARY KEY CHECK (path ~ '^/[a-z0-9/_-]*$' AND path !~ '^/(creators|campaigns)/.'),
   -- Where the row comes from: static_page, blog_post (published database
   -- post), draft (pending review), brief (planned slug), manual.
   source           VARCHAR(20) NOT NULL DEFAULT 'manual'
@@ -36,6 +42,12 @@ CREATE TABLE IF NOT EXISTS seo_url_inventory (
                    CHECK (status IN ('unreviewed', 'keep', 'refresh', 'merge', 'redirect_proposed', 'archive', 'salvage')),
   is_primary       BOOLEAN NOT NULL DEFAULT false,
   competing_path   TEXT,
+  -- merge / redirect_proposed: what Faizan decided (approved = do it, into
+  -- target_path; declined = the page stays). NULL = not decided yet.
+  decision         VARCHAR(10) CHECK (decision IS NULL OR decision IN ('approved', 'declined')),
+  target_path      TEXT,
+  decided_at       TIMESTAMPTZ,
+  decided_by       VARCHAR(255) REFERENCES users(id) ON DELETE SET NULL,
   note             TEXT,
   -- Gone from its source (a brief rejected, a draft archived): kept for the record.
   missing          BOOLEAN NOT NULL DEFAULT false,
@@ -45,6 +57,8 @@ CREATE TABLE IF NOT EXISTS seo_url_inventory (
   last_reviewed_by VARCHAR(255) REFERENCES users(id) ON DELETE SET NULL,
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (competing_path IS NULL OR competing_path <> path),
+  CHECK (target_path IS NULL OR target_path <> path),
+  CHECK (decision IS DISTINCT FROM 'approved' OR target_path IS NOT NULL OR status NOT IN ('merge', 'redirect_proposed')),
   CHECK (NOT is_primary OR (cluster IS NOT NULL AND intent <> 'unknown' AND status IN ('keep', 'refresh')))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS seo_url_inventory_one_primary

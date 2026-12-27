@@ -6,7 +6,7 @@ type Supabase = ReturnType<typeof createServerSupabase>
 
 // URL inventory, the server part (rules in src/lib/seo/inventory.ts).
 
-export const INVENTORY_COLUMNS = 'path, source, title, canonical_path, indexable, intent, cluster, status, is_primary, competing_path, note, missing, first_seen_at, last_seen_at, last_reviewed_at, last_reviewed_by'
+export const INVENTORY_COLUMNS = 'path, source, title, canonical_path, indexable, intent, cluster, status, is_primary, competing_path, decision, target_path, decided_at, decided_by, note, missing, first_seen_at, last_seen_at, last_reviewed_at, last_reviewed_by'
 
 export async function loadInventory(supabase: Supabase): Promise<InventoryRow[]> {
   const { data, error } = await supabase.from('seo_url_inventory').select(INVENTORY_COLUMNS).order('path').limit(5000)
