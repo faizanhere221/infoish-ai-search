@@ -5,7 +5,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import { BLOG_CATEGORIES, blockSchema, draftProblems } from '@/lib/seo/blocks'
-import { getSeoCaller, NEEDS_SEO_MIGRATION, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
+import { getSeoCaller, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -36,8 +36,12 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
   try {
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
-    const { data: post, error } = await supabase.from('blog_posts').select(COLUMNS).eq('id', params.id.slice(0, 255)).maybeSingle()
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    // From schema 12: the version publish compares, and whether it was sent back.
+    const cols: string = version >= SEO_SCHEMA.briefClaims ? `${COLUMNS}, version, sent_back_at` : COLUMNS
+    const { data: post, error } = await supabase.from('blog_posts').select(cols).eq('id', params.id.slice(0, 255))
+      .maybeSingle<{ id: string; brief_id: string | null; body: unknown } & Record<string, unknown>>()
     if (error) {throw error}
     if (!post) {return NextResponse.json({ error: 'Draft not found' }, { status: 404 })}
     let brief = null
@@ -46,7 +50,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       if (r.error) {throw r.error}
       brief = r.data
     }
-    return NextResponse.json({ draft: post, brief, problems: draftProblems({ ...post, body: Array.isArray(post.body) ? post.body : [] }) })
+    return NextResponse.json({ draft: post, brief, problems: draftProblems({ ...(post as unknown as Parameters<typeof draftProblems>[0]), body: Array.isArray(post.body) ? post.body : [] }) })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/seo/drafts/[id]' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -96,10 +100,14 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     if (post.status === 'published') {return NextResponse.json({ error: 'This post is live. Edit it instead.' }, { status: 409 })}
 
     if (input.action === 'send_back') {
-      const { error: upError } = await supabase.from('blog_posts').update({ review_note: input.note, updated_at: now }).eq('id', post.id)
+      // From schema 12: the draft is marked sent back (only then the writer
+      // replaces it) and the brief is open for a new claim (approved).
+      const claims = (await seoSchemaVersion(supabase)) >= SEO_SCHEMA.briefClaims
+      const { error: upError } = await supabase.from('blog_posts').update({ review_note: input.note, updated_at: now, ...(claims ? { sent_back_at: now } : {}) }).eq('id', post.id)
       if (upError) {throw upError}
       if (post.brief_id) {
-        const { error: bError } = await supabase.from('seo_briefs').update({ status: 'drafting' }).eq('id', post.brief_id).neq('status', 'published')
+        const { error: bError } = await supabase.from('seo_briefs').update(claims ? { status: 'approved', claim_token: null, claim_expires_at: null, claimed_by: null } : { status: 'drafting' })
+          .eq('id', post.brief_id).neq('status', 'published')
         if (bError) {throw bError}
       }
       return NextResponse.json({ message: 'Sent back to the writing task' })

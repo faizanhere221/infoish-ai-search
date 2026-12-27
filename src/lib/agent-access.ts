@@ -192,8 +192,12 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     ],
   },
   'briefs:draft': {
-    label: 'Save a draft for an approved brief (pending review) and mark the brief drafted; never publishes',
-    rules: [{ method: 'POST', path: new RegExp(`^${S}/briefs/${ID}/draft$`) }],
+    label: 'Claim an approved brief, save its draft (pending review) and mark the brief drafted; never publishes',
+    rules: [
+      // Brief claims (seo_brief_claims_migration.sql): claim first, then save with the claim token.
+      { method: 'POST', path: new RegExp(`^${S}/briefs/${ID}/claim$`) },
+      { method: 'POST', path: new RegExp(`^${S}/briefs/${ID}/draft$`) },
+    ],
   },
 }
 

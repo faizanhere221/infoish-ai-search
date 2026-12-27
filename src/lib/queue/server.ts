@@ -111,7 +111,7 @@ async function closeApprovals(supabase: Supabase, ids: string[], reason: keyof t
   return n
 }
 
-export interface ExpiryResult { tier1_expired: number; briefs_expired: number; deferred: number; stale_low_value: number; pending_drafts_removed: number }
+export interface ExpiryResult { tier1_expired: number; briefs_expired: number; deferred: number; stale_low_value: number; pending_drafts_removed: number; brief_claims_released: number }
 
 /**
  * The daily expiry (/api/cron/daily-summary): Tier 1 proposals past 14
@@ -123,7 +123,7 @@ export interface ExpiryResult { tier1_expired: number; briefs_expired: number; d
 export async function runQueueExpiry(supabase: Supabase, now = new Date()): Promise<ExpiryResult> {
   const ready = await queueReady(supabase)
   const iso = now.toISOString()
-  const out: ExpiryResult = { tier1_expired: 0, briefs_expired: 0, deferred: 0, stale_low_value: 0, pending_drafts_removed: 0 }
+  const out: ExpiryResult = { tier1_expired: 0, briefs_expired: 0, deferred: 0, stale_low_value: 0, pending_drafts_removed: 0, brief_claims_released: 0 }
 
   // SEO Tier 1 proposals (expires_at set at propose, 14 days). Shadow rows have no approval and stay for scoring.
   const { data: props, error: pErr } = await supabase.from('seo_proposals').select('id, approval_id')
@@ -173,6 +173,15 @@ export async function runQueueExpiry(supabase: Supabase, now = new Date()): Prom
       .neq('status', 'waiting').lt('done_at', cutoff).select('id')
     if (gErr) {throw gErr}
     out.pending_drafts_removed = (gone ?? []).length
+  }
+
+  // Brief claims past their expiry (seo_brief_claims_migration.sql, schema 12):
+  // logged on the claim row; the brief returns to approved when no draft waits.
+  const { data: v } = await supabase.rpc('seo_schema_version')
+  if ((Number(v) || 0) >= SEO_SCHEMA.briefClaims) {
+    const { data: released, error: rErr } = await supabase.rpc('seo_release_expired_claims', { p_brief_id: null })
+    if (rErr) {throw rErr}
+    out.brief_claims_released = Number(released) || 0
   }
   return out
 }

@@ -1067,5 +1067,76 @@ await check('away: the migration (version 11, guard triggers, needs the queue mi
   assert.ok(read('agents/briefing/render.ts').includes('awayLines(f.away)'))
 })
 
+// ── Brief claims (step 10, supabase/seo_brief_claims_migration.sql) ──
+await check('brief claims: the migration (version 12, needs step 8, one draft per brief, claims table locked to service_role)', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_brief_claims_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+  for (const s of ['SELECT 12', "proname = 'seo_away_active'", 'HAVING count(*) > 1',
+    'CREATE UNIQUE INDEX IF NOT EXISTS blog_posts_brief_key ON blog_posts (brief_id) WHERE brief_id IS NOT NULL',
+    'CREATE TABLE IF NOT EXISTS seo_brief_claims', 'UNIQUE (brief_id, idempotency_key)',
+    'ALTER TABLE seo_brief_claims ENABLE ROW LEVEL SECURITY', 'GRANT SELECT, INSERT, UPDATE, DELETE ON public.seo_brief_claims TO service_role',
+    'DROP FUNCTION IF EXISTS seo_publish_post(VARCHAR, VARCHAR)']) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  assert.ok(!/TO (anon|authenticated)/.test(sql))
+  assert.ok(sql.indexOf("proname = 'seo_away_active'") < sql.indexOf('SELECT 12'), 'checks step 8 before setting the version')
+})
+
+await check('brief claims: claim = approved only, same key replays, version checked, fails closed otherwise', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_brief_claims_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+  const fn = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION seo_claim_brief'), sql.indexOf('CREATE OR REPLACE FUNCTION seo_save_draft'))
+  assert.ok(fn.indexOf('PERFORM seo_release_expired_claims(p_brief_id)') < fn.indexOf('FOR UPDATE'), 'expired claims are released first')
+  assert.ok(fn.indexOf("idempotency_key = p_idempotency_key") < fn.indexOf("v_b.status <> 'approved'"), 'a replay is answered before the status check')
+  assert.ok(fn.includes("RAISE EXCEPTION 'seo_brief_not_claimable'"))
+  assert.ok(fn.includes("p_version <> v_b.version") && fn.includes("'seo_brief_version'"))
+  assert.ok(fn.includes("'consumed', true"), 'a consumed claim answers its draft')
+  assert.ok(/least\(coalesce\(p_ttl_minutes, 120\), 720\)/.test(fn), 'TTL bounded')
+})
+
+await check('brief claims: save needs the live token, never overwrites a draft waiting for review, retry returns the saved draft', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_brief_claims_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+  const fn = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION seo_save_draft'), sql.indexOf('DROP FUNCTION IF EXISTS seo_publish_post'))
+  assert.ok(fn.includes("'seo_claim_invalid'"))
+  assert.ok(fn.indexOf("v_c.status = 'consumed'") < fn.indexOf("'seo_claim_expired'"), 'replay before the expiry check')
+  assert.ok(fn.includes('v_b.claim_expires_at <= now()'))
+  assert.ok(/IF v_p\.sent_back_at IS NULL THEN\s+RAISE EXCEPTION 'seo_draft_waiting_review'/.test(fn), 'only a sent-back draft is replaced')
+  assert.ok(fn.includes("'seo_brief_published'") && fn.includes("'seo_slug_taken'"))
+  assert.ok(fn.includes("status = 'consumed'") && fn.includes("status = 'drafted'"))
+})
+
+await check('brief claims: publish checks status, sent back, version and the brief in one transaction; a second publish returns the URL', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_brief_claims_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+  const fn = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION seo_publish_post'), sql.indexOf('REVOKE ALL ON FUNCTION'))
+  assert.ok(fn.indexOf("v_post.status = 'published'") < fn.indexOf("'seo_publish_limit'"), 'already published answers before any other check')
+  assert.ok(fn.includes("'url', '/blog/' || v_post.slug"))
+  for (const c of ["'seo_post_not_publishable'", "'seo_post_sent_back'", "'seo_draft_changed'", "'seo_brief_not_ready'", "v_brief.approved_at IS NULL", 'v_week >= 3']) {assert.ok(fn.includes(c), c)}
+  assert.ok(fn.includes("pg_advisory_xact_lock(hashtext('seo_publish_post'))"))
+})
+
+await check('brief claims: expiry returns the brief to approved only when no draft waits; versions move in triggers', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/seo_brief_claims_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(sql.includes("CASE WHEN seo_brief_has_waiting_draft(v_b.id) THEN 'drafted' ELSE 'approved' END"))
+  assert.ok(sql.includes("status = 'pending_review' AND sent_back_at IS NULL"))
+  assert.ok(sql.includes("UPDATE seo_brief_claims SET status = 'expired'"), 'the expired claim is logged')
+  assert.ok(sql.includes('BEFORE UPDATE ON blog_posts') && sql.includes('BEFORE UPDATE ON seo_briefs'))
+  assert.ok(!/version = version \+ 1/.test(sql), 'no second bump next to the triggers')
+})
+
+await check('brief claims: routes, scope and cron wired', () => {
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
+  assert.ok(read('src/lib/seo/server.ts').includes('briefClaims: 12'))
+  assert.ok(read('src/lib/agent-access.ts').includes('/claim$'))
+  const claim = read('src/app/api/admin/seo/briefs/[id]/claim/route.ts')
+  assert.ok(claim.includes('isWriter(caller)') && claim.includes("rpc('seo_claim_brief'"))
+  const draft = read('src/app/api/admin/seo/briefs/[id]/draft/route.ts')
+  assert.ok(draft.includes("rpc('seo_save_draft'") && draft.includes('claim_token required'))
+  const pub = read('src/app/api/admin/seo/drafts/[id]/publish/route.ts')
+  assert.ok(pub.includes('p_version: reviewed') && pub.includes("url: `/blog/${post.slug}`"))
+  assert.ok(read('src/app/api/admin/seo/drafts/[id]/route.ts').includes('sent_back_at: now'))
+  assert.ok(read('src/lib/queue/server.ts').includes("rpc('seo_release_expired_claims'"))
+  assert.ok(read('docs/seo-writer-prompt.md').includes('/claim'))
+  // A writer key never publishes: no scope names /publish.
+  assert.ok(!/\/publish/.test(read('src/lib/agent-access.ts').split("'briefs:draft'")[1].split('  },')[0]))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)

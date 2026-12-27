@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { STATIC_PAGES } from '@/lib/seo/static-pages'
-import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, seoForbidden, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
+import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoForbidden, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -20,16 +20,20 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
 
   try {
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    // From schema 12: the version to claim with, and the claim's expiry (never its token).
+    const claims = version >= SEO_SCHEMA.briefClaims
+    const briefCols: string = `id, slug, title, keyword, audience, country, angle, outline, sources, facts, internal_links, status, created_at, approved_at, drafted_at, published_at${claims ? ', version, claim_expires_at' : ''}`
+    const draftCols: string = `id, slug, title, meta_title, description, excerpt, category, body, status, review_note, updated_at${claims ? ', version, sent_back_at' : ''}`
     const { data: brief, error } = await supabase.from('seo_briefs')
-      .select('id, slug, title, keyword, audience, country, angle, outline, sources, facts, internal_links, status, created_at, approved_at, drafted_at, published_at')
-      .eq('id', params.id.slice(0, 255)).maybeSingle()
+      .select(briefCols).eq('id', params.id.slice(0, 255)).maybeSingle<{ id: string; status: string }>()
     if (error) {throw error}
     if (!brief || (writer && !(WRITABLE_BRIEF_STATUSES as readonly string[]).includes(brief.status))) {
       return NextResponse.json({ error: 'Brief not found' }, { status: 404 })
     }
     const [draft, posts] = await Promise.all([
-      supabase.from('blog_posts').select('id, slug, title, meta_title, description, excerpt, category, body, status, review_note, updated_at').eq('brief_id', brief.id).neq('status', 'archived').maybeSingle(),
+      supabase.from('blog_posts').select(draftCols).eq('brief_id', brief.id).neq('status', 'archived').maybeSingle(),
       supabase.from('blog_posts').select('slug').eq('status', 'published').limit(1000),
     ])
     if (draft.error) {throw draft.error}

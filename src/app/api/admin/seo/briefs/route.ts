@@ -33,11 +33,15 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
     const sp = request.nextUrl.searchParams
-    let q = supabase.from('seo_briefs').select(BRIEF_COLUMNS).limit(200)
+    // From schema 12 a brief carries its version and claim (claimable = approved).
+    const claims = version >= SEO_SCHEMA.briefClaims
+    let q = supabase.from('seo_briefs').select(claims ? `${BRIEF_COLUMNS}, version, claim_expires_at` : BRIEF_COLUMNS).limit(200)
     if (writer) {
-      q = q.in('status', sp.get('all') === '1' ? [...WRITABLE_BRIEF_STATUSES] : ['approved', 'drafting']).order('approved_at', { ascending: true })
+      const open = claims ? ['approved'] : ['approved', 'drafting']
+      q = q.in('status', sp.get('all') === '1' ? [...WRITABLE_BRIEF_STATUSES] : open).order('approved_at', { ascending: true })
     } else {
       const status = sp.get('status')
       if (status) {q = q.eq('status', status.slice(0, 20))}

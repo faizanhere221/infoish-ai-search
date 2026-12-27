@@ -24,6 +24,8 @@ interface DraftRow {
 }
 
 interface DraftFull extends DraftRow {
+  /** From schema 12: publish sends it, so a draft changed since you opened it is not published. */
+  version?: number
   meta_title: string | null
   excerpt: string | null
   body: Block[]
@@ -153,7 +155,10 @@ export default function SeoDraftsPage() {
   const publish = async () => {
     if (!open) {return}
     setBusy(true)
-    const res = await fetch(`/api/admin/seo/drafts/${encodeURIComponent(open.draft.id)}/publish`, { method: 'POST' })
+    const res = await fetch(`/api/admin/seo/drafts/${encodeURIComponent(open.draft.id)}/publish`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(open.draft.version ? { version: open.draft.version } : {}),
+    })
     setBusy(false)
     setConfirmPublish(false)
     const r = (await res.json().catch(() => ({}))) as { message?: string; url?: string; error?: string; problems?: string[] }

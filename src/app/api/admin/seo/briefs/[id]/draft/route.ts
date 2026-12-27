@@ -3,7 +3,8 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { draftProblems, draftSchema } from '@/lib/seo/blocks'
 import { QUEUE_CAPS } from '@/lib/queue/rules'
-import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
+import { getSeoCaller, isWriter, NEEDS_SEO_MIGRATION, SEO_SCHEMA, seoSchemaVersion, seoUnauthorized, WRITABLE_BRIEF_STATUSES } from '@/lib/seo/server'
+import { briefClaimError } from '@/lib/seo/brief-claims'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -11,17 +12,22 @@ export const fetchCache = 'force-no-store'
 // POST /api/admin/seo/briefs/[id]/draft (writer only, scope briefs:draft)
 // Saves the post for an approved brief as pending_review and marks the
 // brief drafted. That is all this key can do: it never publishes (only
-// Faizan does, on SEO, Drafts) and never touches a published post. A
-// second draft for the same brief replaces the one waiting for review.
+// Faizan does, on SEO, Drafts) and never touches a published post.
 // Refused with the list of problems when the text breaks the content rules
 // (banned words, dashes, links that are not our paths or https).
+// From schema 12 (seo_brief_claims_migration.sql) the body carries
+// claim_token from POST /briefs/[id]/claim and the save is seo_save_draft():
+// one post per brief, a retry with the same token returns the saved draft,
+// and a draft waiting for review is never overwritten (only one Faizan sent
+// back is replaced). Before it, the old path below.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const caller = getSeoCaller(request)
   if (!caller) {return seoUnauthorized()}
   if (!isWriter(caller)) {return NextResponse.json({ error: 'Only the writer key saves drafts' }, { status: 403 })}
 
   try {
-    const parsed = draftSchema.safeParse(await request.json().catch(() => null))
+    const raw = await request.json().catch(() => null)
+    const parsed = draftSchema.safeParse(raw)
     if (!parsed.success) {
       return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })
     }
@@ -32,7 +38,37 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     }
 
     const supabase = createServerSupabase()
-    if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    const version = await seoSchemaVersion(supabase)
+    if (version < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
+    if (version >= SEO_SCHEMA.briefClaims) {
+      const token = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).claim_token : null
+      if (typeof token !== 'string' || token.length < 16 || token.length > 64) {
+        return NextResponse.json({ error: 'claim_token required: claim the brief first (POST /api/admin/seo/briefs/{id}/claim)', code: 'seo_claim_invalid' }, { status: 400 })
+      }
+      const briefId = params.id.slice(0, 255)
+      // Queue cap: a new draft (not the redraft of one sent back) waits for room.
+      const { data: mine, error: mineErr } = await supabase.from('blog_posts').select('id, sent_back_at').eq('brief_id', briefId).maybeSingle()
+      if (mineErr) {throw mineErr}
+      if (!mine || !mine.sent_back_at) {
+        const { count, error: cErr } = await supabase.from('blog_posts').select('id', { count: 'exact', head: true }).eq('status', 'pending_review').is('sent_back_at', null)
+        if (cErr) {throw cErr}
+        if (!mine && (count ?? 0) >= QUEUE_CAPS.blog_drafts) {
+          return NextResponse.json({ error: `${QUEUE_CAPS.blog_drafts} drafts are waiting to publish already: the writer pauses until one is published or archived`, code: 'queue_full' }, { status: 409 })
+        }
+      }
+      const row = { title: d.title, meta_title: d.meta_title ?? null, description: d.description, excerpt: d.excerpt ?? null, category: d.category, body: d.body }
+      const { data, error } = await supabase.rpc('seo_save_draft', { p_brief_id: briefId, p_key_id: caller.agentKeyId, p_claim_token: token, p_row: row })
+      if (error) {
+        const answer = briefClaimError(error)
+        if (answer) {return answer}
+        throw error
+      }
+      const r = data as { replay?: boolean; created?: boolean; post_id: string; slug: string; version: number; status: string }
+      return NextResponse.json({
+        message: r.replay ? 'Already saved: this claim produced this draft' : 'Draft saved for review',
+        post: { id: r.post_id, slug: r.slug, status: r.status, version: r.version }, replay: !!r.replay,
+      }, { status: r.created ? 201 : 200 })
+    }
     const { data: brief, error: briefError } = await supabase.from('seo_briefs').select('id, slug, status').eq('id', params.id.slice(0, 255)).maybeSingle()
     if (briefError) {throw briefError}
     if (!brief || !(WRITABLE_BRIEF_STATUSES as readonly string[]).includes(brief.status)) {
