@@ -63,20 +63,20 @@ BEGIN
      WHERE avg_views IS NOT NULL OR engagement_pct IS NOT NULL OR coalesce(extra, '{}'::jsonb) ?| v_keys
      FOR UPDATE
   LOOP
-    v_typed := outreach_typed_fields('creator', r.lead_id);
+    v_typed := coalesce(outreach_typed_fields('creator', r.lead_id), '{}');
     v_fields := '{}';
     v_extra := coalesce(r.extra, '{}'::jsonb);
     v_sources := coalesce(r.field_sources, '{}'::jsonb);
     IF r.avg_views IS NOT NULL AND NOT ('avg_views' = ANY (v_typed)) THEN
-      v_fields := v_fields || 'avg_views'; v_avg := v_avg + 1; v_sources := v_sources - 'avg_views';
+      v_fields := array_append(v_fields, 'avg_views'); v_avg := v_avg + 1; v_sources := v_sources - 'avg_views';
     END IF;
     IF r.engagement_pct IS NOT NULL AND NOT ('engagement_pct' = ANY (v_typed)) THEN
-      v_fields := v_fields || 'engagement_pct'; v_eng := v_eng + 1; v_sources := v_sources - 'engagement_pct';
+      v_fields := array_append(v_fields, 'engagement_pct'); v_eng := v_eng + 1; v_sources := v_sources - 'engagement_pct';
     END IF;
     FOREACH v_k IN ARRAY v_keys LOOP
       IF v_extra ? v_k AND NOT (('extra.' || v_k) = ANY (v_typed)) THEN
         v_extra := v_extra - v_k; v_sources := v_sources - ('extra.' || v_k);
-        v_fields := v_fields || ('extra.' || v_k); v_extra_n := v_extra_n + 1;
+        v_fields := array_append(v_fields, 'extra.' || v_k); v_extra_n := v_extra_n + 1;
       END IF;
     END LOOP;
     CONTINUE WHEN cardinality(v_fields) = 0;
