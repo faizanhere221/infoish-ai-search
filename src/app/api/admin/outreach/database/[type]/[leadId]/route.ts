@@ -10,6 +10,8 @@ import type { OutreachLead } from '@/lib/outreach/types'
 import { karachiToday } from '@/lib/outreach/rules'
 import { vettingSummary } from '@/lib/outreach/vetting'
 import { loadVettingRows } from '@/lib/outreach/vetting-server'
+import { withBlocks } from '@/lib/outreach/blocks-server'
+import { outreachFeatures } from '@/lib/outreach/schema'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -36,7 +38,9 @@ export async function GET(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: 'This lead is not in the Database.', in_db: false, removed: found.removed }, { status: 404 })
     }
 
-    const [lead] = await withDncFlags(supabase, [found.lead as unknown as OutreachLead])
+    const [dncLead] = await withDncFlags(supabase, [found.lead as unknown as OutreachLead])
+    // Blocked from campaigns: the badge for everyone, the reason for admins.
+    const [lead] = leadType === 'creator' ? await withBlocks(supabase, await outreachFeatures(supabase), [dncLead], caller.isAdmin) : [dncLead]
     const items = leadType === 'creator'
       ? await supabase.from('outreach_creator_rates').select('*').eq('lead_id', params.leadId).order('platform').order('format').order('price')
       : null

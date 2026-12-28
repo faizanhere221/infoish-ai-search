@@ -607,6 +607,9 @@ export function creatorDbFilters(p: URLSearchParams, opts: { isAdmin: boolean; c
     owner: owner === 'me' ? opts.callerId : owner || null,
     sort: (CREATOR_DB_SORTS as readonly string[]).includes(sort) && (sort !== 'rating' || opts.isAdmin) ? sort : 'added',
     dir: p.get('dir') === 'asc' ? 'asc' : 'desc',
+    // Blocked from campaigns: left out unless an admin asks (schema 24;
+    // older versions of the function ignore the key).
+    blocked: opts.isAdmin && ['only', 'include'].includes(p.get('blocked') ?? '') ? p.get('blocked') : 'exclude',
   }
 }
 

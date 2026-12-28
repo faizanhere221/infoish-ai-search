@@ -47,7 +47,8 @@ export async function GET(request: NextRequest, { params }: Params) {
     let headers: string[]
     let rows: Record<string, unknown>[]
     if (leadType === 'creator') {
-      const { rows: entries } = await searchCreatorDb(supabase, caller, scopeToCaller(creatorDbFilters(sp, { isAdmin: caller.isAdmin, callerId: caller.userId }), caller), MAX_ROWS, 0)
+      // Blocked creators never go into an export, whatever the filter.
+      const { rows: entries } = await searchCreatorDb(supabase, caller, { ...scopeToCaller(creatorDbFilters(sp, { isAdmin: caller.isAdmin, callerId: caller.userId }), caller), blocked: 'exclude' }, MAX_ROWS, 0)
       headers = caller.isAdmin ? [...CREATOR_COLUMNS.slice(0, -1), 'quality_rating', 'notes'] : CREATOR_COLUMNS
       rows = entries.map((e) => ({
         ...e,

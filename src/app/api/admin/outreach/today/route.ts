@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { allActiveBlockKeys, isBlockedByKeys } from '@/lib/outreach/blocks-server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { DM_CHANNELS, karachiToday } from '@/lib/outreach/rules'
@@ -67,7 +68,11 @@ export async function GET(request: NextRequest) {
     }))
     const myToday = (action: string) => stats.filter((s) => s.user_id === me && s.action === action).reduce((s, r) => s + r.today, 0)
 
-    const creatorRows = await withDncFlags(supabase, (fuC.data ?? []) as OutreachLead[])
+    // Creators blocked from campaigns are no follow-up and no new lead to contact.
+    const blockKeys = await allActiveBlockKeys(supabase, features)
+    const notBlocked = (rows: OutreachLead[]) => rows.filter((l) => !isBlockedByKeys(l as { lead_id: string; profile_url_norm?: string | null }, blockKeys))
+    const newCreators = notBlocked((newC.data ?? []) as OutreachLead[])
+    const creatorRows = await withDncFlags(supabase, notBlocked((fuC.data ?? []) as OutreachLead[]))
     const brandRows = await withDncFlags(supabase, (fuB.data ?? []) as OutreachLead[])
     const contacted = await loadContactedInfo(supabase, [...creatorRows, ...brandRows].map((l) => l.lead_id), features)
 
@@ -116,9 +121,9 @@ export async function GET(request: NextRequest) {
         partners: partnerFollowUps,
       },
       newLeads: {
-        creators: await withDncFlags(supabase, (newC.data ?? []) as OutreachLead[]),
+        creators: await withDncFlags(supabase, newCreators),
         brands: await withDncFlags(supabase, (newB.data ?? []) as OutreachLead[]),
-        totalCreators: newC.count ?? 0,
+        totalCreators: Math.max(0, (newC.count ?? 0) - (((newC.data ?? []) as OutreachLead[]).length - newCreators.length)),
         totalBrands: newB.count ?? 0,
       },
       sends: {

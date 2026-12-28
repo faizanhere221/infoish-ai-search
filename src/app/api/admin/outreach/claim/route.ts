@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { allActiveBlockKeys } from '@/lib/outreach/blocks-server'
 import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
@@ -45,7 +46,8 @@ export async function GET(request: NextRequest) {
 
   try {
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).claim) {return NextResponse.json({ ...NEEDS_CLAIM_MIGRATION, enabled: false }, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.claim) {return NextResponse.json({ ...NEEDS_CLAIM_MIGRATION, enabled: false }, { status: 409 })}
 
     let q = supabase.from(leadTable(leadType)).select('lead_id', { count: 'exact', head: true })
       .is('owner_user_id', null).is('deleted_at', null).in('status', [...STALE_STATUSES])
@@ -53,9 +55,30 @@ export async function GET(request: NextRequest) {
     const [{ count, error }, status] = await Promise.all([q, claimStatus(supabase, caller.userId)])
     if (error) {throw error}
 
+    // outreach_claim_leads() never hands out a blocked creator: leave them
+    // out of the count too (blocks are few).
+    let blocked = 0
+    if (leadType === 'creator') {
+      const keys = await allActiveBlockKeys(supabase, features)
+      const ids = new Set<string>()
+      const pool = () => {
+        let b = supabase.from('outreach_creators').select('lead_id').is('owner_user_id', null).is('deleted_at', null).in('status', [...STALE_STATUSES])
+        if (list) {b = b.eq('list', list)}
+        return b
+      }
+      for (const [col, vals] of [['lead_id', keys.leadIds], ['profile_url_norm', keys.norms]] as const) {
+        for (let i = 0; i < vals.length; i += 200) {
+          const { data, error: bErr } = await pool().in(col, vals.slice(i, i + 200))
+          if (bErr) {throw bErr}
+          for (const r of data ?? []) {ids.add(r.lead_id as string)}
+        }
+      }
+      blocked = ids.size
+    }
+
     return NextResponse.json({
       enabled: true,
-      available: count ?? 0,
+      available: Math.max(0, (count ?? 0) - blocked),
       cap: status.cap,
       claimed_today: status.claimedToday,
       remaining_today: Math.max(0, status.cap - status.claimedToday),

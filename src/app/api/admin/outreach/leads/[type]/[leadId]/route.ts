@@ -9,6 +9,7 @@ import {
 } from '@/lib/outreach/server'
 import type { OutreachLead } from '@/lib/outreach/types'
 import { leadFieldSources, withYouTube } from '@/lib/outreach/youtube-server'
+import { withBlocks } from '@/lib/outreach/blocks-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -36,7 +37,10 @@ export async function GET(request: NextRequest, { params }: Params) {
     // subject (first contact) after outreach_followups_migration.sql
     const features = await outreachFeatures(supabase)
     const { followUps } = features
-    const [lead] = await withDncFlags(supabase, await withYouTube(supabase, leadType, [data as OutreachLead], features, { shown: true }))
+    const [shownLead] = await withDncFlags(supabase, await withYouTube(supabase, leadType, [data as OutreachLead], features, { shown: true }))
+    // Blocked from campaigns: every caller sees it, admins also the reason.
+    // Agent 5 reads it here and skips replies / Database updates.
+    const [lead] = leadType === 'creator' ? await withBlocks(supabase, features, [shownLead], caller.isAdmin) : [shownLead]
     const { data: activity } = await supabase
       .from('outreach_activity')
       .select(`id, user_id, action, mailbox_id, channel, changes, undone_at, created_at${followUps ? ', subject' : ''}`)

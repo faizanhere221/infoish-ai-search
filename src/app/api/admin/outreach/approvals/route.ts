@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { approvalCreatorIds, blockedApprovalMessage } from '@/lib/outreach/blocks'
+import { blockedLeadIds } from '@/lib/outreach/blocks-server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import {
@@ -162,6 +164,16 @@ export async function POST(request: NextRequest) {
 
     const check = checkApprovalPayload({ type: input.type, lead_type: input.lead_type, lead_id: input.lead_id }, input.payload, PARTNER_LISTS)
     if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
+
+    // Creators blocked from campaigns: no shortlist, reply, Database update or
+    // partner link for them. Opt-outs, status changes and questions still come in.
+    const touched = approvalCreatorIds({ type: input.type, lead_type: input.lead_type, lead_id: input.lead_id, payload: check.payload ?? input.payload })
+    if (touched.length > 0) {
+      const blocked = await blockedLeadIds(supabase, await outreachFeatures(supabase), touched)
+      if (blocked.length > 0) {
+        return NextResponse.json({ error: blockedApprovalMessage(input.type, blocked), code: 'outreach_blocked', blocked }, { status: 409 })
+      }
+    }
 
     // A shortlist takes only creators with a green or amber vetting check
     // from the last 90 days: leave the others out, or get them vetted first.

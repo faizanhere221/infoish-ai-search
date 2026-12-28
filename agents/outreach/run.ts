@@ -25,7 +25,7 @@ import { baseSubject, fetchByUid, fetchMailbox, type FolderCursor, type MailMess
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
 import { isLateReply, lateDays, pickPendingDrafts, QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
-import { applyFeeOnTop, bannedWords, dropDomainBrandMatch, isDomainOnlyBrandMatch, routeAsBrand, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
+import { applyFeeOnTop, bannedWords, isBlockedCreator, dropDomainBrandMatch, isDomainOnlyBrandMatch, routeAsBrand, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
 import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
@@ -204,6 +204,7 @@ interface Counts {
   // Queue caps (src/lib/queue/rules.ts): items the server refused as queue_full,
   // and creator-reply drafts not written because that queue was full (no model call).
   approvals_queue_full: number
+  blocked_skipped: number // messages from creators blocked from campaigns: no draft, Database update or partner link
   queue_paused_drafts: number
   // outreach_pending_drafts: saved (not drafted, queue full), re-read and
   // drafted / dropped this run, drafted late (waited 7+ days).
@@ -297,7 +298,7 @@ async function main() {
 
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
-    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, budget_deferred: [], ledger_fallback: { reserve: 0, contingency: 0 }, unclassified_budget: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
+    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, blocked_skipped: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, budget_deferred: [], ledger_fallback: { reserve: 0, contingency: 0 }, unclassified_budget: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
     paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
@@ -415,6 +416,12 @@ async function main() {
         counts.approvals_queue_full++
         console.warn(`  queue full, not added: ${p.summary}`)
         return 'queue_full'
+      }
+      // 409 outreach_blocked: the creator is blocked from campaigns.
+      if (err instanceof ApiError && err.status === 409 && (err.body as { code?: string } | null)?.code === 'outreach_blocked') {
+        counts.blocked_skipped++
+        console.warn(`  blocked from campaigns, not added: ${p.summary}`)
+        return 'refused'
       }
       // 400: the item failed the server's checks. Report it, keep going.
       if (err instanceof ApiError && err.status === 400) {
@@ -867,7 +874,8 @@ async function main() {
     let ex: Extracted | null = null
     const unread: string[] = []
     const worthExtracting = c.interested || ['rates_shared', 'negotiation', 'partner_manager', 'question'].includes(c.category)
-    if (claude && worthExtracting && !paused) {
+    const blockedCreator = isBlockedCreator(leadMatch?.lead)
+    if (claude && worthExtracting && !paused && !blockedCreator) {
       const media = m.images.filter((i) => i.base64).map((i) => ({ media_type: i.content_type, data: i.base64 as string }))
       const notes: string[] = []
       let pdfCount = 0
@@ -909,7 +917,7 @@ async function main() {
         console.log(`  extracted: ${JSON.stringify(ex)}`)
       }
     } else if (dry && claude) {
-      console.log(`  extract: skipped (${paused ? 'budget pause' : `category ${c.category}, not interested`})`)
+      console.log(`  extract: skipped (${blockedCreator ? 'creator blocked from campaigns' : paused ? 'budget pause' : `category ${c.category}, not interested`})`)
     }
 
     if (sensitive) {
@@ -942,6 +950,13 @@ async function main() {
     const ctxG = (extra: Record<string, unknown> = {}) => last.ctx({ thread, ...(merged ? { extracted: merged as unknown as Record<string, unknown> } : {}), ...extra })
     const gk = (type: string) => `outreach:${last.key}:${type}`
     console.log(`\n== ${who}: ${g.turns.length} message(s) this run`)
+    if (isBlockedCreator(g.match.lead)) {
+      counts.blocked_skipped += g.turns.length
+      console.log('  blocked from campaigns: no reply draft, Database update or partner link')
+      const waiting = g.turns.map((t) => replayRows.get(uidKey(t.m))).filter((r): r is PendingDraft => !!r)
+      await settlePending(waiting, 'dropped', null, 'Creator blocked from campaigns.')
+      return
+    }
 
     if (merged) {
       const current = await api.creatorDb(leadId)

@@ -347,6 +347,14 @@ export function isDomainOnlyBrandMatch(m: RouteInput['match']): boolean {
 }
 
 /** True when the reply takes the brand path. */
+// A creator lead an admin blocked from campaigns (the lead GET sends
+// `block` from schema 24). No reply draft, Database update or partner link
+// for them; opt-outs, bounces and status changes still go in.
+export function isBlockedCreator(lead: object | null | undefined): boolean {
+  const block = lead ? (lead as { block?: unknown }).block : undefined
+  return typeof block === 'object' && block !== null
+}
+
 export function routeAsBrand(i: RouteInput): boolean {
   if (i.match) {
     if (i.match.lead_type !== 'brand') {return false}

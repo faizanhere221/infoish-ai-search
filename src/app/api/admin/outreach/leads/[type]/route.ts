@@ -5,6 +5,7 @@ import { withContactSummaries } from '@/lib/outreach/contacts'
 import { createLead } from '@/lib/outreach/create'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { withDbFlags } from '@/lib/outreach/database-server'
+import { withBlocks } from '@/lib/outreach/blocks-server'
 import { applyRetentionFilters, withYouTube } from '@/lib/outreach/youtube-server'
 import {
   adminOnly, fetchAllRows, filterValues, getOutreachCaller, leadListQuery, leadTypeFromSegment,
@@ -68,7 +69,9 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     const shown = await withYouTube(supabase, leadType, (data ?? []) as OutreachLead[], features)
     const flagged = await withDbFlags(supabase, leadType, await withDncFlags(supabase, shown))
-    const leads = leadType === 'brand' && features.contacts ? await withContactSummaries(supabase, flagged, features.contactRemoval, features.contactRoleTag) : flagged
+    const leads = leadType === 'brand' && features.contacts
+      ? await withContactSummaries(supabase, flagged, features.contactRemoval, features.contactRoleTag)
+      : await withBlocks(supabase, features, flagged, caller.isAdmin)
     const meta = sp.get('meta') === '1' ? await filterValues(supabase, leadType) : undefined
 
     // "N leads without email" under the same filters, for the quick filter.

@@ -16,6 +16,7 @@ import { readJson, useOutreach } from '@/components/admin/outreach/OutreachConte
 import { buttonClass, ghostButtonClass, inputClass, LinkIcon, selectClass } from '@/components/admin/outreach/ui'
 import { AddDirectDialog, dbApi, dbPath, MultiFilter } from '@/components/admin/outreach/database/shared'
 import { VettingBadge, VettingCell } from '@/components/admin/outreach/database/VettingPanel'
+import { BlockedBadge } from '@/components/admin/outreach/BlockPanel'
 import { shortlistEligible, shortlistExclusionText, verifiedLine, vettingSummary } from '@/lib/outreach/vetting'
 
 const PAGE_SIZE = 50
@@ -153,7 +154,7 @@ export function CreatorDatabase() {
   }
 
   const exportHref = `${dbApi('creator')}/export?${new URLSearchParams([...params.entries()].filter(([k]) => k !== 'offset')).toString()}`
-  const anyFilter = [...LIST_PARAMS, 'q', 'max_price', 'min_rating', 'owner'].some((k) => params.get(k))
+  const anyFilter = [...LIST_PARAMS, 'q', 'max_price', 'min_rating', 'owner', 'blocked'].some((k) => params.get(k))
   const colCount = isAdmin ? 13 : 12
 
   return (
@@ -186,6 +187,13 @@ export function CreatorDatabase() {
           <select className={selectClass} value={params.get('min_rating') ?? ''} onChange={(e) => setParams({ min_rating: e.target.value || null })} aria-label="Minimum rating">
             <option value="">Any rating</option>
             {[5, 4, 3, 2].map((n) => <option key={n} value={n}>{n}+ stars</option>)}
+          </select>
+        )}
+        {isAdmin && (
+          <select className={selectClass} value={params.get('blocked') ?? ''} onChange={(e) => setParams({ blocked: e.target.value || null })} aria-label="Blocked creators">
+            <option value="">Blocked left out</option>
+            <option value="include">Blocked included</option>
+            <option value="only">Blocked only</option>
           </select>
         )}
         <select className={selectClass} value={params.get('owner') ?? ''} onChange={(e) => setParams({ owner: e.target.value || null })} aria-label="Owner">
@@ -255,6 +263,7 @@ export function CreatorDatabase() {
                         </a>
                       ) : <span className="font-medium text-slate-200">{r.name || r.lead_id}</span>}
                       <OnInfoishaiBadge username={r.on_infoishai} />
+                      <BlockedBadge block={r.block ?? (r.blocked ? { blocked: true } : undefined)} />
                     </div>
                     <Link href={`${dbPath('creator')}/${r.lead_id}`} className="font-mono text-[11px] text-slate-500 hover:text-white">{r.lead_id}</Link>
                   </td>
@@ -321,9 +330,11 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
   // Only creators with a green or amber check from the last 90 days go on a
   // shortlist. Before the vetting migration nobody has a check.
   const status = (c: CreatorDbRow) => c.vetting ?? NOT_VETTED
+  // Creators blocked from campaigns never go on one either.
+  const isBlocked = (c: CreatorDbRow) => !!(c.blocked || c.block)
   const [included, excluded] = useMemo(() => [
-    creators.filter((c) => shortlistEligible((c.vetting ?? NOT_VETTED).status)),
-    creators.filter((c) => !shortlistEligible((c.vetting ?? NOT_VETTED).status)),
+    creators.filter((c) => !isBlocked(c) && shortlistEligible((c.vetting ?? NOT_VETTED).status)),
+    creators.filter((c) => isBlocked(c) || !shortlistEligible((c.vetting ?? NOT_VETTED).status)),
   ], [creators])
   const text = useMemo(() => shortlistText(included.map((c) => {
     const pid = platform || c.platform_id
@@ -384,14 +395,14 @@ function ShortlistDialog({ creators, initialFormat, initialPlatform, initialCurr
           {excluded.map((c) => (
             <div key={c.lead_id} className="flex flex-wrap items-center gap-2 text-slate-500">
               <span className="font-medium line-through">{c.name || c.lead_id}</span>
-              <VettingBadge status={status(c).status} />
-              <span>Left out: {shortlistExclusionText(status(c))}</span>
+              {isBlocked(c) ? <BlockedBadge block={c.block ?? { blocked: true }} /> : <VettingBadge status={status(c).status} />}
+              <span>Left out: {isBlocked(c) ? 'blocked from campaigns' : shortlistExclusionText(status(c))}</span>
             </div>
           ))}
         </div>
         <textarea readOnly value={text} className={cn(inputClass, 'min-h-[220px] flex-1 font-mono text-xs')} onFocus={(e) => e.currentTarget.select()} />
         <p className="mt-2 text-xs text-slate-500">
-          Only creators with a green or amber vetting check from the last 90 days. Leaves out ratings, notes, owners, emails and the vetting verdict: brands see &quot;Audience and traffic verified on &lt;date&gt;&quot;. Check the rates before you send it.
+          Only creators with a green or amber vetting check from the last 90 days, never blocked ones. Leaves out ratings, notes, owners, emails and the vetting verdict: brands see &quot;Audience and traffic verified on &lt;date&gt;&quot;. Check the rates before you send it.
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <button onClick={onClose} className={ghostButtonClass}>Close</button>

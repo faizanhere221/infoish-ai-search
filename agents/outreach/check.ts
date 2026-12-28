@@ -1,6 +1,6 @@
 // Agent 5 pure checks: npm run outreach:check (no network, no model, no email).
 import assert from 'node:assert/strict'
-import { dropDomainBrandMatch, routeAsBrand } from './rules.ts'
+import { dropDomainBrandMatch, isBlockedCreator, routeAsBrand } from './rules.ts'
 import { applyFeeOnTop, checkDraft, dbPayload, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
 import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
 
@@ -119,6 +119,14 @@ check('brand path: CRM lead type, then sender role; agencies and managers never'
   assert.equal(routeAsBrand(r(null, 'agency_or_manager')), false)
   assert.equal(routeAsBrand(r(null, 'brand', { category: 'partner_manager' })), false)
   assert.equal(routeAsBrand(r(null, 'unknown')), false)
+})
+
+check('a creator blocked from campaigns gets no draft, Database update or partner link', () => {
+  assert.equal(isBlockedCreator({ block: { blocked: true } }), true, 'members and agents get { blocked: true }')
+  assert.equal(isBlockedCreator({ block: { blocked: true, reason: 'paid_engagement' } }), true)
+  assert.equal(isBlockedCreator({ status: 'replied' }), false)
+  assert.equal(isBlockedCreator({ block: null }), false)
+  assert.equal(isBlockedCreator(null), false)
 })
 
 console.log(`\n${passed} passed`)

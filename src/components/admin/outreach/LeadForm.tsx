@@ -11,6 +11,7 @@ import { readJson, useOutreach } from '@/components/admin/outreach/OutreachConte
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 import { ManagedBy } from '@/components/admin/outreach/ManagedBy'
 import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
+import { BlockPanel } from '@/components/admin/outreach/BlockPanel'
 
 type FieldKind = 'text' | 'number' | 'bool' | 'textarea' | 'platform' | 'owner' | 'channel' | 'mailbox'
 interface Field { name: string; label: string; kind?: FieldKind; wide?: boolean }
@@ -262,6 +263,7 @@ export function LeadForm({ leadType, lead, extraKeys = [], onClose, onSaved }: L
           <button onClick={onClose} className="text-slate-500 hover:text-white" aria-label="Close"><X className="h-5 w-5" /></button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {leadType === 'creator' && lead && <BlockPanel leadId={lead.lead_id} block={lead.block} />}
           {leadType === 'creator' && lead && <ManagedBy leadId={lead.lead_id} />}
           {leadType === 'creator' && lead && <FromYouTube leadId={lead.lead_id} />}
           <DuplicateNotice duplicates={duplicates} />

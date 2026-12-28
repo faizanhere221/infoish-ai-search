@@ -19,13 +19,15 @@ import { buttonClass, Card, DncBadge, ghostButtonClass, inputClass, LinkIcons, s
 import { OnInfoishaiBadge } from '@/components/admin/outreach/database/CreatorDatabase'
 import { VettingPanel } from '@/components/admin/outreach/database/VettingPanel'
 import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
+import { BlockPanel } from '@/components/admin/outreach/BlockPanel'
+import type { BlockInfo } from '@/lib/outreach/blocks'
 import type { VettingRow, VettingSummary } from '@/lib/outreach/vetting'
 import {
   ActivityList, BackLink, ChipToggle, dbApi, dbPath, Field, fieldErrors, ListInput,
 } from '@/components/admin/outreach/database/shared'
 
 interface EntryData {
-  lead: OutreachCreator & { dnc: boolean }
+  lead: OutreachCreator & { dnc: boolean; block?: BlockInfo }
   entry: CreatorDbFields & { added_at: string; added_by: string | null; updated_at: string }
   rates: CreatorRate[]
   on_infoishai: string | null
@@ -206,6 +208,8 @@ export function CreatorEntry({ leadId }: { leadId: string }) {
         <p className="mt-3 text-xs text-slate-500">These fields belong to the lead. Edit them with Edit lead, so duplicate checks apply.</p>
         <div className="mt-3"><FromYouTube leadId={leadId} /></div>
       </Card>
+
+      <BlockPanel key={lead.block ? 'blocked' : 'open'} leadId={leadId} block={lead.block} />
 
       <RatesCard leadId={leadId} rates={data.rates} />
 

@@ -18,7 +18,7 @@ Phase 1 is reading only. The agent never sends email and never changes CRM data 
 | `mailboxes:read` | GET `/mailboxes` | Which mailboxes to read (`is_active` and `agent_enabled`), our own addresses |
 | `match:read` | GET `/check-duplicate?type=creator&email=` | Match a sender email to a creator, brand contact or partner |
 | `match:read` | GET `/check-duplicate?type=brand&domain=` | Match a sender's company domain to a brand |
-| `leads:read` | GET `/leads/creators/C-0123`, GET `/leads/brands/B-0123` | The lead, its DNC flag and last 50 activity rows (subjects of our sends); creators also `on_infoishai` (their infoishai.com/creators username when the lead's email or an alternate email has a public profile, else null), which picks the marketplace fee line |
+| `leads:read` | GET `/leads/creators/C-0123`, GET `/leads/brands/B-0123` | The lead, its DNC flag and last 50 activity rows (subjects of our sends); creators also `on_infoishai` (their infoishai.com/creators username when the lead's email or an alternate email has a public profile, else null), which picks the marketplace fee line. From schema 24 a creator blocked from campaigns has `block: {blocked: true}` (no reason for agents): make no reply draft, Database update or partner link for it |
 | `leads:read` | GET `/leads/brands/B-0123/contacts` | The brand's contacts and their statuses |
 | `leads:read` | GET `/leads/creators/C-0123/managers` | Who manages a creator ("Managed by") |
 | `leads:read` | GET `/leads/creators`, GET `/leads/brands` | Lead lists (filters as in the tables) |
@@ -62,6 +62,7 @@ POST `/approvals` body:
 
 | Field | Notes |
 |---|---|
+| (blocked) | From schema 24 a `reply`, `database_update`, `partner_link` or `shortlist` item naming a creator blocked from campaigns answers 409 `{code: 'outreach_blocked', blocked: ['C-0123']}`, and approving re-checks. Drop the item; opt-outs and questions are never refused for a block |
 | `type` | `reply`, `question`, `status_change`, `database_update`, `partner_link`, `opt_out` in Phase 1 (also `post`, `dm`, `shortlist`, `report`, `rule_change` for later agents) |
 | `priority` | `opt_out` (top), `urgent` (any brand reply, sensitive messages), `normal` |
 | `lead_type`, `lead_id` | `creator` + `C-0123`, `brand` + `B-0123`, `partner` + `P-0001`, or null when not in the CRM |

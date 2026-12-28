@@ -62,6 +62,7 @@ const tsUrl = (rel) => path.join(REPO_ROOT, rel).replace(/\\/g, '/').replace(/^(
 const rules = await import(tsUrl('src/lib/outreach/rules.ts'))
 const db = await import(tsUrl('src/lib/outreach/database.ts'))
 const vet = await import(tsUrl('src/lib/outreach/vetting.ts'))
+const blk = await import(tsUrl('src/lib/outreach/blocks.ts'))
 
 let passCount = 0
 let failCount = 0
@@ -612,6 +613,44 @@ async function databaseChecks() {
     assert.ok(vet.shortlistEligible('green') && vet.shortlistEligible('amber'))
     for (const s of ['red', 'expired', 'none']) {assert.ok(!vet.shortlistEligible(s), s)}
     assert.match(vet.shortlistExclusionText(vet.vettingSummary([], '2026-12-28')), /no vetting check/)
+  })
+
+  await check('creator block: reason, date and note rules; members see "Blocked" only', () => {
+    const today = '2026-12-28'
+    assert.deepEqual(blk.validateBlock({ reason: 'paid_engagement', blocked_on: '2026-12-28' }, today).values, { reason: 'paid_engagement', note: null, blocked_on: '2026-12-28' })
+    assert.ok(blk.validateBlock({ reason: 'fake', blocked_on: today }, today).errors.reason)
+    assert.ok(blk.validateBlock({ reason: 'other', blocked_on: today }, today).errors.note, 'other needs a note')
+    assert.equal(blk.validateBlock({ reason: 'other', note: ' bought views ', blocked_on: today }, today).values.note, 'bought views')
+    assert.ok(blk.validateBlock({ reason: 'not_real_presenter', blocked_on: '2026-12-29' }, today).errors.blocked_on, 'no future date')
+    assert.ok(blk.validateBlock({ reason: 'not_real_presenter', blocked_on: '28/12/2026' }, today).errors.blocked_on)
+    assert.ok(blk.validateBlock({ reason: 'other', note: 'x'.repeat(1001), blocked_on: today }, today).errors.note)
+    const row = { id: 'b1', lead_id: 'C-1', profile_url_norm: 'youtube.com/@x', reason: 'paid_engagement', note: 'n', blocked_on: today, blocked_by: 'u1' }
+    assert.deepEqual(blk.blockInfo(row, false), { blocked: true }, 'no reason for members or agents')
+    assert.equal(blk.blockInfo(row, true).reason, 'paid_engagement')
+    assert.ok(blk.isBlockedAction('contacted') && blk.isBlockedAction('followed_up'))
+    assert.ok(!blk.isBlockedAction('replied') && !blk.isBlockedAction('opted_out') && !blk.isBlockedAction('bounced'), 'inbound and opt-outs are still logged')
+  })
+
+  await check('creator block: approvals name every creator they touch', () => {
+    assert.deepEqual(blk.approvalCreatorIds({ type: 'shortlist', payload: { creator_lead_ids: ['C-1', 'C-2'] } }), ['C-1', 'C-2'])
+    assert.deepEqual(blk.approvalCreatorIds({ type: 'reply', lead_type: 'creator', lead_id: 'C-3' }), ['C-3'])
+    assert.deepEqual(blk.approvalCreatorIds({ type: 'database_update', lead_type: 'creator', lead_id: 'C-4' }), ['C-4'])
+    assert.deepEqual(blk.approvalCreatorIds({ type: 'reply', lead_type: 'brand', lead_id: 'B-1' }), [], 'brand replies are never blocked')
+    assert.deepEqual(blk.approvalCreatorIds({ type: 'opt_out', lead_type: 'creator', lead_id: 'C-5' }), [], 'opt-outs always go through')
+    assert.ok(blk.approvalCreatorIds({ type: 'partner_link', lead_type: 'creator', lead_id: 'C-6', payload: { lead_ids: ['C-7'] } }).includes('C-7'))
+  })
+
+  await check('creator block migration: schema 24, block kept by URL after a delete, service_role only, claim and search skip blocked', () => {
+    const sql = readFileSync(path.join(REPO_ROOT, 'supabase', 'outreach_creator_block_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(sql, /SELECT 24 \$fn\$/)
+    assert.match(sql, /REFERENCES outreach_creators\(lead_id\) ON DELETE SET NULL/)
+    assert.match(sql, /ALTER TABLE creator_blocks ENABLE ROW LEVEL SECURITY/)
+    assert.match(sql, /GRANT SELECT, INSERT, UPDATE, DELETE ON public\.creator_blocks TO service_role/)
+    assert.ok(!/GRANT[^;]*TO (anon|authenticated)/.test(sql), 'never granted to anon or authenticated')
+    assert.match(sql, /NOT outreach_creator_blocked\(lead_id, profile_url_norm\)/, 'claims skip blocked creators')
+    assert.match(sql, /v_blocked = 'include' OR \(v_blocked = 'only'\) = c\.blocked/, 'Database search leaves them out by default')
+    const exp = readFileSync(path.join(REPO_ROOT, 'src', 'app', 'api', 'admin', 'outreach', 'database', '[type]', 'export', 'route.ts'), 'utf8')
+    assert.match(exp, /blocked: 'exclude'/, 'exports never carry blocked creators')
   })
 
   await check('vetting: validation (dates, %, countries to codes, target share from US+UK+CA+EU+AU, https attachments only)', () => {

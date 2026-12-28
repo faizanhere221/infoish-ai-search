@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { approvalCreatorIds, blockedApprovalMessage } from '@/lib/outreach/blocks'
+import { blockedLeadIds } from '@/lib/outreach/blocks-server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
@@ -82,6 +84,16 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
         const check = checkApprovalPayload(item, parsed.data.payload, PARTNER_LISTS)
         if (!check.ok) {return NextResponse.json({ error: check.error, fields: { payload: [check.error] } }, { status: 400 })}
         update.payload = check.payload ?? {}
+      }
+    }
+
+    // Blocked from campaigns since the item was added: nothing is decided.
+    if (decision === 'approve' || decision === 'edit_approve') {
+      const payload = (update.payload as Record<string, unknown> | undefined) ?? item.payload ?? {}
+      const touched = approvalCreatorIds({ type: item.type, lead_type: item.lead_type, lead_id: item.lead_id, payload })
+      const blocked = touched.length ? await blockedLeadIds(supabase, await outreachFeatures(supabase), touched) : []
+      if (blocked.length > 0) {
+        return NextResponse.json({ error: blockedApprovalMessage(item.type, blocked), code: 'outreach_blocked', blocked }, { status: 409 })
       }
     }
 

@@ -72,6 +72,14 @@ export interface OutreachFeatures {
   // outreach_vetting_migration.sql (version 23): the creator vetting
   // checklist (creator_vetting); shortlists take only vetted creators.
   vetting: boolean
+  // outreach_creator_block_migration.sql (version 24): admins block creators
+  // from campaigns (creator_blocks); separate from do-not-contact.
+  creatorBlock: boolean
+}
+
+export const NEEDS_CREATOR_BLOCK_MIGRATION = {
+  error: 'Run supabase/outreach_creator_block_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_VETTING_MIGRATION = {
@@ -102,7 +110,7 @@ export const NEEDS_YOUTUBE_REFRESH_MIGRATION = {
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23, creatorBlock: v >= 24,
   }
 }
 

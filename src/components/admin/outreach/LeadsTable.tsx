@@ -1,6 +1,7 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BlockedBadge } from '@/components/admin/outreach/BlockPanel'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import {
@@ -785,6 +786,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
                   <div className="flex items-center gap-1.5">
                     <span className="font-mono text-xs text-slate-300">{lead.lead_id}</span>
                     {lead.dnc && <DncBadge />}
+                    <BlockedBadge block={lead.block} />
                     {!inDeletedView && isStale(lead) && <StaleBadge />}
                     {lead.in_db && !inDeletedView && (
                       <Link

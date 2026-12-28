@@ -6,6 +6,8 @@ import { leadTable, type OutreachCaller } from '@/lib/outreach/server'
 import type { BrandDbRow, CreatorDbRow } from '@/lib/outreach/types'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { vettingSummaries } from '@/lib/outreach/vetting-server'
+import { blocksForLeadIds } from '@/lib/outreach/blocks-server'
+import { blockInfo } from '@/lib/outreach/blocks'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -88,16 +90,23 @@ export async function searchCreatorDb(
   const { data, error } = await supabase.rpc('outreach_db_creator_search', { p: filters, p_limit: limit, p_offset: offset })
   if (error) {throw error}
   const result = (data ?? { total: 0, rows: [] }) as SearchResult<RawCreatorRow>
-  const [profiles, vetting] = await Promise.all([
+  const features = await outreachFeatures(supabase)
+  const blockedRows = result.rows.filter((r) => r.blocked)
+  const [profiles, vetting, blocks] = await Promise.all([
     infoishaiProfiles(supabase, result.rows.map((r) => r.email_norm)),
-    (await outreachFeatures(supabase)).vetting ? vettingSummaries(supabase, result.rows.map((r) => r.lead_id)) : Promise.resolve(null),
+    features.vetting ? vettingSummaries(supabase, result.rows.map((r) => r.lead_id)) : Promise.resolve(null),
+    blockedRows.length ? blocksForLeadIds(supabase, features, blockedRows.map((r) => r.lead_id)) : Promise.resolve(null),
   ])
   return {
     total: Number(result.total ?? 0),
     rows: result.rows.map((r) => {
       const { email_norm, ...rest } = r
       const v = vetting?.get(r.lead_id)
-      return forCaller({ ...rest, on_infoishai: email_norm ? profiles.get(email_norm) ?? null : null, ...(v ? { vetting: v } : {}) }, caller)
+      const b = blocks?.get(r.lead_id)
+      return forCaller({
+        ...rest, on_infoishai: email_norm ? profiles.get(email_norm) ?? null : null, ...(v ? { vetting: v } : {}),
+        ...(b ? { block: blockInfo(b, caller.isAdmin) } : {}),
+      }, caller)
     }),
   }
 }

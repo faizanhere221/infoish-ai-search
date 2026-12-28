@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { blockedActionMessage, isBlockedAction } from '@/lib/outreach/blocks'
+import { blockedLeadIds } from '@/lib/outreach/blocks-server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import {
@@ -45,6 +47,12 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase()
     // Members act on their own leads only.
     if (!(await leadAccess(supabase, caller, leadType, lead_id))) {return leadNotFound()}
+    // Blocked from campaigns: no new contact or follow-up. Replies, opt-outs
+    // and bounces still log (they record what the creator did).
+    if (leadType === 'creator' && isBlockedAction(action)
+      && (await blockedLeadIds(supabase, await outreachFeatures(supabase), [lead_id])).length > 0) {
+      return NextResponse.json({ error: blockedActionMessage(), code: 'outreach_blocked' }, { status: 409 })
+    }
     const { data, error } = await supabase.rpc('outreach_log_action', {
       p_lead_type: leadType,
       p_lead_id: lead_id,
