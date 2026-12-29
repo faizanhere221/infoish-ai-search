@@ -25,8 +25,8 @@ import { loadPostingConfig, type PostingConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
 import { CHANNEL_LABELS, SLOT_LABELS, firstSentence, isMonday, type PlannedSlot, type PostFact } from '../../src/lib/posts/rules.ts'
 import {
-  budgetSummary, claimProblems, draftPrompt, duplicateAngleProblems, factBudgetProblems, factCheckPrompt, factsForSlot, lessonWithoutNotes,
-  localProblems, noLessonsQuestion, redoPrompt, refusedQuestion, repeatProblems, rewritePrompt, stopsRun, usedBlock, weeklySkip,
+  budgetSummary, buildInPublicWithoutNews, claimProblems, draftPrompt, duplicateAngleProblems, factBudgetProblems, factCheckPrompt, factsForSlot, lessonWithoutNotes,
+  localProblems, noLessonsQuestion, noWinsQuestion, redoPrompt, refusedQuestion, repeatProblems, rewritePrompt, stopsRun, usedBlock, weeklySkip,
   type DraftRequest, type UsedPost,
 } from './rules.ts'
 import { draftSchema, factCheckSchema, type DraftAnswer } from './schemas.ts'
@@ -261,6 +261,13 @@ async function main() {
             counts.no_lessons = true
             console.log('  Skipped: no Lessons in the weekly notes.')
             await ask(noLessonsQuestion(req))
+            continue
+          }
+          if (buildInPublicWithoutNews(s.slot, ctx.facts)) {
+            // Nothing happened to build in public about: no model call, no invented week.
+            counts.no_wins = true
+            console.log('  Skipped: no Wins in the weekly notes and no public shipped feature.')
+            await ask(noWinsQuestion(req))
             continue
           }
           const offered = factsForSlot(s.slot, ctx.facts, used, planSlots)

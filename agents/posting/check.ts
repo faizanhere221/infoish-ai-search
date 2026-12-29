@@ -9,7 +9,7 @@ import { AGENTS_DIR, REPO_DIR } from '../lib/env.ts'
 import { PH_SLOTS, REGULAR_SLOTS, type PostFact } from '../../src/lib/posts/rules.ts'
 import {
   PRICING_SLOTS, SLOT_BRIEFS, budgetGroup, claimProblems, draftPrompt, duplicateAngleProblems, factBudgetProblems, factCheckPrompt, factsForSlot,
-  groupUses, lessonWithoutNotes, localProblems, noLessonsQuestion, redoPrompt, refusedQuestion, repeatProblems, rewritePrompt, sameIdea, stopsRun,
+  buildInPublicWithoutNews, groupUses, lessonWithoutNotes, noWinsQuestion, localProblems, noLessonsQuestion, redoPrompt, refusedQuestion, repeatProblems, rewritePrompt, sameIdea, stopsRun,
   usedBlock, weeklySkip, type DraftRequest, type UsedPost,
 } from './rules.ts'
 import { draftSchema } from './schemas.ts'
@@ -204,6 +204,17 @@ check('prompts: used_this_week lists earlier posts and withheld facts; the schem
   assert.ok(p.includes('<used_this_week>') && !p.includes('[pricing:short]') && p.includes('[advice:general]'))
   assert.deepEqual(Object.keys(draftSchema.shape), ['angle', 'opening_idea', 'fact_refs', 'text', 'notes'])
   assert.ok(factCheckPrompt('x', offered, used).includes('<earlier_posts>'))
+})
+
+check('build in public: no Wins and no shipped feature = slot skipped with one question', () => {
+  const bare = weekFacts.filter((f) => f.id !== 'note:wins')
+  assert.equal(buildInPublicWithoutNews('build_in_public', bare), true)
+  assert.equal(buildInPublicWithoutNews('build_in_public', weekFacts), false, 'wins in the notes')
+  assert.equal(buildInPublicWithoutNews('build_in_public', [...bare, { id: 'shipped:1', kind: 'shipped', text: 'x', source: 'shipped' }]), false, 'a shipped feature')
+  assert.equal(buildInPublicWithoutNews('how_to', bare), false)
+  const q = noWinsQuestion({ ...req, slot: 'build_in_public' })
+  assert.equal(q.subject, "No wins or shipped features in this week's notes")
+  assert.equal(q.dedupe_key, 'post_no_wins:2027-01-04:linkedin_personal')
 })
 
 // ── Same angle, same opening ────────────────────────────────────────────────

@@ -141,6 +141,25 @@ export function noLessonsQuestion(req: DraftRequest): { subject: string; note: s
   }
 }
 
+export const WINS_FACT = 'note:wins'
+
+/** A build-in-public post with no Wins in the notes and no public shipped feature is not written (a question instead). */
+export function buildInPublicWithoutNews(slot: PostSlot, facts: readonly PostFact[]): boolean {
+  return slot === 'build_in_public' && !facts.some((f) => f.id === WINS_FACT || f.id.startsWith('shipped:'))
+}
+
+/** The question when the build-in-public slot is skipped. */
+export function noWinsQuestion(req: DraftRequest): { subject: string; note: string; dedupe_key: string } {
+  return {
+    subject: "No wins or shipped features in this week's notes",
+    note: [
+      `Agent 1 skipped the ${SLOT_LABELS.build_in_public} post (${CHANNEL_LABELS[req.channel]}) for the week of ${req.week_of}: the weekly notes have no Wins and no shipped feature is ticked public, so there is nothing real to build in public about.`,
+      'Add a win on /admin/posts/inputs or tick a shipped feature public, and the next run drafts it, or leave the slot empty this week.',
+    ].join('\n\n'),
+    dedupe_key: `post_no_wins:${req.week_of}:${req.channel}`,
+  }
+}
+
 // ── Same angle, same opening ────────────────────────────────────────────────
 
 // Words that carry no idea of their own here: function words and the names
