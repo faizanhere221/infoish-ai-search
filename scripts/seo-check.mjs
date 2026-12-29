@@ -782,7 +782,7 @@ await check('prices: an estimate is never below the real cost of the same reques
 })
 
 await check('budget: subcaps add up to the $50 shared cap', () => {
-  assert.deepEqual(budget.LANE_CAPS, { seo: 8, outreach: 12, discovery: 8, reserve: 18, contingency: 4 })
+  assert.deepEqual(budget.LANE_CAPS, { seo: 8, outreach: 12, discovery: 8, reserve: 16, contingency: 4, posting: 2 })
   assert.equal(Object.values(budget.LANE_CAPS).reduce((a, b) => a + b, 0), budget.SHARED_CAP_USD)
   assert.equal(budget.SHARED_CAP_USD, 50)
 })
@@ -799,11 +799,11 @@ await check('budget: reserve rules (lane cap, shared cap, 90% pause, reserve pur
   assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, null, 'outreach').code, 'contingency')
   assert.equal(budget.reserveDecision(s(), 'contingency', 0.1, 'opt_out_classification', 'outreach').code, 'contingency')
   assert.equal(budget.reserveDecision(s({ outreach: 11.95 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').ok, true)
-  assert.equal(budget.reserveDecision(s({ outreach: 12, seo: 8, discovery: 8, reserve: 18 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').ok, true)
+  assert.equal(budget.reserveDecision(s({ outreach: 12, seo: 8, discovery: 8, reserve: 16 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').ok, true)
   assert.equal(budget.reserveDecision(s({ outreach: 12, contingency: 3.95 }), 'contingency', 0.1, 'opt_out_classification', 'outreach').code, 'lane_cap')
   assert.equal(budget.reserveDecision(s({ outreach: 12 }), 'contingency', 0.1, 'brand_reply', 'outreach').code, 'contingency')
   // At 90% of the shared cap other outreach work pauses, opt-out classification does not.
-  const shared90 = s({ seo: 8, outreach: 11, discovery: 8, reserve: 18, contingency: 0 })
+  const shared90 = s({ seo: 8, outreach: 11, discovery: 8, reserve: 16, contingency: 2 })
   assert.equal(budget.reserveDecision(shared90, 'outreach', 0.1, null, 'outreach').code, 'shared_pause')
   assert.equal(budget.reserveDecision(shared90, 'outreach', 0.1, 'opt_out_classification', 'outreach').ok, true)
   assert.equal(budget.reserveDecision(s(), 'reserve', 0.1, null, 'outreach').code, 'reserve_purpose')
@@ -812,8 +812,14 @@ await check('budget: reserve rules (lane cap, shared cap, 90% pause, reserve pur
   const at90 = s({ seo: 5, outreach: 12, discovery: 8, reserve: 20 })
   assert.equal(budget.reserveDecision(at90, 'seo', 0.01, null, 'seo').code, 'shared_pause')
   assert.equal(budget.reserveDecision(at90, 'reserve', 0.5, 'shortlist', 'outreach').code, 'lane_cap')
-  assert.equal(budget.reserveDecision(s({ seo: 5, outreach: 12, discovery: 8, reserve: 17 }), 'reserve', 0.5, 'shortlist', 'outreach').ok, true)
-  assert.equal(budget.reserveDecision(s({ seo: 8, outreach: 12, discovery: 8, reserve: 17.9 }), 'reserve', 0.5, 'urgent_exception', 'outreach').code, 'lane_cap')
+  assert.equal(budget.reserveDecision(s({ seo: 8, outreach: 12, discovery: 8, reserve: 15, contingency: 2 }), 'reserve', 0.5, 'shortlist', 'outreach').ok, true)
+  assert.equal(budget.reserveDecision(s({ seo: 8, outreach: 12, discovery: 8, reserve: 15.9 }), 'reserve', 0.5, 'urgent_exception', 'outreach').code, 'lane_cap')
+  // Posting: its own $2 lane, only the posting agent, paused at 90% of the shared cap.
+  assert.equal(budget.reserveDecision(s(), 'posting', 0.4, null, 'posting').ok, true)
+  assert.equal(budget.reserveDecision(s({ posting: 1.8 }), 'posting', 0.4, null, 'posting').code, 'lane_cap')
+  assert.equal(budget.reserveDecision(s(), 'posting', 0.1, null, 'seo').code, 'lane_not_allowed')
+  assert.equal(budget.reserveDecision(s(), 'seo', 0.1, null, 'posting').code, 'lane_not_allowed')
+  assert.equal(budget.reserveDecision(shared90, 'posting', 0.01, null, 'posting').code, 'shared_pause')
 })
 
 await check('budget: alert levels at 70 / 90 / 100 per lane and shared, briefing lines from 70%', () => {
@@ -832,6 +838,7 @@ await check('budget: alert levels at 70 / 90 / 100 per lane and shared, briefing
   assert.equal(budget.legacyLane('briefing'), 'outreach')
   assert.equal(budget.legacyLane('seo'), 'seo')
   assert.equal(budget.legacyLane('creator_discovery'), 'discovery')
+  assert.equal(budget.legacyLane('posting'), 'posting')
 })
 
 await check('cost ledger: the migration mirrors the caps, the lanes and the rules', () => {
@@ -864,6 +871,19 @@ await check('cost ledger: contingency only for opt-out classification, mirrored 
   assert.equal(budget.OPT_OUT_CLASSIFY_PURPOSE, 'opt_out_classification')
   assert.deepEqual(budget.AGENT_LANES.outreach, ['outreach', 'reserve', 'contingency'])
   assert.deepEqual(budget.AGENT_LANES.briefing, ['outreach'])
+})
+
+await check('cost ledger: the posting migration mirrors the new caps and the posting lane', () => {
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/posting_agent_migration.sql'), 'utf8')
+  for (const s of ['"seo": 8, "outreach": 12, "discovery": 8, "reserve": 16, "contingency": 4, "posting": 2', 'v_shared_cap NUMERIC := 50',
+    "WHEN r.agent = 'posting' THEN 'posting'", "p_agent <> 'outreach' OR COALESCE(p_purpose, '') <> 'opt_out_classification'",
+    "p_lane NOT IN ('reserve', 'contingency') AND COALESCE(p_purpose, '') <> 'opt_out_classification' AND v_shared >= v_shared_cap * 0.9",
+    "CHECK (lane IN ('seo', 'outreach', 'discovery', 'reserve', 'contingency', 'posting'))"]) {
+    assert.ok(sql.includes(s), `missing ${s}`)
+  }
+  const caps = JSON.parse(sql.match(/v_caps\s+JSONB := '([^']+)'/)[1])
+  assert.deepEqual(caps, budget.LANE_CAPS)
+  assert.deepEqual(budget.AGENT_LANES.posting, ['posting'])
 })
 
 const queue = await import(tsUrl('src/lib/queue/rules.ts'))

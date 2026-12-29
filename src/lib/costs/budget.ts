@@ -7,15 +7,17 @@
 
 export const SHARED_CAP_USD = 50
 
-export const LANES = ['seo', 'outreach', 'discovery', 'reserve', 'contingency'] as const
+export const LANES = ['seo', 'outreach', 'discovery', 'reserve', 'contingency', 'posting'] as const
 export type Lane = (typeof LANES)[number]
 
+// supabase/posting_agent_migration.sql holds the current SQL copy.
 export const LANE_CAPS: Record<Lane, number> = {
   seo: 8, // Agent 2 + research + web search + API blog writing
   outreach: 12, // reply classification and rate extraction (Agent 5), Agent 7's headline
   discovery: 8, // candidate triage and clustering
-  reserve: 18, // brand replies, shortlist support, urgent exception extraction only
+  reserve: 16, // brand replies, shortlist support, urgent exception extraction only ($18 until 2026-12-29)
   contingency: 4, // Faizan-approved overruns only: never reserved automatically
+  posting: 2, // Agent 1 drafts and checks (Faizan, 2026-12-29: $2 taken from the reserve)
 }
 
 export const LANE_LABELS: Record<Lane, string> = {
@@ -24,6 +26,7 @@ export const LANE_LABELS: Record<Lane, string> = {
   discovery: 'Discovery',
   reserve: 'High-value reserve',
   contingency: 'Contingency',
+  posting: 'Posting',
 }
 
 // The high-value reserve is released only for these.
@@ -51,6 +54,7 @@ export const AGENT_LANES: Record<string, Lane[]> = {
   creator_discovery: ['discovery'],
   brand_discovery: ['discovery'],
   shortlists: ['reserve'],
+  posting: ['posting'],
 }
 
 /** Lane of an agent run not on the ledger yet (its agent_runs.cost_usd). Mirrored in SQL. */
@@ -58,13 +62,14 @@ export function legacyLane(agent: string): Lane {
   if (agent === 'seo' || agent === 'seo_research' || agent === 'writer') {return 'seo'}
   if (agent === 'creator_discovery' || agent === 'brand_discovery') {return 'discovery'}
   if (agent === 'shortlists') {return 'reserve'}
+  if (agent === 'posting') {return 'posting'}
   return 'outreach'
 }
 
 export type LaneSpend = Record<Lane, number>
 
 export function emptySpend(): LaneSpend {
-  return { seo: 0, outreach: 0, discovery: 0, reserve: 0, contingency: 0 }
+  return { seo: 0, outreach: 0, discovery: 0, reserve: 0, contingency: 0, posting: 0 }
 }
 
 export function sharedSpent(s: LaneSpend): number {
