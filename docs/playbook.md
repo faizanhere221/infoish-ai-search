@@ -113,3 +113,4 @@ docs/agent-admin-map.md lists every route, table, field and status the agents us
 
 - 2026-12-12: Playbook created from spec v3.
 - 2026-12-12: Writing replies section (banned words, no promises, fee line, signatures by code). Rate formats are a fixed list per platform (see docs/agent-admin-map.md).
+- 2026-12-29: Agent 1 (posting) added, drafts only. It drafts LinkedIn posts into Approvals from the facts on /admin/posts only, never names a brand or creator not approved to name, and uses the Writing replies banned words. The voice is in docs/posting-voice.md. Cuto shows post drafts in the briefing (schema 1.2) and never drafts or rewrites posts. Nothing is posted by any agent.
