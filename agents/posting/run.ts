@@ -23,10 +23,11 @@ import { BudgetDeferred, Claude } from '../lib/claude.ts'
 import { Ledger } from '../lib/ledger.ts'
 import { loadPostingConfig, type PostingConfig } from '../lib/config.ts'
 import { AGENTS_DIR, REPO_DIR, loadEnv, requireEnv } from '../lib/env.ts'
-import { CHANNEL_LABELS, SLOT_LABELS, isMonday, type PlannedSlot, type PostFact } from '../../src/lib/posts/rules.ts'
+import { CHANNEL_LABELS, SLOT_LABELS, firstSentence, isMonday, type PlannedSlot, type PostFact } from '../../src/lib/posts/rules.ts'
 import {
-  claimProblems, draftPrompt, factCheckPrompt, localProblems, redoPrompt, refusedQuestion, rewritePrompt, stopsRun, weeklySkip,
-  type DraftRequest,
+  budgetSummary, claimProblems, draftPrompt, duplicateAngleProblems, factBudgetProblems, factCheckPrompt, factsForSlot, lessonWithoutNotes,
+  localProblems, noLessonsQuestion, redoPrompt, refusedQuestion, repeatProblems, rewritePrompt, stopsRun, usedBlock, weeklySkip,
+  type DraftRequest, type UsedPost,
 } from './rules.ts'
 import { draftSchema, factCheckSchema, type DraftAnswer } from './schemas.ts'
 
@@ -56,8 +57,10 @@ interface PostingContext {
   room: number
   pending: number
   cap: number
+  plan: PlannedSlot[]
   slots: PlannedSlot[]
   approved_names: string[]
+  week_drafts: UsedPost[]
 }
 
 interface RedoItem {
@@ -67,7 +70,10 @@ interface RedoItem {
 }
 
 type SaveResult = { kind: 'saved' } | { kind: 'skip'; reason: string } | { kind: 'stop'; code: string } | { kind: 'problems'; problems: string[] }
-type Outcome = { kind: 'saved'; attempts: number } | { kind: 'refused'; problems: string[] } | { kind: 'skip'; reason: string } | { kind: 'stop'; code: string }
+type Outcome = { kind: 'saved'; attempts: number; post: UsedPost } | { kind: 'refused'; problems: string[] } | { kind: 'skip'; reason: string } | { kind: 'stop'; code: string }
+
+/** What one slot may use: the facts offered to it (the budget applied) and the posts already drafted this week. */
+interface SlotBudget { offered: readonly PostFact[]; earlier: readonly UsedPost[] }
 
 const errCode = (err: unknown) => (err instanceof ApiError ? (err.body as { code?: string } | null)?.code : undefined)
 const errProblems = (err: unknown) => (err instanceof ApiError ? ((err.body as { problems?: string[] } | null)?.problems ?? []) : [])
@@ -81,32 +87,60 @@ function saveError(err: unknown): SaveResult {
   throw err
 }
 
+/** Dry run: the budget a slot was given, so the reviewer sees it work. */
+function printBudget(used: readonly UsedPost[], facts: readonly PostFact[], offered: readonly PostFact[]) {
+  const ids = new Set(offered.map((f) => f.id))
+  const withheld = facts.filter((f) => !ids.has(f.id)).map((f) => f.id)
+  console.log(`  used this week: ${used.length ? used.map((p) => `${p.slot} [${p.fact_refs.join(', ')}]`).join('; ') : 'none'}`)
+  console.log(`  budget: ${budgetSummary(used)}`)
+  console.log(`  not offered: ${withheld.join(', ') || 'none'}`)
+}
+
+function printDraft(label: string, a: DraftAnswer) {
+  console.log(`\n--- ${label} ---\nangle: ${a.angle}\nopening: ${a.opening_idea}\n\n${a.text}\n\nfacts: ${a.fact_refs.join(', ')}\n`)
+}
+
 function readDoc(rel: string): string {
   return readFileSync(join(REPO_DIR, rel), 'utf8')
 }
 
 /**
- * Draft, check (code, then Haiku), save. One rewrite with every problem
- * when a check or the API refuses; still refused = nothing saved.
+ * Draft, check (code: writing rules, fact budget, same angle; then Haiku:
+ * claims and repeated openings), save. One rewrite with every problem when
+ * a check or the API refuses; still refused = nothing saved.
  */
 async function produce(
-  claude: Claude, cfg: PostingConfig, task: string, req: DraftRequest, facts: readonly PostFact[],
+  claude: Claude, cfg: PostingConfig, task: string, req: DraftRequest, budget: SlotBudget,
   save: (a: DraftAnswer, checks: Record<string, unknown>) => Promise<SaveResult>,
 ): Promise<Outcome> {
+  const { offered, earlier } = budget
+  const earlierSlots = new Set(earlier.map((p) => p.slot as string))
   let prompt = task
   let problems: string[] = []
   for (let attempt = 0; attempt <= cfg.max_rewrites; attempt++) {
     const a = await claude.run('draft', draftSchema, prompt, [], { step: `draft:${req.channel}:${req.slot}` })
     a.text = a.text.trim()
+    a.angle = a.angle.trim()
     a.fact_refs = [...new Set(a.fact_refs.map((r) => r.trim()).filter(Boolean))]
-    problems = localProblems(a.text, req.channel, req.track, a.fact_refs, facts)
+    problems = [
+      ...localProblems(a.text, req.channel, req.track, a.fact_refs, offered),
+      ...factBudgetProblems(req.slot, a.fact_refs, offered),
+      ...duplicateAngleProblems(a.text, a.angle, earlier),
+    ]
     if (problems.length === 0) {
-      const fc = await claude.run('classify', factCheckSchema, factCheckPrompt(a.text, facts), [], { step: `check:${req.channel}:${req.slot}` })
-      problems = claimProblems(fc.unsupported)
+      const fc = await claude.run('classify', factCheckSchema, factCheckPrompt(a.text, offered, earlier), [], { step: `check:${req.channel}:${req.slot}` })
+      // Only slots that are really earlier posts count (the model may name one that is not).
+      problems = [...claimProblems(fc.unsupported), ...repeatProblems(fc.repeats_earlier.filter((r) => earlierSlots.has(r.slot)))]
     }
     if (problems.length === 0) {
-      const s = await save(a, { code_checks: 'passed', fact_check: 'passed', attempts: attempt + 1, notes: a.notes.trim().slice(0, 500) || null })
-      if (s.kind === 'saved') {return { kind: 'saved', attempts: attempt + 1 }}
+      const s = await save(a, {
+        code_checks: 'passed', fact_check: 'passed', attempts: attempt + 1, notes: a.notes.trim().slice(0, 500) || null,
+        angle: a.angle.slice(0, 300), opening_idea: a.opening_idea.trim().slice(0, 300),
+      })
+      if (s.kind === 'saved') {
+        const post: UsedPost = { channel: req.channel, slot: req.slot, fact_refs: a.fact_refs, angle: a.angle, first_sentence: firstSentence(a.text) }
+        return { kind: 'saved', attempts: attempt + 1, post }
+      }
       if (s.kind === 'skip' || s.kind === 'stop') {return s}
       problems = s.problems
     }
@@ -149,8 +183,7 @@ async function main() {
     return claude
   }
 
-  const ask = async (req: DraftRequest, problems: string[]) => {
-    const q = refusedQuestion(req, problems)
+  const ask = async (q: { subject: string; note: string; dedupe_key: string }) => {
     if (!run) {console.log(`  Would add a question: ${q.subject}`); return}
     try {
       const r = await api.addApproval({ type: 'question', priority: 'normal', subject: q.subject, note: q.note, dedupe_key: q.dedupe_key, run_id: run.id })
@@ -173,21 +206,37 @@ async function main() {
       counts.skipped = 'posting_off'
       console.log('Posting is switched off on /admin/posts.')
     } else {
+      // The other drafts of each redo's week: their facts and angles stay out of the new version.
+      const weekContexts = new Map<string, PostingContext>()
+      const weekContext = async (week: string) => {
+        let c = weekContexts.get(week)
+        if (!c) {
+          c = (await posts.request<{ context: PostingContext }>('GET', `/context?week=${week}`)).context
+          weekContexts.set(week, c)
+        }
+        return c
+      }
       for (const item of redos.slice(0, cfg.max_redos_per_run)) {
         const d = item.draft
         const req: DraftRequest = { week_of: d.week_of, channel: d.channel, slot: d.slot, track: d.track, suggested_at: d.suggested_at }
+        const wc = await weekContext(d.week_of)
+        const others = (wc.week_drafts ?? []).filter((w) => !(w.channel === d.channel && w.slot === d.slot))
         // A redo may also cite the facts the first version used.
-        const facts: PostFact[] = [...item.facts, ...d.fact_refs.filter((f) => !item.facts.some((x) => x.id === f.id)).map((f) => ({ id: f.id, kind: 'earlier', text: f.text, source: 'first version' }))]
+        const earlierFacts: PostFact[] = d.fact_refs.filter((f) => !item.facts.some((x) => x.id === f.id)).map((f) => ({ id: f.id, kind: 'earlier', text: f.text, source: 'first version' }))
+        const base = factsForSlot(d.slot, item.facts, others, wc.plan.map((p) => p.slot))
+        const offered = [...base, ...earlierFacts, ...item.facts.filter((f) => d.fact_refs.some((r) => r.id === f.id) && !base.some((b) => b.id === f.id))]
+        const used = usedBlock(others, item.facts, offered)
         console.log(`Redo ${CHANNEL_LABELS[d.channel]}, ${SLOT_LABELS[d.slot]} (week of ${d.week_of})`)
-        const out = await produce(model(), cfg, redoPrompt(req, d.text, item.redo_note ?? '', facts), req, facts, async (a, checks) => {
-          if (!run) {console.log(`\n--- ${d.slot} (redo) ---\n${a.text}\nfacts: ${a.fact_refs.join(', ')}\n`); return { kind: 'saved' }}
+        if (!run) {printBudget(others, item.facts, offered)}
+        const out = await produce(model(), cfg, redoPrompt(req, d.text, item.redo_note ?? '', offered, used), req, { offered, earlier: others }, async (a, checks) => {
+          if (!run) {printDraft(`${d.slot} (redo)`, a); return { kind: 'saved' }}
           try {
             await posts.request('POST', `/drafts/${encodeURIComponent(d.id)}/redo`, { text: a.text, fact_refs: a.fact_refs, checks, run_id: run.id })
             return { kind: 'saved' }
           } catch (err) { return saveError(err) }
         })
         if (out.kind === 'saved') {counts.redone = Number(counts.redone) + 1}
-        else if (out.kind === 'refused') {counts.redo_refused = Number(counts.redo_refused) + 1; partial = true; await ask(req, out.problems)}
+        else if (out.kind === 'refused') {counts.redo_refused = Number(counts.redo_refused) + 1; partial = true; await ask(refusedQuestion(req, out.problems))}
         else if (out.kind === 'stop') {counts.stopped = out.code; break}
       }
     }
@@ -201,19 +250,31 @@ async function main() {
         counts.skipped = skip
         console.log(skip === 'queue_full' ? `Skipped: ${ctx.pending} post drafts are waiting (cap ${ctx.cap}).` : `Skipped: ${skip}.`)
       } else {
+        // Drafts saved earlier this week, then each post this run saves.
+        const used: UsedPost[] = [...(ctx.week_drafts ?? [])]
+        const planSlots = ctx.plan.map((p) => p.slot)
         for (const s of ctx.slots.slice(0, cfg.max_drafts_per_run)) {
           const req: DraftRequest = { week_of: ctx.week_of, channel: s.channel, slot: s.slot, track: s.track, suggested_at: s.suggested_at }
           console.log(`Draft ${CHANNEL_LABELS[s.channel]}, ${SLOT_LABELS[s.slot]} (${s.date})`)
-          const task = draftPrompt(req, ctx.facts, { launch_date: ctx.launch_date, approved_names: ctx.approved_names })
-          const out = await produce(model(), cfg, task, req, ctx.facts, async (a, checks) => {
-            if (!run) {console.log(`\n--- ${s.slot} ---\n${a.text}\nfacts: ${a.fact_refs.join(', ')}\n`); return { kind: 'saved' }}
+          if (lessonWithoutNotes(s.slot, ctx.facts)) {
+            // The lesson post comes only from the weekly notes, never general advice.
+            counts.no_lessons = true
+            console.log('  Skipped: no Lessons in the weekly notes.')
+            await ask(noLessonsQuestion(req))
+            continue
+          }
+          const offered = factsForSlot(s.slot, ctx.facts, used, planSlots)
+          if (!run) {printBudget(used, ctx.facts, offered)}
+          const task = draftPrompt(req, offered, { launch_date: ctx.launch_date, approved_names: ctx.approved_names, used: usedBlock(used, ctx.facts, offered) })
+          const out = await produce(model(), cfg, task, req, { offered, earlier: [...used] }, async (a, checks) => {
+            if (!run) {printDraft(s.slot, a); return { kind: 'saved' }}
             try {
               await posts.request('POST', '/drafts', { week_of: ctx.week_of, channel: s.channel, slot: s.slot, text: a.text, fact_refs: a.fact_refs, checks, run_id: run.id })
               return { kind: 'saved' }
             } catch (err) { return saveError(err) }
           })
-          if (out.kind === 'saved') {counts.drafted = Number(counts.drafted) + 1}
-          else if (out.kind === 'refused') {counts.refused = Number(counts.refused) + 1; partial = true; await ask(req, out.problems)}
+          if (out.kind === 'saved') {counts.drafted = Number(counts.drafted) + 1; used.push(out.post)}
+          else if (out.kind === 'refused') {counts.refused = Number(counts.refused) + 1; partial = true; await ask(refusedQuestion(req, out.problems))}
           else if (out.kind === 'stop') {counts.stopped = out.code; break}
         }
       }

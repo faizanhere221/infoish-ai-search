@@ -394,6 +394,18 @@ export function nameProblems(hits: readonly NameHit[]): string[] {
 
 export interface PostFact { id: string; kind: string; text: string; source: string }
 
+// General advice with no claims about Infoishai: what a tip or how-to cites
+// when no other fact fits. Never limited per week.
+export const ADVICE_FACT_ID = 'advice:general'
+export const ADVICE_FACT_TEXT = 'General advice for brands or creators. No claims about Infoishai: no numbers, features, results or names.'
+
+/** The first sentence of a post (first line or up to the first . ! ?), trimmed to 300 characters. */
+export function firstSentence(text: string): string {
+  const firstLine = text.trim().split(/\n+/)[0] ?? ''
+  const m = firstLine.match(/^.*?[.!?](?=\s|$)/)
+  return (m ? m[0] : firstLine).trim().slice(0, 300)
+}
+
 /** Fact ids a draft cites that the context did not give. */
 export function unknownFactRefs(refs: readonly string[], facts: readonly PostFact[]): string[] {
   const ids = new Set(facts.map((f) => f.id))

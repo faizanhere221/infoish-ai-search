@@ -3,8 +3,9 @@ import { createServerSupabase } from '@/lib/db'
 import { getExcludedCreatorUserIdsList } from '@/lib/creators/visibility'
 import { COUNTRIES, PLATFORMS } from '@/utils/constants'
 import {
-  addDays, currentWeekOf, isIsoDate, nameProblems, nextWeekOf, planWeek, QUEUE_CAP_POST_DRAFTS, queueRoom, slotsToDraft,
-  unapprovedNames, type ApprovedName, type KnownName, type NameHit, type PlannedSlot, type PostFact,
+  ADVICE_FACT_ID, ADVICE_FACT_TEXT, addDays, currentWeekOf, firstSentence, isIsoDate, nameProblems, nextWeekOf, planWeek, QUEUE_CAP_POST_DRAFTS,
+  queueRoom, slotsToDraft, unapprovedNames, type ApprovedName, type KnownName, type NameHit, type PlannedSlot, type PostChannel,
+  type PostFact, type PostSlot,
 } from '@/lib/posts/rules'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -191,6 +192,20 @@ export interface PostingContext {
   room: number
   slots: PlannedSlot[]
   approved_names: string[]
+  week_drafts: WeekDraft[]
+}
+
+/**
+ * A draft already made for the week (any status but rejected): what the run
+ * needs so a later post does not reuse its facts, angle or opening line.
+ */
+export interface WeekDraft {
+  channel: PostChannel
+  slot: PostSlot
+  status: string
+  fact_refs: string[]
+  angle: string | null
+  first_sentence: string
 }
 
 /**
@@ -214,7 +229,7 @@ export async function buildPostingContext(supabase: Supabase, weekOf: string | n
     supabase.from('blog_posts').select('slug, title, published_at').eq('status', 'published').gte('published_at', since14).order('published_at', { ascending: false }).limit(10),
     supabase.from('post_shipped_items').select('id, public_text, marked_at, first_used_week').eq('is_public', true)
       .or(`first_used_week.is.null,first_used_week.eq.${week}`).order('marked_at', { ascending: false }).limit(20),
-    supabase.from('post_drafts').select('channel, slot').eq('week_of', week),
+    supabase.from('post_drafts').select('channel, slot, status, text, fact_refs, checks, created_at').eq('week_of', week).order('created_at', { ascending: true }),
     pendingPostDrafts(supabase),
     supabase.from('post_name_approvals').select('name, aliases, scope_note').is('revoked_at', null).limit(500),
   ])
@@ -231,6 +246,7 @@ export async function buildPostingContext(supabase: Supabase, weekOf: string | n
   fact('product:countries', 'product', `Infoishai covers creators in ${COUNTRIES.map((c) => c.name).join(', ')}.`, 'constants')
   fact('pricing:short', 'pricing', PRICING_SHORT, 'approved pricing line')
   fact('pricing:full', 'pricing', PRICING_FULL, 'approved pricing line')
+  fact(ADVICE_FACT_ID, 'advice', ADVICE_FACT_TEXT, 'no claims')
   for (const p of (posts.data ?? []) as { slug: string; title: string; published_at: string }[]) {
     fact(`blog:${p.slug}`, 'blog', `We published "${p.title}" at infoishai.com/blog/${p.slug} on ${p.published_at.slice(0, 10)}.`, 'SEO agent blog')
   }
@@ -256,11 +272,22 @@ export async function buildPostingContext(supabase: Supabase, weekOf: string | n
     hasOpinionTopic: !!notes?.opinion_topic?.trim(),
     hasPublicShipped: facts.some((f) => f.kind === 'shipped'),
   })
-  const existing = ((existingRows.data ?? []) as { channel: string; slot: string }[]).map((r) => `${r.channel}:${r.slot}`)
+  type ExistingRow = { channel: PostChannel; slot: PostSlot; status: string; text: string; fact_refs: { id: string }[] | null; checks: Record<string, unknown> | null }
+  const existingList = (existingRows.data ?? []) as ExistingRow[]
+  const existing = existingList.map((r) => `${r.channel}:${r.slot}`)
+  // Every draft of the week but rejected ones: the runner keeps their facts,
+  // angles and opening lines out of later posts.
+  const weekDrafts: WeekDraft[] = existingList.filter((r) => r.status !== 'rejected').map((r) => ({
+    channel: r.channel, slot: r.slot, status: r.status,
+    fact_refs: (r.fact_refs ?? []).map((f) => f.id),
+    angle: typeof r.checks?.angle === 'string' ? r.checks.angle : null,
+    first_sentence: firstSentence(r.text ?? ''),
+  }))
   return {
     week_of: week, notes_week_of: notesWeek, launch_date: settings.launch_date, enabled: settings.enabled,
     facts, plan, existing, pending, cap: QUEUE_CAP_POST_DRAFTS, room: queueRoom(pending),
     slots: slotsToDraft(plan, existing, pending),
     approved_names: approvedRows.flatMap((a) => [a.name, ...(a.aliases ?? [])]),
+    week_drafts: weekDrafts,
   }
 }
