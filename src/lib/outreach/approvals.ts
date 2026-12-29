@@ -16,6 +16,9 @@ export const APPROVAL_TYPES = [
   'seo_proposal', 'brief', 'task',
   // A blog draft waiting for review (supabase/seo_blog_migration_migration.sql); approving publishes nothing.
   'blog_draft',
+  // Agent 1 (posting, supabase/posting_agent_migration.sql): a LinkedIn post
+  // draft; approving posts nothing (a person copies it and marks it posted).
+  'post_draft',
 ] as const
 export type ApprovalType = (typeof APPROVAL_TYPES)[number]
 
@@ -24,6 +27,7 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   report: 'Report', rule_change: 'Rule change', status_change: 'Status change',
   database_update: 'Creator Database', partner_link: 'Partner', opt_out: 'Opt-out',
   seo_proposal: 'SEO change', brief: 'Blog brief', task: 'Task for you', blog_draft: 'Blog draft',
+  post_draft: 'Post draft',
 }
 
 // Approving one of these applies the change, as the approving admin,
@@ -122,6 +126,12 @@ export interface ApprovalContext {
   // Drafted late: it waited in outreach_pending_drafts while the queue was full.
   late_reply?: boolean
   late_days?: number
+  // Agent 1 post drafts (set by /api/admin/posts, never by POST /approvals).
+  channel?: string | null
+  slot?: string | null
+  track?: string | null
+  week_of?: string | null
+  suggested_at?: string | null
 }
 
 const text = (max: number) => z.string().max(max).nullable().optional()

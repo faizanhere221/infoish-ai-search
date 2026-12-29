@@ -231,7 +231,7 @@ await check('scopes: the SEO agent proposes and ingests, never applies, publishe
     ['POST', '/api/admin/seo/ingest/other']]) {
     assert.equal(access.scopeAllows(s, m, p), false, `${m} ${p}`)
   }
-  assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo'])
+  assert.deepEqual([...access.AGENT_API_PREFIXES], ['/api/admin/outreach', '/api/admin/seo', '/api/admin/posts'])
 })
 
 await check('scopes: the research key reads the active seed, proposes one and records its runs, nothing else', () => {
@@ -913,7 +913,7 @@ await check('queue: caps at 25 approvals and 15 creator replies; opt-outs, brand
   assert.equal(queue.generationAllowed(qItem(), { actionable: 24, creator_replies: 15 }).ok, false)
   assert.equal(queue.generationAllowed(qItem(), { actionable: 24, creator_replies: 14 }).ok, true)
   assert.equal(queue.generationAllowed(qItem({ type: 'seo_proposal', agent: 'seo', payload: { tier: 1 } }), { actionable: 24, creator_replies: 15 }).ok, true)
-  assert.deepEqual({ ...queue.QUEUE_CAPS }, { actionable: 25, creator_replies: 15, seo_tier1: 5, seo_briefs: 3, blog_drafts: 2, seed_pending: 1 })
+  assert.deepEqual({ ...queue.QUEUE_CAPS }, { actionable: 25, creator_replies: 15, seo_tier1: 5, seo_briefs: 3, blog_drafts: 2, seed_pending: 1, post_drafts: 6 })
 })
 
 await check('queue: creator reply deferred at 72 h, low value closed 72 h later, revenue never closed', () => {
@@ -935,7 +935,7 @@ await check('queue: creator reply deferred at 72 h, low value closed 72 h later,
 })
 
 await check('queue: briefing lines name full queues and what closed', () => {
-  const s = { pending: { actionable: 25, creator_replies: 3, seo_tier1: 5, seo_briefs: 0, blog_drafts: 0, seed_pending: 0 }, caps: queue.QUEUE_CAPS, last_24h: { expired: 2, deferred: 1, stale_low_value: 0, superseded: 0 } }
+  const s = { pending: { actionable: 25, creator_replies: 3, seo_tier1: 5, seo_briefs: 0, blog_drafts: 0, seed_pending: 0, post_drafts: 0 }, caps: queue.QUEUE_CAPS, last_24h: { expired: 2, deferred: 1, stale_low_value: 0, superseded: 0 } }
   const lines = queue.queueLines(s)
   assert.ok(lines.some((l) => l.startsWith('Queue full: Approvals 25 of 25')))
   assert.ok(lines.some((l) => l.startsWith('Queue full: SEO Tier 1 proposals 5 of 5')))
@@ -965,7 +965,7 @@ await check('queue: pending drafts drafted oldest first, late ones always, one c
   // A late reply passes a full queue; a normal one does not.
   assert.equal(queue.generationAllowed(qItem({ context: { category: 'other', late_reply: true } }), { actionable: 30, creator_replies: 20 }).ok, true)
   assert.equal(queue.generationAllowed(qItem({ context: { category: 'other' } }), { actionable: 30, creator_replies: 20 }).ok, false)
-  const lines = queue.queueLines({ pending: { actionable: 0, creator_replies: 0, seo_tier1: 0, seo_briefs: 0, blog_drafts: 0, seed_pending: 0 }, caps: queue.QUEUE_CAPS,
+  const lines = queue.queueLines({ pending: { actionable: 0, creator_replies: 0, seo_tier1: 0, seo_briefs: 0, blog_drafts: 0, seed_pending: 0, post_drafts: 0 }, caps: queue.QUEUE_CAPS,
     last_24h: { expired: 0, deferred: 0, stale_low_value: 0, superseded: 0 }, pending_drafts: { waiting: 3, late: 1, oldest_at: ago(9) } })
   assert.ok(lines.some((l) => l.startsWith('3 creator replies waiting to be drafted') && l.includes('1 older than 7 days')), lines.join(' | '))
 })

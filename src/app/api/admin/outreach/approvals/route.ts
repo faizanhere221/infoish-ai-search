@@ -151,6 +151,14 @@ export async function POST(request: NextRequest) {
     if (isSeoOnlyItem(input)) {
       return NextResponse.json({ error: 'Add SEO items through /api/admin/seo/proposals or /api/admin/seo/briefs' }, { status: 400 })
     }
+    // Post drafts come only through /api/admin/posts/drafts (writing and name
+    // checks first); the posting agent adds nothing here but questions.
+    if (input.type === 'post_draft' || input.type === 'post') {
+      return NextResponse.json({ error: 'Add post drafts through /api/admin/posts/drafts' }, { status: 400 })
+    }
+    if (caller.agentName === 'posting' && input.type !== 'question') {
+      return NextResponse.json({ error: 'The posting agent adds only questions here' }, { status: 403 })
+    }
 
     // The lead must exist and match its type.
     if (input.lead_id) {

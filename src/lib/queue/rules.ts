@@ -13,6 +13,9 @@ export const QUEUE_CAPS = {
   seo_briefs: 3,
   blog_drafts: 2, // drafts waiting to publish
   seed_pending: 1,
+  // Agent 1 (posting): its own cap, outside actionable (Faizan, 2026-12-29).
+  // QUEUE_CAP_POST_DRAFTS in src/lib/posts/rules.ts holds the same number.
+  post_drafts: 6,
 } as const
 
 export const CREATOR_REPLY_STALE_HOURS = 72
@@ -29,7 +32,7 @@ export const CLOSED_REASONS = ['expired', 'stale_low_value', 'superseded'] as co
 export type ClosedReason = (typeof CLOSED_REASONS)[number]
 
 export type QueueKind =
-  | 'opt_out' | 'brand_reply' | 'creator_reply' | 'crm_change' | 'seo_tier1' | 'seo_brief' | 'seed' | 'report' | 'other'
+  | 'opt_out' | 'brand_reply' | 'creator_reply' | 'crm_change' | 'seo_tier1' | 'seo_brief' | 'seed' | 'report' | 'post_draft' | 'other'
 
 export interface QueueItem {
   type: string
@@ -49,6 +52,8 @@ const BRAND_SENDERS = ['brand', 'agency_or_manager']
 export function queueKind(i: QueueItem): QueueKind {
   if (i.priority === 'opt_out' || i.type === 'opt_out') {return 'opt_out'}
   if (i.type === 'report') {return 'report'}
+  // Post drafts have their own cap of 6 and never count toward the 25.
+  if (i.type === 'post_draft') {return 'post_draft'}
   if (i.type === 'seo_proposal' && Number(i.payload?.tier) === 1) {return 'seo_tier1'}
   if (i.type === 'brief') {return 'seo_brief'}
   if (i.type === 'rule_change' && i.payload?.seed_id) {return 'seed'}
@@ -77,7 +82,7 @@ export type GenerationDecision = { ok: true } | { ok: false; code: 'queue_full';
 /** May an agent add this item now? (POST /api/admin/outreach/approvals). */
 export function generationAllowed(i: QueueItem, c: QueueCounts): GenerationDecision {
   const kind = queueKind(i)
-  if (isProtected(kind, i.priority) || kind === 'report') {return { ok: true }}
+  if (isProtected(kind, i.priority) || kind === 'report' || kind === 'post_draft') {return { ok: true }}
   // A late reply (waited PENDING_DRAFT_LATE_DAYS in outreach_pending_drafts) is
   // drafted at any queue length instead of waiting again.
   if (kind === 'creator_reply' && i.context?.late_reply === true) {return { ok: true }}
@@ -128,7 +133,7 @@ export const CLOSED_NOTES: Record<ClosedReason, string> = {
 }
 
 export interface QueueSummary {
-  pending: { actionable: number; creator_replies: number; seo_tier1: number; seo_briefs: number; blog_drafts: number; seed_pending: number }
+  pending: { actionable: number; creator_replies: number; seo_tier1: number; seo_briefs: number; blog_drafts: number; seed_pending: number; post_drafts: number }
   caps: typeof QUEUE_CAPS
   last_24h: { expired: number; deferred: number; stale_low_value: number; superseded: number }
   // Creator replies not drafted yet because the queue was full (schema 10).
@@ -172,7 +177,7 @@ export function queueLines(s: QueueSummary): string[] {
   const out: string[] = []
   const labels: Record<keyof QueueSummary['pending'], string> = {
     actionable: 'Approvals', creator_replies: 'Creator replies', seo_tier1: 'SEO Tier 1 proposals', seo_briefs: 'SEO briefs',
-    blog_drafts: 'Blog drafts waiting to publish', seed_pending: 'Seed versions',
+    blog_drafts: 'Blog drafts waiting to publish', seed_pending: 'Seed versions', post_drafts: 'Post drafts',
   }
   for (const k of Object.keys(labels) as (keyof QueueSummary['pending'])[]) {
     if (s.pending[k] >= s.caps[k]) {out.push(`Queue full: ${labels[k]} ${s.pending[k]} of ${s.caps[k]}, new ones pause.`)}

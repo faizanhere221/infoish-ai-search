@@ -247,6 +247,36 @@ await check('mark posted: only https LinkedIn post URLs', () => {
   }
 })
 
+await check('key: the posting agent drafts and asks, nothing else', async () => {
+  const access = await import(tsUrl('src/lib/agent-access.ts'))
+  const scopes = access.DEFAULT_AGENT_SCOPES.posting
+  assert.deepEqual([...scopes], ['posts:draft', 'approvals:write', 'runs:write'])
+  assert.ok(access.AGENT_API_PREFIXES.includes('/api/admin/posts'))
+  const can = (m, p) => access.scopeAllows(scopes, m, p)
+  assert.equal(can('GET', '/api/admin/posts/context'), true)
+  assert.equal(can('GET', '/api/admin/posts/redos'), true)
+  assert.equal(can('POST', '/api/admin/posts/drafts'), true)
+  assert.equal(can('POST', '/api/admin/posts/drafts/abc-123/redo'), true)
+  assert.equal(can('POST', '/api/admin/outreach/approvals'), true)
+  assert.equal(can('POST', '/api/admin/outreach/agent-runs/costs/reserve'), true)
+  // Never: mark posted, the admin list, notes, names, settings, batch approve, decisions, leads.
+  for (const [m, p] of [['POST', '/api/admin/posts/drafts/abc/posted'], ['GET', '/api/admin/posts/drafts'], ['PUT', '/api/admin/posts/notes'],
+    ['POST', '/api/admin/posts/names'], ['PATCH', '/api/admin/posts/settings'], ['POST', '/api/admin/posts/approve-batch'],
+    ['POST', '/api/admin/posts/shipped/sync'], ['PATCH', '/api/admin/outreach/approvals/x'], ['GET', '/api/admin/outreach/leads/creators']]) {
+    assert.equal(can(m, p), false, `${m} ${p}`)
+  }
+})
+
+await check('queue: post drafts have their own cap and never count toward the 25', async () => {
+  const queue = await import(tsUrl('src/lib/queue/rules.ts'))
+  const item = { type: 'post_draft', agent: 'posting', priority: 'normal', lead_type: null }
+  assert.equal(queue.queueKind(item), 'post_draft')
+  assert.equal(queue.generationAllowed(item, { actionable: 40, creator_replies: 0 }).ok, true)
+  assert.equal(queue.QUEUE_CAPS.post_drafts, r.QUEUE_CAP_POST_DRAFTS)
+  const lines = queue.queueLines({ pending: { actionable: 0, creator_replies: 0, seo_tier1: 0, seo_briefs: 0, blog_drafts: 0, seed_pending: 0, post_drafts: 6 }, caps: queue.QUEUE_CAPS, last_24h: { expired: 0, deferred: 0, stale_low_value: 0, superseded: 0 } })
+  assert.ok(lines.some((l) => l.startsWith('Queue full: Post drafts 6 of 6')))
+})
+
 await check('migration: tables, RLS, grants, the post_draft type and the posting lane', () => {
   const sql = readFileSync(path.join(REPO_ROOT, 'supabase/posting_agent_migration.sql'), 'utf8')
   for (const t of ['post_drafts', 'post_weekly_notes', 'post_shipped_items', 'post_name_approvals']) {

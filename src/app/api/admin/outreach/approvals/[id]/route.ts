@@ -14,6 +14,9 @@ import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { checkShortlistVetting } from '@/lib/outreach/vetting-server'
 import { adminOnly, getOutreachCaller, unauthorized } from '@/lib/outreach/server'
+import { checkPostText, isPostChannel, type PostTrack } from '@/lib/posts/rules'
+import { nameCheck } from '@/lib/posts/server'
+import { syncPostDecision } from '@/lib/posts/drafts-server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -113,6 +116,19 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       }
     }
 
+    // A post draft is checked again on approval: an edit must pass the same
+    // rules as the agent's text, and a name revoked since it was drafted is
+    // refused. Nothing is decided.
+    if (item.type === 'post_draft' && (decision === 'approve' || decision === 'edit_approve')) {
+      const text = String((update.draft as string | null | undefined) ?? item.draft ?? '')
+      const channel = item.context?.channel
+      const track: PostTrack = item.context?.track === 'product_hunt' ? 'product_hunt' : 'regular'
+      const problems = [...(isPostChannel(channel) ? checkPostText(text, channel, track).problems : ['unknown channel']), ...(await nameCheck(supabase, text))]
+      if (problems.length) {
+        return NextResponse.json({ error: `The post breaks the posting rules: ${problems.join('; ')}`, code: 'post_rules', problems }, { status: 400 })
+      }
+    }
+
     // Claim it.
     const { data: claimed, error: claimError } = await supabase.from('approvals').update(update)
       .eq('id', item.id).eq('status', 'pending').select('*').maybeSingle()
@@ -143,6 +159,9 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
         return NextResponse.json({ error: message, code: 'approval_apply_failed' }, { status: known ? err.status : 500 })
       }
     }
+
+    // A post draft follows its item: approved (with the edit), rejected or redo.
+    if (decided.type === 'post_draft') {await syncPostDecision(supabase, decided, caller.userId)}
 
     // A rejected or redone SEO item closes its proposal, brief or seed.
     if ((decision === 'reject' || decision === 'redo') && isSeoAgentItem(decided)) {

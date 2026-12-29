@@ -23,7 +23,7 @@ interface ListResponse {
 
 const QUEUE_LABELS: Record<keyof QueueSummary['pending'], string> = {
   actionable: 'Approvals', creator_replies: 'Creator replies', seo_tier1: 'SEO Tier 1', seo_briefs: 'SEO briefs',
-  blog_drafts: 'Blog drafts', seed_pending: 'Seed versions',
+  blog_drafts: 'Blog drafts', seed_pending: 'Seed versions', post_drafts: 'Post drafts',
 }
 
 const PAGE = 50
