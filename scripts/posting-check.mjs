@@ -320,5 +320,16 @@ await check('migration: tables, RLS, grants, the post_draft type and the posting
   assert.ok(sql.includes("CHECK (NOT is_public OR char_length(btrim(coalesce(public_text, ''))) > 0)"))
 })
 
+await check('facts: first sentence for the angle check; advice:general is a plain fact the context gives', () => {
+  assert.equal(r.firstSentence('Start with where your buyers are. Then pick creators.'), 'Start with where your buyers are.')
+  assert.equal(r.firstSentence('No full stop on the first line\nSecond line.'), 'No full stop on the first line')
+  assert.equal(r.firstSentence('Rates went up 10.5% this year! More below.'), 'Rates went up 10.5% this year!')
+  assert.equal(r.firstSentence('   '), '')
+  assert.equal(r.ADVICE_FACT_ID, 'advice:general')
+  assert.ok(r.checkPostText(r.ADVICE_FACT_TEXT, 'linkedin_company').problems.every((x) => !x.startsWith('banned')), 'advice fact text has no banned words')
+  const server = readFileSync(path.join(REPO_ROOT, 'src/lib/posts/server.ts'), 'utf8')
+  assert.ok(server.includes('fact(ADVICE_FACT_ID') && server.includes('week_drafts: weekDrafts'))
+})
+
 console.log(`\n${passCount} passed, ${failCount} failed`)
 process.exit(failCount ? 1 : 0)
