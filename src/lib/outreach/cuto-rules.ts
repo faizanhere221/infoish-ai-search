@@ -5,7 +5,7 @@
 // [/report|/status] and /api/admin/outreach/briefing/handover. The contract
 // Cuto follows is docs/cuto-schema.md: change both together.
 
-export const CUTO_SCHEMA_VERSION = '1.1'
+export const CUTO_SCHEMA_VERSION = '1.2'
 export const CUTO_TIMEZONE = 'Asia/Karachi'
 /** Display contract: the top 5 decisions in detail, every other decision as a count by type. */
 export const CUTO_TOP_N = 5
@@ -33,7 +33,7 @@ export type CutoReportMode = (typeof CUTO_REPORT_MODES)[number]
 // Minutes a decision usually takes (v4.1 decision packets: estimated review minutes).
 const EST_MINUTES: Record<string, number> = {
   reply: 3, question: 5, status_change: 1, database_update: 2, partner_link: 2, opt_out: 1,
-  seo_proposal: 3, brief: 5, rule_change: 10, task: 5, report: 2, shortlist: 15, post: 3, dm: 2,
+  seo_proposal: 3, brief: 5, rule_change: 10, task: 5, report: 2, shortlist: 15, post: 3, post_draft: 2, blog_draft: 10, dm: 2,
 }
 export const estMinutes = (type: string): number => EST_MINUTES[type] ?? 3
 
@@ -463,7 +463,7 @@ function shiftDay(day: string, n: number): string {
 
 /** How the API behaves, sent with every briefing so Cuto never guesses. The full contract: docs/cuto-schema.md. */
 export const CUTO_DOCS = {
-  contract: 'docs/cuto-schema.md (schema 1.1)',
+  contract: 'docs/cuto-schema.md (schema 1.2)',
   auth: 'Authorization: Bearer iak_... (the cuto agent key). Checked on every request: the key, the account (role agent, active) and the scope.',
   scopes: {
     'cuto:fetch': 'GET /api/admin/outreach/briefing/cuto',
@@ -491,6 +491,7 @@ export const CUTO_DOCS = {
   key_expiry: 'Keys do not expire. Rotate every 90 days or at once if exposed: a super admin creates a new cuto key on the Team page, Cuto switches to it, then the old key is revoked. Only the key hash is stored.',
   revocation_test: 'Revoke the key on the Team page, then call GET /api/admin/outreach/briefing/cuto: the answer is 401 on the very next request (no cache). scripts/security-check.mjs checks the boundaries with CUTO_AGENT_KEY.',
   logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error, the digest). Every report is a row with counts.kind briefing_report, the delivery status and the comparison; the 21:15 fallback reads both.',
+  posts: 'posts (schema 1.2, information only, not in the report): Agent 1 LinkedIn post drafts. Show to_post (approved, not posted yet, suggested for today or overdue) with the link, and the counts. Post drafts waiting in Approvals are ordinary decisions (type post_draft). null until the posting migration has run.',
   privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null. Mailboxes appear by id and label, never by address.',
   times: `Every timestamp is ISO 8601 UTC; period from / to are ISO dates; briefing_date and the window are ${CUTO_TIMEZONE} (UTC+5, no DST). Money is in major units (550.00 USD).`,
 } as const

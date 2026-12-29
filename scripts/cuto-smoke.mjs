@@ -74,7 +74,8 @@ if (fetched.status !== 200) {
   console.log(`\nStopped: ${p.error ?? 'no packet'}`)
   process.exit(1)
 }
-step(p.schema_version === '1.1', 'schema_version 1.1', p.schema_version)
+step(p.schema_version === '1.2', 'schema_version 1.2', p.schema_version)
+step(p.posts === null || (Array.isArray(p.posts?.to_post) && !JSON.stringify(p.posts).includes('"text"')), 'posts: null or no post text', p.posts === null ? 'null' : `${p.posts.to_post.length} to post`)
 step((p.decisions?.top ?? []).length <= 5, 'at most 5 decisions in detail', `${p.decisions?.top?.length ?? 0} top, ${p.decisions?.others?.total ?? 0} others`)
 step((p.deals?.items ?? []).length <= 20, 'at most 20 deals', `${p.deals?.items?.length ?? 0} of ${p.deals?.total ?? 0}`)
 const text = JSON.stringify(p)

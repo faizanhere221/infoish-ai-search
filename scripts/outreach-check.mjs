@@ -3669,8 +3669,8 @@ async function cutoChecks() {
   }
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
 
-  await check('cuto 1.1: schema version, display contract and the named scopes', () => {
-    assert.equal(c.CUTO_SCHEMA_VERSION, '1.1')
+  await check('cuto 1.2: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.2')
     assert.equal(c.CUTO_TOP_N, 5)
     assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
     assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'runs:write'])

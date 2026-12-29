@@ -438,3 +438,57 @@ export function channelOfSlot(slot: PostSlot): PostChannel {
   const r = REGULAR_PLAN.find((p) => p.slot === slot) ?? PH_PLAN.find((p) => p.slot === slot)
   return r ? r.channel : 'linkedin_personal'
 }
+
+// ── Cuto's briefing (docs/cuto-schema.md, schema 1.2) ──────────────────────
+
+export interface CutoPostRow {
+  id: string
+  channel: PostChannel
+  slot: PostSlot
+  status: 'pending' | 'redo' | 'approved' | 'rejected' | 'posted'
+  suggested_at: string
+  week_of: string
+}
+
+export interface CutoPostsSection {
+  pending: number
+  redo: number
+  approved_not_posted: number
+  to_post: { id: string; channel: PostChannel; channel_label: string; slot_label: string; suggested_at: string; overdue: boolean; admin_link: string }[]
+  posted_this_week: Record<PostChannel, number>
+  targets: Record<PostChannel, number>
+  launch: { date: string; days_to_launch: number; launch_track_on: boolean } | null
+  admin_link: string
+}
+
+/**
+ * The posts part of Cuto's packet. Information only (Cuto's report does not
+ * cover it): post drafts waiting in Approvals are also ordinary decisions.
+ * to_post = approved and not posted, suggested for the briefing day or
+ * earlier (overdue), oldest first. No post text: it stays in the admin.
+ */
+export function cutoPostsSection(rows: readonly CutoPostRow[], date: string, launchDate: string | null, base: string): CutoPostsSection {
+  const week = mondayOf(date)
+  const link = `${base}/admin/posts`
+  const posted = { linkedin_personal: 0, linkedin_company: 0 } as Record<PostChannel, number>
+  for (const r of rows) {if (r.status === 'posted' && r.week_of === week) {posted[r.channel] += 1}}
+  const toPost = rows
+    .filter((r) => r.status === 'approved' && karachiDate(new Date(r.suggested_at)) <= date)
+    .sort((a, b) => a.suggested_at.localeCompare(b.suggested_at))
+    .map((r) => ({
+      id: r.id, channel: r.channel, channel_label: CHANNEL_LABELS[r.channel], slot_label: SLOT_LABELS[r.slot] ?? r.slot,
+      suggested_at: new Date(r.suggested_at).toISOString(), overdue: karachiDate(new Date(r.suggested_at)) < date, admin_link: link,
+    }))
+  return {
+    pending: rows.filter((r) => r.status === 'pending').length,
+    redo: rows.filter((r) => r.status === 'redo').length,
+    approved_not_posted: rows.filter((r) => r.status === 'approved').length,
+    to_post: toPost,
+    posted_this_week: posted,
+    targets: { ...WEEKLY_TARGET },
+    launch: launchDate && isIsoDate(launchDate)
+      ? { date: launchDate, days_to_launch: daysBetween(date, launchDate), launch_track_on: inLaunchWindow(date, launchDate) }
+      : null,
+    admin_link: link,
+  }
+}

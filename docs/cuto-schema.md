@@ -1,4 +1,6 @@
-# Cuto daily briefing: API contract, schema 1.1
+# Cuto daily briefing: API contract, schema 1.2
+
+Schema 1.2 (additive): the packet adds `posts`, Agent 1's LinkedIn post drafts. Information only: it is not in the digest and the report does not cover it. A 1.1 report works unchanged.
 
 The backend builds the daily briefing packet; Cuto fetches it, posts it in Faizan's Muse chat, and reports the delivery. Code: `src/lib/outreach/cuto-rules.ts` (rules), `src/lib/outreach/cuto-briefing.ts` (packet), routes under `/api/admin/outreach/briefing/cuto`. Change this file together with them.
 
@@ -38,6 +40,7 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 - **Every other decision as a count by type** with its admin link (`decisions.others.by_type`). Never list them one by one.
 - Deals: up to 20 (`deals.items`), ordered by due date (none last), then value. Say "N more" when `deals.truncated` is true (`deals.total`).
 - Notable replies, problems, numbers and tomorrow as given.
+- Posts (`posts`, schema 1.2), when not `null`: list `posts.to_post` (channel, slot, suggested time in PKT, "overdue" when `overdue`) with the link, then one line of counts (`pending` waiting in Approvals, `redo` waiting for a new version, `approved_not_posted`, posted this week against `targets`), and the launch countdown when `launch` is set. Never show post text: Faizan copies it from the admin. Post drafts waiting in Approvals are also ordinary decisions (type `post_draft`), ranked like the rest. Cuto never drafts or rewrites posts. Leave `posts` out of the report.
 - If you think the order is wrong, add `suggested_reorder` to the report (ids + reason). It is saved for Faizan's review and never affects the comparison.
 
 ## Freshness
@@ -66,7 +69,7 @@ Query: `date` (Karachi day, default today), `mode` (`live` default, or `test`). 
 Response 200 (types):
 
 ```
-schema_version: "1.1"
+schema_version: "1.2"
 run_id: string                     // send it back in the report
 mode: "live" | "test"
 generated_at: ISO timestamp (UTC)
@@ -107,6 +110,15 @@ notable_replies: [{ reply_id, summary, concerns: { lead_type, lead_id, name }, a
 problems: [{ key, severity: "critical" | "high" | "medium" | "low", source, summary, first_seen: ISO | null, last_seen: ISO | null,
              affected: { mailbox?: mailbox id, mailbox_label?: string, platform?, run_id?, agent? }, admin_link }]
 tomorrow: { date: ISO date, planned_runs: [{ agent, at: ISO, what }], tasks: [{ label, count, admin_link }] }
+posts: {                           // schema 1.2, information only; null before the posting migration or on a read error
+  pending: number, redo: number, approved_not_posted: number,
+  to_post: [{ id, channel: "linkedin_personal" | "linkedin_company", channel_label, slot_label,
+             suggested_at: ISO, overdue: boolean, admin_link }],   // approved, not posted, suggested for the briefing day or earlier
+  posted_this_week: { linkedin_personal: number, linkedin_company: number },   // PKT week from Monday
+  targets: { linkedin_personal: number, linkedin_company: number },
+  launch: { date: ISO date, days_to_launch: number, launch_track_on: boolean } | null,   // Product Hunt date, when set
+  admin_link
+} | null
 docs: { ... }                      // this contract in short
 ```
 
@@ -181,7 +193,7 @@ All values are invented. Fields not shown in a sample are as in the normal day.
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "run_id": "run_7f3a",
   "mode": "live",
   "generated_at": "2026-12-12T15:52:00.000Z",
@@ -247,6 +259,15 @@ All values are invented. Fields not shown in a sample are as in the normal day.
     "date": "2026-12-13",
     "planned_runs": [ { "agent": "outreach", "at": "2026-12-13T01:00:00.000Z", "what": "Agent 5 reads replies and queues drafts (06:00 PKT)" } ],
     "tasks": [ { "label": "Creator follow-ups due", "count": 12, "admin_link": "https://infoishai.com/admin/outreach" } ]
+  },
+  "posts": {
+    "pending": 2, "redo": 0, "approved_not_posted": 3,
+    "to_post": [ { "id": "pd_91c2", "channel": "linkedin_personal", "channel_label": "LinkedIn (Faizan)", "slot_label": "Lesson from running creator campaigns",
+      "suggested_at": "2026-12-12T13:00:00.000Z", "overdue": false, "admin_link": "https://infoishai.com/admin/posts" } ],
+    "posted_this_week": { "linkedin_personal": 2, "linkedin_company": 1 },
+    "targets": { "linkedin_personal": 4, "linkedin_company": 2 },
+    "launch": null,
+    "admin_link": "https://infoishai.com/admin/posts"
   }
 }
 ```

@@ -8,6 +8,9 @@ import {
 } from '@/lib/outreach/cuto-rules'
 import { addDays } from '@/lib/outreach/rules'
 import { fetchAllRows } from '@/lib/outreach/server'
+import { cutoPostsSection, mondayOf, type CutoPostRow, type CutoPostsSection } from '@/lib/posts/rules'
+import { postingSchemaVersion, readPostingSettings } from '@/lib/posts/server'
+import { captureError } from '@/lib/error-tracking'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -39,7 +42,29 @@ const replyId = (leadId: string | null, from: string | null) =>
 const TYPE_LABELS: Record<string, string> = {
   reply: 'Replies to approve', question: 'Replies with an open point', status_change: 'Status changes', database_update: 'Database updates',
   partner_link: 'Partner links', opt_out: 'Opt-outs', seo_proposal: 'SEO proposals', brief: 'Blog briefs', rule_change: 'Rule changes',
-  task: 'Tasks', report: 'Reports',
+  task: 'Tasks', report: 'Reports', post_draft: 'Post drafts', blog_draft: 'Blog drafts',
+}
+
+/**
+ * Agent 1's post drafts for Cuto (schema 1.2, information only). null before
+ * the posting migration or when the read fails: the rest of the packet never
+ * waits on it.
+ */
+async function loadPosts(supabase: Supabase, date: string, base: string): Promise<CutoPostsSection | null> {
+  try {
+    if ((await postingSchemaVersion(supabase)) < 1) {return null}
+    const [settings, rows] = await Promise.all([
+      readPostingSettings(supabase),
+      supabase.from('post_drafts').select('id, channel, slot, status, suggested_at, week_of')
+        .gte('week_of', addDays(mondayOf(date), -28)).in('status', ['pending', 'redo', 'approved', 'posted'])
+        .order('suggested_at', { ascending: true }).limit(500),
+    ])
+    if (rows.error) {throw rows.error}
+    return cutoPostsSection((rows.data ?? []) as CutoPostRow[], date, settings.launch_date, base)
+  } catch (err) {
+    captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_posts' })
+    return null
+  }
 }
 
 const pktTime = (iso: string) => new Date(Date.parse(iso) + 5 * 3_600_000).toISOString().slice(11, 16)
@@ -303,10 +328,11 @@ function numbers(today: BriefingFacts, yesterday: BriefingFacts, pending: number
 }
 
 export async function buildCutoBriefing(supabase: Supabase, date: string, base: string, now = new Date()) {
-  const [facts, yesterday, decisions] = await Promise.all([
+  const [facts, yesterday, decisions, posts] = await Promise.all([
     loadBriefingFacts(supabase, date),
     loadBriefingFacts(supabase, addDays(date, -1)),
     loadDecisions(supabase, now, base),
+    loadPosts(supabase, date, base),
   ])
   const problems = await loadProblems(supabase, facts, now, base)
   const dealValues = await brandValues(supabase, facts.deals.map((d) => d.lead_id))
@@ -417,6 +443,8 @@ export async function buildCutoBriefing(supabase: Supabase, date: string, base: 
         ...(new Date(`${tomorrow}T12:00:00+05:00`).getUTCDay() === 1 ? [{ label: 'Monday SEO session (11:00 PKT): shadow sample and SEO items', count: facts.seo?.waiting ?? 0, admin_link: `${base}/admin/seo/shadow` }] : []),
       ].filter((t) => t.count > 0 || t.label.startsWith('Monday')),
     },
+    // Schema 1.2, information only: never in the digest or the report comparison.
+    posts,
     docs: CUTO_DOCS,
   }
 

@@ -247,6 +247,34 @@ await check('mark posted: only https LinkedIn post URLs', () => {
   }
 })
 
+await check('cuto: posts section lists what to post today, no text, counts per week', () => {
+  const rows = [
+    { id: 'a', channel: 'linkedin_personal', slot: 'lesson', status: 'approved', suggested_at: '2027-01-06T13:00:00Z', week_of: '2027-01-04' },
+    { id: 'b', channel: 'linkedin_company', slot: 'tip', status: 'approved', suggested_at: '2027-01-05T14:00:00Z', week_of: '2027-01-04' },
+    { id: 'c', channel: 'linkedin_personal', slot: 'how_to', status: 'approved', suggested_at: '2027-01-07T13:00:00Z', week_of: '2027-01-04' },
+    { id: 'd', channel: 'linkedin_personal', slot: 'build_in_public', status: 'posted', suggested_at: '2027-01-04T13:00:00Z', week_of: '2027-01-04' },
+    { id: 'e', channel: 'linkedin_personal', slot: 'build_in_public', status: 'posted', suggested_at: '2026-12-28T13:00:00Z', week_of: '2026-12-28' },
+    { id: 'f', channel: 'linkedin_company', slot: 'product_update', status: 'pending', suggested_at: '2027-01-08T14:00:00Z', week_of: '2027-01-04' },
+    { id: 'g', channel: 'linkedin_personal', slot: 'opinion', status: 'redo', suggested_at: '2027-01-08T13:00:00Z', week_of: '2027-01-04' },
+  ]
+  const s = r.cutoPostsSection(rows, '2027-01-06', null, 'https://x.test')
+  assert.deepEqual(s.to_post.map((p) => p.id), ['b', 'a'])
+  assert.deepEqual(s.to_post.map((p) => p.overdue), [true, false])
+  assert.equal(s.pending, 1)
+  assert.equal(s.redo, 1)
+  assert.equal(s.approved_not_posted, 3)
+  assert.deepEqual(s.posted_this_week, { linkedin_personal: 1, linkedin_company: 0 })
+  assert.equal(s.launch, null)
+  assert.equal(s.admin_link, 'https://x.test/admin/posts')
+  assert.ok(!JSON.stringify(s).includes('"text"'))
+  // 18:00Z on the 5th = 23:00 PKT, still the 5th in Karachi.
+  const late = r.cutoPostsSection([{ ...rows[0], suggested_at: '2027-01-05T18:00:00Z' }], '2027-01-05', null, '')
+  assert.equal(late.to_post.length, 1)
+  const l = r.cutoPostsSection([], '2027-01-06', '2027-01-15', '')
+  assert.deepEqual(l.launch, { date: '2027-01-15', days_to_launch: 9, launch_track_on: true })
+  assert.equal(r.cutoPostsSection([], '2027-01-06', '2027-02-15', '').launch.launch_track_on, false)
+})
+
 await check('key: the posting agent drafts and asks, nothing else', async () => {
   const access = await import(tsUrl('src/lib/agent-access.ts'))
   const scopes = access.DEFAULT_AGENT_SCOPES.posting
