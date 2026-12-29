@@ -330,6 +330,18 @@ export const NAME_STOP_WORDS = new Set([
   'ai', 'tech', 'saas', 'creator', 'creators', 'brand', 'brands', 'agency', 'studio', 'labs', 'media', 'the', 'team',
   'home', 'hello', 'info', 'contact', 'admin', 'support', 'unknown', 'test', 'none', 'n a',
 ])
+
+/**
+ * A brand contact's name as a post would write it. outreach_brand_contacts
+ * keeps first_name / last_name (its old name column was dropped by
+ * outreach_contacts_lists_migration.sql). Either part alone is the name when
+ * the other is empty; both empty = no name.
+ */
+export function contactFullName(first: string | null | undefined, last: string | null | undefined): string | null {
+  const full = [first, last].map((s) => (s ?? '').trim()).filter(Boolean).join(' ')
+  return full || null
+}
+
 const MIN_NAME_CHARS = 3
 const MAX_NAME_TOKENS = 6
 

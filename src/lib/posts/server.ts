@@ -3,7 +3,7 @@ import { createServerSupabase } from '@/lib/db'
 import { getExcludedCreatorUserIdsList } from '@/lib/creators/visibility'
 import { COUNTRIES, PLATFORMS } from '@/utils/constants'
 import {
-  ADVICE_FACT_ID, ADVICE_FACT_TEXT, addDays, currentWeekOf, firstSentence, isIsoDate, nameProblems, nextWeekOf, planWeek, QUEUE_CAP_POST_DRAFTS,
+  ADVICE_FACT_ID, ADVICE_FACT_TEXT, addDays, contactFullName, currentWeekOf, firstSentence, isIsoDate, nameProblems, nextWeekOf, planWeek, QUEUE_CAP_POST_DRAFTS,
   queueRoom, slotsToDraft, unapprovedNames, type ApprovedName, type KnownName, type NameHit, type PlannedSlot, type PostChannel,
   type PostFact, type PostSlot,
 } from '@/lib/posts/rules'
@@ -109,7 +109,7 @@ export async function loadKnownNames(supabase: Supabase): Promise<KnownName[]> {
   const [leadsC, leadsB, contacts, partners, creators, brands] = await Promise.all([
     allRows<{ lead_id: string; name: string | null }>(supabase, 'outreach_creators', 'lead_id, name'),
     allRows<{ lead_id: string; company: string | null; domain: string | null; website: string | null }>(supabase, 'outreach_brands', 'lead_id, company, domain, website'),
-    allRows<{ id: string; name: string | null }>(supabase, 'outreach_brand_contacts', 'id, name'),
+    allRows<{ id: string; first_name: string | null; last_name: string | null }>(supabase, 'outreach_brand_contacts', 'id, first_name, last_name'),
     allRows<{ partner_id: string; name: string | null; company: string | null }>(supabase, 'outreach_partners', 'partner_id, name, company'),
     allRows<{ id: string; display_name: string | null; username: string | null }>(supabase, 'creators', 'id, display_name, username'),
     allRows<{ id: string; company_name: string | null }>(supabase, 'brands', 'id, company_name'),
@@ -118,7 +118,7 @@ export async function loadKnownNames(supabase: Supabase): Promise<KnownName[]> {
   const add = (name: string | null | undefined, kind: string, ref: string) => { if (name && name.trim()) {out.push({ name: name.trim(), kind, ref })} }
   for (const r of leadsC) {add(r.name, 'creator', r.lead_id)}
   for (const r of leadsB) {add(r.company, 'brand', r.lead_id); add(r.domain, 'brand', r.lead_id); add(r.website, 'brand', r.lead_id)}
-  for (const r of contacts) {add(r.name, 'brand contact', r.id)}
+  for (const r of contacts) {add(contactFullName(r.first_name, r.last_name), 'brand contact', r.id)}
   for (const r of partners) {add(r.name, 'partner', r.partner_id); add(r.company, 'partner', r.partner_id)}
   for (const r of creators) {add(r.display_name, 'creator', r.id); add(r.username, 'creator', r.id)}
   for (const r of brands) {add(r.company_name, 'brand', r.id)}

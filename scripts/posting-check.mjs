@@ -9,7 +9,7 @@
 // the queue room. Needs Node 22.18+ or 23.6+ (built-in TypeScript type
 // stripping).
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -329,6 +329,43 @@ await check('facts: first sentence for the angle check; advice:general is a plai
   assert.ok(r.checkPostText(r.ADVICE_FACT_TEXT, 'linkedin_company').problems.every((x) => !x.startsWith('banned')), 'advice fact text has no banned words')
   const server = readFileSync(path.join(REPO_ROOT, 'src/lib/posts/server.ts'), 'utf8')
   assert.ok(server.includes('fact(ADVICE_FACT_ID') && server.includes('week_drafts: weekDrafts'))
+})
+
+await check('names lookup: contact names from first / last name; every column loadKnownNames() reads exists in the SQL', () => {
+  assert.equal(r.contactFullName('Sarah', 'Khan'), 'Sarah Khan')
+  assert.equal(r.contactFullName(' Sarah ', null), 'Sarah')
+  assert.equal(r.contactFullName(null, 'Khan'), 'Khan')
+  assert.equal(r.contactFullName('', '  '), null)
+  // A post naming a brand contact is caught under the joined name.
+  const known = [{ name: r.contactFullName('Sarah', 'Khan'), kind: 'brand contact', ref: 'c1' }]
+  assert.equal(r.unapprovedNames('We spoke with Sarah Khan this week.', known, []).length, 1)
+
+  // Columns per table from every SQL file: CREATE TABLE bodies and ADD COLUMN,
+  // minus DROP COLUMN (outreach_brand_contacts.name was dropped: 42703 in prod).
+  const sqlDir = path.join(REPO_ROOT, 'supabase')
+  const sql = readdirSync(sqlDir).filter((f) => f.endsWith('.sql')).map((f) => readFileSync(path.join(sqlDir, f), 'utf8')).join('\n')
+  const cols = (table) => {
+    const have = new Set()
+    for (const m of sql.matchAll(new RegExp(`CREATE TABLE (?:IF NOT EXISTS )?(?:public\\.)?${table}\\s*\\(([\\s\\S]*?)\\n\\);`, 'gi'))) {
+      for (const line of m[1].split('\n')) {
+        const c = line.trim().match(/^"?([a-z_][a-z0-9_]*)"?\s+[a-z]/i)
+        if (c && !/^(constraint|primary|unique|foreign|check)$/i.test(c[1])) {have.add(c[1].toLowerCase())}
+      }
+    }
+    for (const m of sql.matchAll(new RegExp(`ALTER TABLE (?:IF EXISTS )?(?:ONLY )?(?:public\\.)?${table}\\s+ADD COLUMN (?:IF NOT EXISTS )?"?([a-z_][a-z0-9_]*)`, 'gi'))) {have.add(m[1].toLowerCase())}
+    for (const m of sql.matchAll(new RegExp(`ALTER TABLE (?:IF EXISTS )?(?:public\\.)?${table}\\s+DROP COLUMN (?:IF EXISTS )?"?([a-z_][a-z0-9_]*)`, 'gi'))) {have.delete(m[1].toLowerCase())}
+    return have
+  }
+  const server = readFileSync(path.join(REPO_ROOT, 'src/lib/posts/server.ts'), 'utf8')
+  const fn = server.slice(server.indexOf('export async function loadKnownNames'), server.indexOf('export interface NameApprovalRow'))
+  const reads = [...fn.matchAll(/allRows<[^>]*>\(supabase, '([a-z_]+)', '([^']+)'\)/g)]
+  assert.equal(reads.length, 6, 'six tables read for names')
+  for (const [, table, list] of reads) {
+    const have = cols(table)
+    assert.ok(have.size > 0, `no columns found for ${table}`)
+    for (const c of [...list.split(',').map((x) => x.trim()), 'created_at']) {assert.ok(have.has(c), `${table}.${c} does not exist in supabase/*.sql`)}
+  }
+  assert.ok(!cols('outreach_brand_contacts').has('name'), 'the dropped column is seen as dropped')
 })
 
 console.log(`\n${passCount} passed, ${failCount} failed`)
