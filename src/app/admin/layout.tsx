@@ -10,7 +10,8 @@ import {
   LayoutDashboard, Users, UserSquare, Building2, Handshake,
   FileText, Mail, LogOut, Menu, X,
   Activity, BarChart2, Search, ChevronDown, Settings, UserCog, Share2,
-  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History, FlaskConical, Wrench, ListTree } from 'lucide-react'
+  Wallet, ClipboardList, FileSignature, Flag, Send, TrendingUp, History, FlaskConical, Wrench, ListTree,
+  Megaphone, CalendarDays, NotebookPen, BadgeCheck } from 'lucide-react'
 
 // ─── Nav structure ────────────────────────────────────────────────────────────
 const NAV = [
@@ -40,6 +41,14 @@ const NAV = [
       { label: 'Research', href: '/admin/seo/research', icon: TrendingUp },
       { label: 'Changes',  href: '/admin/seo/changes',  icon: History },
       { label: 'Drafts',   href: '/admin/seo/drafts',   icon: FileText },
+    ],
+  },
+  {
+    // Agent 1 (posting): drafts are decided in Outreach, Approvals.
+    label: 'Posts', icon: Megaphone, children: [
+      { label: 'Calendar', href: '/admin/posts',        icon: CalendarDays },
+      { label: 'Inputs',   href: '/admin/posts/inputs', icon: NotebookPen },
+      { label: 'Names',    href: '/admin/posts/names',  icon: BadgeCheck },
     ],
   },
   { label: 'Reports',     href: '/admin/reports',     icon: Flag },
@@ -204,6 +213,7 @@ const ROUTE_NAMES: Record<string, string> = {
   reports: 'Reports', outreach: 'Outreach', today: 'Today', import: 'Import',
   dnc: 'Do not contact', mailboxes: 'Mailboxes', team: 'Team',
   seo: 'SEO', shadow: 'Shadow', research: 'Research', changes: 'Changes', drafts: 'Drafts',
+  posts: 'Posts', inputs: 'Inputs', names: 'Approved names',
 }
 
 const ADMIN_HOME = '/admin'

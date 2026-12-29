@@ -21,6 +21,8 @@ export async function DELETE(request: NextRequest, { params }: { params: { id: s
     const missing = await needsPostingMigration(supabase)
     if (missing) {return missing}
     const id = params.id.slice(0, 255)
+    const raw = (await request.json().catch(() => null)) as { reason?: unknown } | null
+    const reason = typeof raw?.reason === 'string' && raw.reason.trim() ? raw.reason.trim().slice(0, 500) : 'revoked'
     const now = new Date().toISOString()
     const { data, error } = await supabase.from('post_name_approvals').update({ revoked_at: now, revoked_by: caller.userId })
       .eq('id', id).is('revoked_at', null).select('id, name').maybeSingle()
@@ -31,7 +33,7 @@ export async function DELETE(request: NextRequest, { params }: { params: { id: s
     }
     logAdminAction({
       request, adminId: caller.userId, action: 'post_name_revoked', targetType: 'post_name', targetId: id,
-      reason: 'revoked', before: { name: data.name }, after: { revoked_at: now },
+      reason, before: { name: data.name }, after: { revoked_at: now },
     })
     return NextResponse.json({ message: `${data.name} revoked: drafts naming them are refused from now on` })
   } catch (err) {

@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
       request, adminId: caller.userId, action: 'post_company_batch_approved', targetType: 'post_week', targetId: week,
       reason: 'weekly company batch', after: { approved },
     })
-    return NextResponse.json({ message: approved ? `Approved ${approved} company post${approved === 1 ? '' : 's'}` : 'Nothing waiting for that week', approved })
+    return NextResponse.json({ message: approved ? `Approved ${approved} company post${approved === 1 ? '' : 's'}` : 'Nothing waiting for this week', approved })
   } catch (err) {
     captureError(err, { route: 'POST /api/admin/posts/approve-batch' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

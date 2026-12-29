@@ -42,7 +42,7 @@ export const isPostingAgent = (c: PostsCaller) => c.isAgent && c.agentName === '
 export const postsUnauthorized = () => NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 export const postsAdminOnly = () => NextResponse.json({ error: 'Admin access required' }, { status: 403 })
 export const postsSuperAdminOnly = () => NextResponse.json({ error: 'Super admin access required' }, { status: 403 })
-export const postsAgentOnly = () => NextResponse.json({ error: 'Only the posting agent key can do this' }, { status: 403 })
+export const postsAgentOnly = () => NextResponse.json({ error: 'Only the posting agent key does this' }, { status: 403 })
 
 export const NEEDS_POSTING_MIGRATION = {
   error: 'Run supabase/posting_agent_migration.sql in the Supabase SQL Editor first.',

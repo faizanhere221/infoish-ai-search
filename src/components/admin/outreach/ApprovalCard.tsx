@@ -9,6 +9,7 @@ import {
 } from '@/lib/outreach/approvals'
 import { isSeoAgentItem, seoSummary } from '@/lib/seo/approval-rules'
 import { SeoApprovalDetails } from '@/components/admin/seo/SeoApprovalDetails'
+import { pktTime, PostDraftDetails } from '@/components/admin/posts/PostDraftDetails'
 import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
 import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
@@ -24,6 +25,8 @@ export type ApprovalItem = ApprovalRow & {
   decided_by_name: string | null
   // Shortlists: where each creator's vetting stands today (GET /approvals).
   shortlist_vetting?: Record<string, VettingSummary>
+  // Post drafts: the post's state now (GET /approvals).
+  post?: { status: string; posted_url: string | null; version: number; approval_id: string | null } | null
 }
 
 type Payload = Record<string, unknown>
@@ -309,6 +312,8 @@ export function ApprovalCard({ item, onDecide }: {
   // in place)" box that hid the report's Notes.
   const seo = isSeoAgentItem(item)
   const seoMeta = seo ? seoMetaLine(item.payload ?? {}) : null
+  // Agent 1 post drafts: no sender or lead; the text, when to post and the facts used.
+  const post = item.type === 'post_draft'
   const draftEdited = draft !== (item.draft ?? '')
   const payloadEdited = useMemo(() => JSON.stringify(payload) !== JSON.stringify(item.payload ?? {}), [payload, item.payload])
   const edited = draftEdited || payloadEdited
@@ -337,6 +342,8 @@ export function ApprovalCard({ item, onDecide }: {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {seo
               ? <span className="rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 font-medium text-violet-300">SEO</span>
+              : post
+              ? <span className="rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-medium text-sky-300">Post</span>
               : <span className={cn('rounded border px-1.5 py-0.5 font-medium', PRIORITY_STYLE[item.priority])}>{approvalTagLabel(item.priority, item.lead_type, ctx.sender_kind)}</span>}
             <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">{APPROVAL_TYPE_LABELS[item.type]}</span>
             <span className="text-slate-500">{item.agent} agent · {new Date(item.created_at).toLocaleString()}</span>
@@ -349,7 +356,12 @@ export function ApprovalCard({ item, onDecide }: {
               <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300" title={ctx.match_via}>Matched by company domain</span>
             )}
           </div>
-          {seo ? (
+          {post ? (
+            <>
+              <p className="mt-1 text-sm text-white">{item.subject}</p>
+              <p className="text-xs text-slate-400">Suggested {pktTime(String(ctx.suggested_at ?? ''))}{item.post?.status === 'posted' ? ' · posted' : ''}</p>
+            </>
+          ) : seo ? (
             <>
               <p className="mt-1 text-sm text-white">{item.subject ?? seoSummary(item)}</p>
               {seoMeta && <p className="text-xs text-slate-400">{seoMeta}</p>}
@@ -463,7 +475,7 @@ export function ApprovalCard({ item, onDecide }: {
           {!seo && (item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
             <div>
               <p className="mb-1 flex items-center gap-1 text-xs uppercase tracking-wide text-slate-500">
-                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : 'Draft'}{pending ? ' (edit in place)' : ''}
+                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : post ? 'Post text' : 'Draft'}{pending ? ' (edit in place)' : ''}
               </p>
               <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))}
                 className={cn(inputClass, 'font-sans leading-relaxed')} />
@@ -477,6 +489,8 @@ export function ApprovalCard({ item, onDecide }: {
               )}
             </div>
           )}
+
+          {post && <PostDraftDetails item={item as unknown as { id: string; status: string; context: Record<string, unknown> | null; payload: Record<string, unknown> | null }} text={draft} pending={pending} post={item.post} />}
 
           {pending && (
             <div className="flex flex-wrap justify-end gap-2">

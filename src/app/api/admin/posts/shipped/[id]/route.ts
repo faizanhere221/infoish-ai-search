@@ -48,7 +48,7 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     if (isPublic && !cur.is_public) {Object.assign(update, { marked_by: caller.userId, marked_at: now })}
     const { data, error } = await supabase.from('post_shipped_items').update(update).eq('id', id).select(FIELDS).single()
     if (error) {throw error}
-    return NextResponse.json({ message: isPublic ? 'Public: the agent may use it' : 'Not public', item: data, warnings: text ? nameProblems(await nameHits(supabase, text)) : [] })
+    return NextResponse.json({ message: isPublic ? 'Public: the agent uses it from the next run' : 'Not public', item: data, warnings: text ? nameProblems(await nameHits(supabase, text)) : [] })
   } catch (err) {
     captureError(err, { route: 'PATCH /api/admin/posts/shipped/[id]' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

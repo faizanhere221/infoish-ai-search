@@ -110,6 +110,15 @@ export async function GET(request: NextRequest) {
       return Object.fromEntries(ids.map((id) => [id, vetting.get(id)]))
     }
 
+    // Post drafts: where the post stands now (approved, posted with its link, a newer version...).
+    const postIds = rows.filter((r) => r.type === 'post_draft' && typeof r.payload?.post_draft_id === 'string').map((r) => String(r.payload.post_draft_id))
+    const posts = new Map<string, { status: string; posted_url: string | null; version: number; approval_id: string | null }>()
+    if (postIds.length) {
+      const { data: pd, error: pdErr } = await supabase.from('post_drafts').select('id, status, posted_url, version, approval_id').in('id', postIds)
+      if (pdErr) {throw pdErr}
+      for (const p of (pd ?? []) as { id: string; status: string; posted_url: string | null; version: number; approval_id: string | null }[]) {posts.set(p.id, p)}
+    }
+
     return NextResponse.json({
       ready: true,
       approvals: rows.map((r) => ({
@@ -117,6 +126,7 @@ export async function GET(request: NextRequest) {
         lead_name: r.lead_id ? names.get(r.lead_id) ?? r.context?.lead_name ?? null : r.context?.lead_name ?? null,
         decided_by_name: r.decided_by ? people.get(r.decided_by) ?? null : null,
         shortlist_vetting: shortlistVetting(r),
+        post: r.type === 'post_draft' ? posts.get(String(r.payload?.post_draft_id ?? '')) ?? null : undefined,
       })),
       total: count ?? rows.length,
       pending,
