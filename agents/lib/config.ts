@@ -104,6 +104,30 @@ export const seoConfigSchema = z.object({
 })
 export type SeoConfig = z.infer<typeof seoConfigSchema>
 
+// Agent 1 (posting). Drafts only: nothing is ever published. The posting
+// lane cap ($2, src/lib/costs/budget.ts LANE_CAPS) and the queue cap (6
+// pending post drafts) are enforced by the API; these knobs only tighten.
+export const postingConfigSchema = z.object({
+  agent: z.literal('posting'),
+  enabled: z.boolean(),
+  draft_only: z.literal(true),
+  // draft: Sonnet writes and rewrites; classify: Haiku checks the facts.
+  models: z.object({ draft: modelSchema, classify: modelSchema }),
+  max_rewrites: z.number().int().min(0).max(1),
+  max_drafts_per_run: z.number().int().min(1).max(6),
+  max_redos_per_run: z.number().int().min(1).max(20),
+})
+export type PostingConfig = z.infer<typeof postingConfigSchema>
+
+export function loadPostingConfig(): PostingConfig {
+  const raw = parse(readFileSync(join(AGENTS_DIR, 'posting', 'config.yaml'), 'utf8'))
+  const parsed = postingConfigSchema.safeParse(raw)
+  if (!parsed.success) {
+    throw new Error(`posting/config.yaml is invalid:\n${z.prettifyError(parsed.error)}`)
+  }
+  return parsed.data
+}
+
 export function loadSeoConfig(): SeoConfig {
   const raw = parse(readFileSync(join(AGENTS_DIR, 'seo', 'config.yaml'), 'utf8'))
   const parsed = seoConfigSchema.safeParse(raw)

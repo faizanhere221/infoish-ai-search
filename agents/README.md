@@ -42,13 +42,15 @@ At the start of a run the agent reads `GET /approvals/queue`. With 15 creator re
 
 ### Railway
 
-Three services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure,technical}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
+Five services from this repo, all built from `agents/Dockerfile`. **Leave Root Directory empty** (the repo root): the image copies `docs/playbook.md`, `docs/agent-admin-map.md`, `src/lib/outreach/database.ts` and `src/lib/seo/{limits,values,measure,technical}.ts` from outside `agents/`. Each service points at its own config file, because a config file overrides the dashboard's start command and cron:
 
 | Service | Config file | Start command | Cron (UTC) |
 |---|---|---|---|
 | agent-outreach | `agents/railway.json` | `sh -c "npm run outreach; npm run briefing:alerts"` | `0 1,7,13,19 * * *` (06:00, 12:00, 18:00, 00:00 PKT) |
 | agent-briefing | `agents/railway.briefing.json` | `npm run briefing` | `0,15 16 * * *` (21:00 and 21:15 PKT, see Cuto handover below) |
 | agent-seo | `agents/railway.seo.json` | `npm run seo` | `0 1 * * 1,4` (Monday and Thursday 06:00 PKT) |
+| agent-posting | `agents/railway.posting.json` | `npm run posting` | `0 13 * * 0` (Sunday 18:00 PKT) |
+| agent-posting-redo | `agents/railway.posting-redo.json` | `npm run posting:redo` | `0 13 * * 1-6` (18:00 PKT, Monday to Saturday) |
 
 The alerts run straight after each Agent 5 run, in the same job; `;` runs them even when Agent 5 fails. Each script reads only its own key.
 
@@ -56,6 +58,7 @@ Env vars (set in Railway, never in the image; names from `.env.example`):
 
 - agent-outreach: `INFOISHAI_API_URL` (`https://infoishai.com`; the default is localhost), `AGENT_OUTREACH_KEY`, `ANTHROPIC_API_KEY`, `IMAP_HOST`, `IMAP_PORT`, one `IMAP_PASSWORD_<ADDRESS>` per mailbox switched on for agents (Mailboxes tab, "Agents" card); for the alerts step `AGENT_BRIEFING_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
 - agent-briefing: `INFOISHAI_API_URL`, `AGENT_BRIEFING_KEY`, `ANTHROPIC_API_KEY`, `BRIEFING_RECIPIENT`, `RESEND_API_KEY`.
+- agent-posting and agent-posting-redo: `INFOISHAI_API_URL`, `AGENT_POSTING_KEY`, `ANTHROPIC_API_KEY`.
 - agent-seo: `INFOISHAI_API_URL`, `SEO_AGENT_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON` and / or `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` + `GOOGLE_OAUTH_REFRESH_TOKEN`, `GSC_PROPERTY`, `GA4_PROPERTY_ID` (see Agent 2 below).
 
 Email goes through the Resend HTTPS API, never SMTP: Railway Hobby blocks outbound SMTP (ports 25, 465, 587). Each send times out after 15 s (`email.send_timeout_ms`), so a stuck send fails the run instead of hanging the job.
@@ -126,3 +129,33 @@ Google sometimes refuses to add a new service account to Search Console or GA4 (
 3. `cd agents && node scripts/google-oauth.mjs`. Sign in with the Google account that is an owner / user on the Search Console property and has at least Viewer on the GA4 property, tick both boxes. The terminal prints the refresh token once; nothing is written to a file. Put it in `GOOGLE_OAUTH_REFRESH_TOKEN` (Railway, and `agents/.env.local` if you run locally).
 4. Railway agent-seo: add `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN`; keep or empty `GOOGLE_SERVICE_ACCOUNT_JSON`. Then `npm run seo:dry -- --measure`.
 5. A token stops working when you remove the app at myaccount.google.com/permissions, when it goes unused for 6 months, or when the app is back in Testing (7 days). The run then fails with "Google OAuth refresh failed": run step 3 again and replace the Railway value.
+
+## Agent 1: Posting (drafts only)
+
+Drafts LinkedIn posts for Faizan's profile (4 a week) and the Infoishai company page (2 a week) into Approvals as `post_draft` items, each with the channel, a suggested day and time (PKT), the text and the facts it used. **It never posts.** Faizan approves (or edits, sends back, rejects), copies the text, posts it on LinkedIn and marks it posted with the URL on /admin/posts. `draft_only: true` in `posting/config.yaml` (the config refuses anything else); the key has no other write scope.
+
+Files: `posting/prompt.md`, `posting/config.yaml`, `posting/run.ts`, `posting/rules.ts` (prompts, skips), `posting/schemas.ts`, `posting/check.ts`. Every run reads `docs/posting-voice.md` (the voice, Faizan edits it), `docs/playbook.md` and `docs/agent-admin-map.md`. The writing checks live in `src/lib/posts/rules.ts`, shared with the app (the image copies it).
+
+### Setup
+
+1. Run `supabase/posting_agent_migration.sql` in the Supabase SQL Editor (after the SEO blog migration and the cost contingency migration).
+2. /admin/outreach/team → Agents (super admin): add the `posting` agent, then "New key" (scopes `posts:draft`, `approvals:write`, `runs:write`). Copy the key (shown once) to `AGENT_POSTING_KEY`.
+3. /admin/posts/inputs: weekly notes, shipped features ticked public with their public wording. /admin/posts/names (super admin): names approved to use. /admin/posts: the Product Hunt launch date when it is fixed.
+4. Optional, on Vercel: `POSTING_GITHUB_TOKEN` (fine-grained, read-only, contents:read, this repo only) and `POSTING_GITHUB_REPO`, for "Read from GitHub" on the inputs page. Nothing from GitHub reaches the model until a person ticks it public and rewords it.
+
+### Commands
+
+```bash
+npm run posting:dry                     # the weekly run, prints drafts, saves nothing (model calls are recorded as a dry run)
+npm run posting:dry -- --week 2027-01-04
+npm run posting                         # weekly: pending redos first, then next week's drafts
+npm run posting:redo                    # redos only; none waiting = no model call, the run is logged with skipped: no_redos
+npm run posting:check                   # pure tests (no network)
+```
+
+### Rules
+
+- Facts only from `GET /api/admin/posts/context`: live counts, shipped features ticked public, SEO posts published in the last 14 days, the weekly notes, the two approved pricing lines, the launch date and the approved names. Every draft cites the fact ids it used; the API refuses an id it did not give.
+- Each draft passes the code checks (banned words from the playbook, no dashes, pricing, links, hashtags, emoji, length), then a Haiku fact check (claims no fact supports). One rewrite with every problem; still refused = no draft and one `question` in Approvals for that slot. The API runs the code checks again and adds the "approved to name" check (name lists stay on the server); approving re-checks both.
+- Queue: at 6 pending post drafts the API answers `queue_full` and the run stops (`skipped: queue_full`). Post drafts never count toward the shared 25.
+- Cost: Sonnet 5.5 drafts, Haiku 5.5 checks. Every call reserves in the cost ledger's `posting` lane ($2 a month) first; a refusal stops the run (`counts.deferred`), the rest waits for the next run. The system prompt (prompt, voice, playbook, admin map, about 16,000 tokens) is cached within a run. A weekly run of 6 drafts costs roughly $0.15 to $0.30, a redo day about $0.05 to $0.10, so a month stays well under $2.

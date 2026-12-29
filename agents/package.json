@@ -19,7 +19,11 @@
     "seo": "tsx seo/run.ts",
     "seo:dry": "tsx seo/run.ts --dry-run",
     "seo:check": "tsx seo/check.ts",
-    "seo:collect": "tsx seo/run.ts --collect"
+    "seo:collect": "tsx seo/run.ts --collect",
+    "posting": "tsx posting/run.ts",
+    "posting:dry": "tsx posting/run.ts --dry-run",
+    "posting:redo": "tsx posting/run.ts --redo",
+    "posting:check": "tsx posting/check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

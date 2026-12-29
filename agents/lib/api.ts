@@ -153,7 +153,7 @@ export interface Usage {
 export class AdminApi {
   private base: string
 
-  constructor(baseUrl: string, private key: string, section: 'outreach' | 'seo' = 'outreach') {
+  constructor(baseUrl: string, private key: string, section: 'outreach' | 'seo' | 'posts' = 'outreach') {
     this.base = baseUrl.replace(/\/+$/, '') + `/api/admin/${section}`
   }
 

@@ -57,7 +57,8 @@ export class Claude {
   retries = 0 // answers that failed to parse and were asked again
   private usd = 0
 
-  constructor(private config: Pick<OutreachConfig, 'models'>, private system: string, apiKey: string, private gate: CostGate | null = null) {
+  // outcome: the ledger line's outcome_type prefix (outreach_draft, posting_draft, ...).
+  constructor(private config: Pick<OutreachConfig, 'models'>, private system: string, apiKey: string, private gate: CostGate | null = null, private outcome = 'outreach') {
     this.client = new Anthropic({ apiKey })
   }
 
@@ -104,7 +105,7 @@ export class Claude {
       // one retry with twice the room. (The failed call's tokens are not counted.)
       if (!(err instanceof Error && /parse structured output/i.test(err.message))) {throw err}
       // That call was billed but its usage is lost: counted at the estimate.
-      lines.push({ model: m.model, input_tokens: estimate.prompt_tokens, output_tokens: m.max_tokens, cache_write_tokens: 0, cache_read_tokens: 0, web_searches: 0, batch: false, request_id: null, batch_id: null, tier: null, outcome_type: `outreach_${task}_unparsed`, outcome_id: null })
+      lines.push({ model: m.model, input_tokens: estimate.prompt_tokens, output_tokens: m.max_tokens, cache_write_tokens: 0, cache_read_tokens: 0, web_searches: 0, batch: false, request_id: null, batch_id: null, tier: null, outcome_type: `${this.outcome}_${task}_unparsed`, outcome_id: null })
       this.retries++
       res = await call(Math.min(m.max_tokens * 2, 32_000))
     }
@@ -119,7 +120,7 @@ export class Claude {
       model: m.model, input_tokens: res.usage.input_tokens, output_tokens: res.usage.output_tokens,
       cache_write_tokens: res.usage.cache_creation_input_tokens ?? 0, cache_read_tokens: res.usage.cache_read_input_tokens ?? 0,
       web_searches: 0, batch: false, request_id: typeof requestId === 'string' ? requestId.slice(0, 255) : null, batch_id: null, tier: null,
-      outcome_type: `outreach_${task}`, outcome_id: null,
+      outcome_type: `${this.outcome}_${task}`, outcome_id: null,
     })
     // Priced per request (Haiku 5.5's band depends on this prompt's size).
     this.usd += callUsdOrWorst(m.model, {

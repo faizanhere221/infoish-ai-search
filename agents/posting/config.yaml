@@ -1,0 +1,30 @@
+# Agent 1: LinkedIn post drafts into Approvals (type post_draft). It never
+# posts: Faizan approves, copies the text, posts it and marks it posted.
+# Every run reads posting/prompt.md, docs/posting-voice.md, docs/playbook.md
+# and docs/agent-admin-map.md.
+agent: posting
+enabled: true
+draft_only: true
+
+# Railway (UTC): weekly `npm run posting` 0 13 * * 0 (Sunday 18:00 PKT),
+# redos `npm run posting:redo` 0 13 * * 1-6 (18:00 PKT, Monday to Saturday;
+# the Sunday run handles redos first).
+
+# Sonnet drafts and rewrites; Haiku checks each draft against the facts.
+# Prices: src/lib/costs/prices.ts. Budget: the posting lane, $2 a month
+# (src/lib/costs/budget.ts LANE_CAPS), enforced by the cost ledger.
+models:
+  draft:
+    model: claude-sonnet-5-5
+    effort: medium
+    max_tokens: 2000
+  classify:
+    model: claude-haiku-5-5
+    effort: low
+    max_tokens: 1500
+
+# One rewrite after a check refuses a draft; still refused = a question in Approvals.
+max_rewrites: 1
+# The API also stops at 6 pending post drafts (queue_full).
+max_drafts_per_run: 6
+max_redos_per_run: 10
