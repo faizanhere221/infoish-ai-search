@@ -74,7 +74,8 @@ if (fetched.status !== 200) {
   console.log(`\nStopped: ${p.error ?? 'no packet'}`)
   process.exit(1)
 }
-step(p.schema_version === '1.2', 'schema_version 1.2', p.schema_version)
+step(p.schema_version === '1.3', 'schema_version 1.3', p.schema_version)
+step(p.top_brands === null || (Array.isArray(p.top_brands?.top) && p.top_brands.top.length <= 5), 'top_brands: null or at most 5', p.top_brands === null ? 'null' : `${p.top_brands.ready} ready, ${p.top_brands.top.length} listed`)
 step(p.posts === null || (Array.isArray(p.posts?.to_post) && !JSON.stringify(p.posts).includes('"text"')), 'posts: null or no post text', p.posts === null ? 'null' : `${p.posts.to_post.length} to post`)
 step((p.decisions?.top ?? []).length <= 5, 'at most 5 decisions in detail', `${p.decisions?.top?.length ?? 0} top, ${p.decisions?.others?.total ?? 0} others`)
 step((p.deals?.items ?? []).length <= 20, 'at most 20 deals', `${p.deals?.items?.length ?? 0} of ${p.deals?.total ?? 0}`)

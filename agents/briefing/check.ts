@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine } from './render.ts'
+import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
 import { decideBriefing, fallbackSubject, slotFromClock } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
@@ -242,6 +242,23 @@ check('slot: after the handover 21:00 is silent, 21:15 sends the fallback unless
   assert.equal(decideBriefing('fallback', { ...on, briefing_sent_today: true }).send, false)
   assert.equal(fallbackSubject('[Infoishai] Briefing 12 Dec: 2 replies'), '[Infoishai] Fallback briefing 12 Dec: 2 replies')
   assert.ok(!/[\u2014\u2013]/.test(noReport.reason))
+})
+
+check('top brands: counts, the best 3 with their reasons and the link; no dashes', () => {
+  const line = topBrandsLine({
+    ready: 12, needs_contacts: 30,
+    top: [
+      { lead_id: 'B-0012', company: 'https://acme.io', score: 55, reason: 'Sponsors creators: 2 sightings, latest 2026-12-01; Y Combinator W24' },
+      { lead_id: 'B-0013', company: 'Beta', score: 40, reason: 'Sponsors creators: 1 sighting, latest 2026-12-20' },
+      { lead_id: 'B-0014', company: 'Gamma', score: 30, reason: 'Raised money (Seed), announced 2026-12-02' },
+      { lead_id: 'B-0015', company: 'Delta', score: 10, reason: 'Y Combinator' },
+    ],
+  }, 'https://infoishai.com')
+  assert.ok(line.startsWith('- Top brands to contact: 12 ready, 30 need contacts.'))
+  assert.ok(line.includes('acme.io (B-0012, 55: Sponsors creators') && line.includes('Gamma (B-0014') && !line.includes('Delta'), 'best 3 only')
+  assert.ok(line.endsWith('https://infoishai.com/admin/outreach/brands/top'))
+  assert.ok(!/[\u2014\u2013]/.test(line))
+  assert.equal(topBrandsLine({ ready: 0, needs_contacts: 4, top: [] }, 'https://x.com'), '- Top brands to contact: 0 ready, 4 need contacts. https://x.com/admin/outreach/brands/top')
 })
 
 console.log(`\n${passed} passed`)

@@ -445,6 +445,15 @@ export async function buildCutoBriefing(supabase: Supabase, date: string, base: 
     },
     // Schema 1.2, information only: never in the digest or the report comparison.
     posts,
+    // Schema 1.3, information only: never in the digest or the report comparison.
+    top_brands: facts.top_brands
+      ? {
+          ready: facts.top_brands.ready,
+          needs_contacts: facts.top_brands.needs_contacts,
+          top: facts.top_brands.top.map((b) => ({ ...b, admin_link: `${base}/admin/outreach/brands?owner=&q=${encodeURIComponent(b.lead_id)}` })),
+          admin_link: `${base}/admin/outreach/brands/top`,
+        }
+      : null,
     docs: CUTO_DOCS,
   }
 

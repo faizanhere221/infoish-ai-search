@@ -124,7 +124,7 @@ const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
 const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
 const SEO_RESEARCH_AGENT_KEY = getEnv('SEO_RESEARCH_AGENT_KEY')
-// CUTO_AGENT_KEY: Cuto's key (cuto:fetch + cuto:report + runs:write). Read-only
+// CUTO_AGENT_KEY: Cuto's key (cuto:fetch + cuto:report + sightings:write + runs:write). Read-only
 // checks: a bad date, a bad mode and an invalid report body answer 400, and a
 // well-formed report for an unknown run_id 404, before anything is logged.
 const CUTO_AGENT_KEY = getEnv('CUTO_AGENT_KEY')
@@ -1421,6 +1421,10 @@ async function main() {
       ['PATCH', '/api/admin/outreach/approvals/x'],
       ['GET', '/api/admin/outreach/leads/creators?limit=1'],
       ['GET', '/api/admin/outreach/team'],
+      ['POST', '/api/admin/outreach/signals'],
+      ['DELETE', '/api/admin/outreach/sightings/x'],
+      ['GET', '/api/admin/outreach/brands/top'],
+      ['GET', '/api/admin/outreach/leads/brands/B-0001/signals'],
       ['GET', '/api/admin/seo/context'],
       ['GET', '/api/admin/users?limit=1'],
     ]

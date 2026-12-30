@@ -74,6 +74,12 @@ export interface BriefingFacts {
     carry_over?: boolean
     deleted_backlog?: { waiting: number; removed_today: number } | null
   }
+  // Top brands to contact (schema 25); absent before it.
+  top_brands?: {
+    ready: number
+    needs_contacts: number
+    top: { lead_id: string; company: string | null; score: number; reason: string }[]
+  }
   // Agent 2 (seo_agent_migration.sql); absent before it.
   seo?: {
     window_end: string

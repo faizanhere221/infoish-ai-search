@@ -17,6 +17,12 @@ const TYPE_LABELS: Record<string, string> = {
 const weekChange = (now: number, before: number) => (before > 0 ? ` (${now >= before ? '+' : ''}${Math.round(((now - before) / before) * 100)}%)` : '')
 
 /** The one SEO line: Search Console week over week, items waiting, research due. */
+/** Top brands to contact: counts and the best 3 with their reasons. */
+export function topBrandsLine(t: NonNullable<BriefingFacts['top_brands']>, base: string): string {
+  const best = t.top.slice(0, 3).map((b) => `${displayCompany(b.company, b.lead_id)} (${b.lead_id}, ${b.score}: ${b.reason})`).join('; ')
+  return `- Top brands to contact: ${t.ready} ready, ${t.needs_contacts} need contacts.${best ? ` Best: ${best}.` : ''} ${base}/admin/outreach/brands/top`
+}
+
 export function seoLine(s: NonNullable<BriefingFacts['seo']>, base: string): string {
   const waiting = [s.waiting ? plural(s.waiting, 'SEO item') : '', s.drafts_waiting ? plural(s.drafts_waiting, 'blog draft') : ''].filter(Boolean).join(' and ')
   const research = s.seed?.stale ? ` SEO research due: the seed is ${s.seed.age_days} days old. ${base}/admin/seo/research` : s.seed ? '' : ` No research seed yet. ${base}/admin/seo/research`
@@ -163,6 +169,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
     `- Opt-outs: ${t.opt_outs}. Bounces: ${t.bounces}. Not interested: ${t.not_interested}.`,
     `- Creator Database: ${t.database_creators_added} new, ${t.database_creators_with_rates} with rates`,
     ...(f.seo ? [seoLine(f.seo, base)] : []),
+    ...(f.top_brands ? [topBrandsLine(f.top_brands, base)] : []),
   ])
 
   // 4. Notable replies

@@ -3603,7 +3603,9 @@ async function cutoChecks() {
     for (const [m, p] of [['GET', O + '/briefing/cuto'], ['POST', O + '/briefing/cuto/report'], ['POST', O + '/agent-runs']]) {
       assert.ok(ak.scopeAllows(cuto, m, p), m + ' ' + p)
     }
-    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'runs:write'])
+    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'sightings:write', 'runs:write'])
+    assert.ok(ak.scopeAllows(cuto, 'POST', O + '/sightings'), 'cuto records sightings')
+    assert.ok(!ak.scopeAllows(cuto, 'DELETE', O + '/sightings/abc') && !ak.scopeAllows(cuto, 'POST', O + '/signals'), 'cuto never removes sightings or adds other signals')
     assert.ok(!ak.scopeAllows(['cuto:fetch'], 'POST', O + '/briefing/cuto/report'), 'fetch scope can not report')
     assert.ok(!ak.scopeAllows(['cuto:report'], 'GET', O + '/briefing/cuto'), 'report scope can not fetch')
     assert.ok(ak.scopeAllows(['cuto:briefing'], 'GET', O + '/briefing/cuto') && ak.scopeAllows(['cuto:briefing'], 'POST', O + '/briefing/cuto/report'), 'the 1.0 name still works')
@@ -3669,11 +3671,11 @@ async function cutoChecks() {
   }
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
 
-  await check('cuto 1.2: schema version, display contract and the named scopes', () => {
-    assert.equal(c.CUTO_SCHEMA_VERSION, '1.2')
+  await check('cuto 1.3: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.3')
     assert.equal(c.CUTO_TOP_N, 5)
     assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
-    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'runs:write'])
+    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'runs:write'])
     assert.ok(c.CUTO_DOCS.failed_fetch.includes('do not send a report'))
     assert.ok(c.CUTO_DOCS.delivery.includes('not opened or read'))
   })
@@ -4850,6 +4852,118 @@ await agentChecks()
 await cutoChecks()
 await youtubeRefreshChecks()
 await brandContactsChecks()
+// ─── Brand signals, sightings, top brands (schema 25) ────────────────────────
+
+async function brandSignalsChecks() {
+  const bs = await import(tsUrl('src/lib/outreach/brand-signals.ts'))
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_brand_signals_migration.sql'), 'utf8')
+  const today = '2026-12-30'
+  const sig = (kind, seen_on, extra = {}) => ({ id: `${kind}-${seen_on}`, lead_id: 'B-0001', kind, source_url: `https://example.com/${kind}`, seen_on, event_on: null, evidence: 'x', detail: {}, sighting_id: null, added_via: 'person', added_by: null, created_at: seen_on, ...extra })
+
+  await check('brand signals: weights and windows, mirrored in SQL', () => {
+    assert.equal(bs.signalPoints('sponsors_creators', '2026-07-04', today), 40, 'day 179 still counts')
+    assert.equal(bs.signalPoints('sponsors_creators', '2026-07-03', today), 0, 'day 180 does not')
+    assert.equal(bs.signalPoints('funding', '2026-12-01', today), 20)
+    assert.equal(bs.signalPoints('competitor_of', '2026-01-01', today), 25)
+    assert.equal(bs.signalPoints('ai_saas_fit', '2025-12-30', today), 0, '365 days: expired')
+    assert.equal(bs.signalPoints('yc', '2015-01-01', today), 10, 'YC never expires')
+    assert.equal(bs.signalPoints('launch', today, today), 0, 'launch is first-line material, no points')
+    for (const [kind, w] of Object.entries(bs.SIGNAL_WEIGHTS)) {
+      if (w.points === 0) {continue}
+      const line = w.days === null ? `WHEN p_kind = '${kind}' THEN ${w.points}` : new RegExp(`WHEN p_kind = '${kind}'\\s+AND p_today - p_dated < ${w.days} THEN ${w.points}`)
+      assert.ok(typeof line === 'string' ? sql.includes(line) : line.test(sql), `SQL points for ${kind}`)
+    }
+    assert.match(sql, /SELECT 25 \$fn\$/, 'schema version 25')
+  })
+
+  await check('brand signals: score counts each kind once, best row, removed rows never', () => {
+    const r = bs.brandScore([
+      sig('sponsors_creators', '2026-12-01', { id: 'a', sighting_id: 's1' }),
+      sig('sponsors_creators', '2026-01-01', { id: 'b', sighting_id: 's2' }),
+      sig('yc', '2026-03-01'),
+      sig('funding', '2026-12-20', { event_on: '2025-01-01' }), // announced 2 years ago: 0
+      sig('ai_saas_fit', '2026-12-29', { removed_at: '2026-12-29T00:00:00Z' }),
+    ], today)
+    assert.equal(r.score, 50)
+    assert.equal(r.reasons[0].kind, 'sponsors_creators')
+    assert.equal(r.reasons[0].count, 2)
+    assert.match(r.reasons[0].text, /2 sightings, latest 2026-12-01/)
+    assert.ok(!r.reasons.some((x) => x.kind === 'ai_saas_fit'), 'removed signal left out')
+    assert.equal(bs.reasonLine(r.reasons), 'Sponsors creators: 2 sightings, latest 2026-12-01; Y Combinator')
+    assert.equal(bs.reasonLine([]), 'No current signal')
+  })
+
+  await check('brand signals: personal email domains, mirrored in SQL', () => {
+    for (const d of ['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'hotmail.com', 'hotmail.fr', 'outlook.com', 'live.co.uk', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'qq.com', '163.com', 'Someone@Gmail.com']) {
+      assert.ok(bs.isPersonalEmailDomain(d), d)
+    }
+    for (const d of ['acme.com', 'gmail.acme.com', 'mygmail.com', 'outlook-tools.io', 'faizan@getinfoishai.com', '']) {
+      assert.ok(!bs.isPersonalEmailDomain(d), d)
+    }
+    const tsPattern = bs.PERSONAL_EMAIL_DOMAIN.source
+    assert.ok(sql.includes(`'${tsPattern}'`), 'the SQL regex is the same string')
+  })
+
+  await check('brand signals: content URLs normalise like the SQL', () => {
+    assert.equal(bs.normContentUrl('https://www.youtube.com/watch?v=AbC_12-x&t=30s'), 'youtube.com/watch?v=AbC_12-x')
+    assert.equal(bs.normContentUrl('https://youtu.be/AbC_12-x?si=zz'), 'youtube.com/watch?v=AbC_12-x')
+    assert.equal(bs.normContentUrl('https://m.youtube.com/watch?feature=share&v=AbC'), 'youtube.com/watch?v=AbC')
+    assert.equal(bs.normContentUrl('https://www.instagram.com/p/CxYz/?igsh=1'), 'instagram.com/p/CxYz')
+    assert.equal(bs.normContentUrl('HTTPS://X.com/User/status/123/'), 'x.com/User/status/123', 'host lower case, path kept')
+    assert.equal(bs.normContentUrl(''), null)
+    assert.equal(bs.platformFromUrl('https://youtu.be/x'), 'youtube')
+    assert.equal(bs.platformFromUrl('https://twitter.com/a/status/1'), 'twitter')
+    assert.equal(bs.platformFromUrl('https://www.tiktok.com/@a/video/1'), 'tiktok')
+    assert.equal(bs.platformFromUrl('https://blog.example.com/post'), 'other')
+    assert.equal(bs.normDomain('https://www.Example.com:8080/path?q=1'), 'example.com')
+  })
+
+  await check('brand signals: a signal needs a public https source, a date and the words of the page', () => {
+    const ok = bs.validateSignal({ kind: 'funding', source_url: 'https://techcrunch.com/a', seen_on: '2026-12-29', event_on: '2026-12-10', evidence: 'Raised a $4M seed', detail: { round: 'Seed', amount: '$4M', junk: 'x' } }, today)
+    assert.deepEqual(ok.values, { kind: 'funding', source_url: 'https://techcrunch.com/a', seen_on: '2026-12-29', event_on: '2026-12-10', evidence: 'Raised a $4M seed', detail: { round: 'Seed', amount: '$4M' } })
+    const e = (input) => bs.validateSignal(input, today).errors
+    assert.ok(e({ kind: 'sponsors_creators', source_url: 'https://a.com', seen_on: today, evidence: 'x' }).kind, 'sponsors only from a sighting')
+    assert.ok(e({ kind: 'funding', source_url: 'http://a.com', seen_on: today, event_on: today, evidence: 'x' }).source_url, 'https only')
+    assert.ok(e({ kind: 'funding', source_url: 'https://localhost', seen_on: today, event_on: today, evidence: 'x' }).source_url, 'a real host')
+    assert.ok(e({ kind: 'funding', source_url: 'https://a.com', seen_on: today, evidence: 'x' }).event_on, 'funding needs the announcement date')
+    assert.ok(e({ kind: 'launch', source_url: 'https://a.com', seen_on: '2026-12-01', event_on: '2026-12-05', evidence: 'x' }).event_on, 'announced after it was read')
+    assert.ok(e({ kind: 'yc', source_url: 'https://a.com', seen_on: '2026-12-31', evidence: 'x' }).seen_on, 'no future date')
+    assert.ok(e({ kind: 'yc', source_url: 'https://a.com', seen_on: today, evidence: 'x' }).source_url, 'YC: the directory page only')
+    assert.deepEqual(bs.validateSignal({ kind: 'yc', source_url: 'https://www.ycombinator.com/companies/acme', seen_on: today, evidence: 'Listed', detail: { batch: 'w24' } }, today).values.detail, { batch: 'W24' })
+    assert.ok(e({ kind: 'yc', source_url: 'https://www.ycombinator.com/companies/acme', seen_on: today, evidence: '' }).evidence, 'evidence required')
+    assert.ok(e({ kind: 'competitor_of', source_url: 'https://g2.com/x', seen_on: today, evidence: 'x', detail: {} })['detail.competitor_of'])
+    assert.ok(e({ kind: 'ai_saas_fit', source_url: 'https://a.com', seen_on: today, evidence: 'x', detail: { category: 'crypto' } })['detail.category'])
+  })
+
+  await check('brand sightings: recorded from the page, with the creator lead and the evidence type', () => {
+    const v = bs.validateSighting({ brand_name: 'Acme', brand_domain: 'https://www.Acme.io/pricing', creator_lead_id: 'C-0042', content_url: 'https://www.youtube.com/watch?v=abc', seen_on: today, evidence_type: 'yt_paid_label' }, today)
+    assert.deepEqual(v.values, { brand_lead_id: null, brand_name: 'Acme', brand_domain: 'acme.io', creator_lead_id: 'C-0042', content_url: 'https://www.youtube.com/watch?v=abc', platform: 'youtube', seen_on: today, evidence_type: 'yt_paid_label', note: null })
+    const e = (input) => bs.validateSighting({ brand_name: 'Acme', brand_domain: 'acme.io', creator_lead_id: 'C-1', content_url: 'https://youtu.be/x', seen_on: today, evidence_type: 'ad_hashtag', ...input }, today).errors
+    assert.ok(e({ brand_domain: '' }).brand_domain, 'a new brand needs its domain')
+    assert.deepEqual(e({ brand_domain: '', brand_lead_id: 'B-0012' }), {}, 'a known brand by lead id')
+    assert.ok(e({ creator_lead_id: '' }).creator_lead_id, 'the creator lead is required')
+    assert.ok(e({ evidence_type: 'youtube_api_flag' }).evidence_type, 'no API-flag evidence type')
+    assert.ok(e({ content_url: 'youtube.com/watch?v=x' }).content_url, 'https link required')
+    assert.ok(e({ seen_on: '2027-01-01' }).seen_on, 'no future date')
+    assert.ok(!bs.EVIDENCE_TYPES.some((t) => /api/i.test(t)), 'no evidence type comes from API data')
+  })
+
+  await check('brand signals migration: RLS, service_role only, no made-up YC URLs', () => {
+    for (const t of ['brand_sightings', 'brand_signals']) {
+      assert.ok(sql.includes(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`), `${t} RLS`)
+      assert.ok(sql.includes(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.${t} TO service_role;`), `${t} grant`)
+      assert.ok(!new RegExp(`GRANT[^;]*ON[^;]*${t}[^;]*TO (anon|authenticated)`).test(sql), `${t} no anon grant`)
+    }
+    assert.ok(!/\buuid\b/i.test(sql), 'ids are VARCHAR(255), never UUID columns')
+    assert.match(sql, /extra ->> 'yc_url'\) ~ '\^https:\/\/\(www\\\.\)\?ycombinator\\\.com\/companies\//, 'backfill only from a stored YC directory URL')
+    assert.ok(sql.includes("CHECK ((kind = 'sponsors_creators') = (sighting_id IS NOT NULL))"), 'sponsors signal only with a sighting')
+    assert.ok(sql.includes("'sponsor_brands_sighting'"), 'new brands land on the sponsor list')
+    assert.equal(rules.listFromSource('brand', 'sponsor_brands_sighting'), 'sponsor')
+    assert.ok(sql.includes('outreach_key_hashes') && sql.includes("RAISE EXCEPTION 'outreach_dnc'"), 'fingerprints and DNC stop a new brand')
+  })
+}
+
+await brandSignalsChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {

@@ -16,6 +16,7 @@ import { queueSummary } from '@/lib/queue/server'
 import { openShortlistsMissingVetting } from '@/lib/outreach/vetting-server'
 import type { QueueSummary } from '@/lib/queue/rules'
 import { awayBriefing } from '@/lib/away/server'
+import { briefingTopBrands, type BriefingTopBrands } from '@/lib/outreach/brand-signals-server'
 import type { AwayBriefing } from '@/lib/away/rules'
 import { costAlertsSince, costLedgerReady, monthSpend, syncCostAlerts, utcMonth } from '@/lib/costs/ledger-server'
 
@@ -118,6 +119,10 @@ export interface BriefingFacts {
   seo?: SeoBriefingFacts
   // Cuto's briefing handover; absent when it could not be read.
   cuto?: CutoFacts
+  // Top brands to contact (outreach_brand_signals_migration.sql, schema 25):
+  // ready / needs-contacts counts and the best 5. Only for today's briefing;
+  // absent before the migration or on a read error.
+  top_brands?: BriefingTopBrands
 }
 
 export interface CutoFacts {
@@ -365,12 +370,15 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
   const briefingEmailsToday = (runs.data ?? [])
     .filter((r) => r.agent === 'briefing' && (r.started_at as string) >= s && (r.started_at as string) < e)
     .reduce((n, r) => n + (Number((r.counts as Record<string, unknown> | null)?.emails_sent) || 0), 0)
-  const [seo, cuto, queue, away, shortlistVetting] = await Promise.all([
+  const [seo, cuto, queue, away, shortlistVetting, topBrands] = await Promise.all([
     loadSeoFacts(supabase, now), loadCutoFacts(supabase, date),
     // Never breaks the briefing: left out on any error.
     queueSummary(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts queue' }); return undefined }),
     awayBriefing(supabase, now).catch((err) => { captureError(err, { where: 'loadBriefingFacts away' }); return undefined }),
     openShortlistsMissingVetting(supabase).catch((err) => { captureError(err, { where: 'loadBriefingFacts shortlist vetting' }); return undefined }),
+    date === karachiToday(now)
+      ? briefingTopBrands(supabase).catch((err) => { captureError(err, { where: 'loadBriefingFacts top brands' }); return undefined })
+      : Promise.resolve(undefined),
   ])
 
   return {
@@ -424,6 +432,7 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
     ...(retention ? { retention } : {}),
     ...(seo ? { seo } : {}),
     ...(cuto ? { cuto } : {}),
+    ...(topBrands ? { top_brands: topBrands } : {}),
   }
 }
 
