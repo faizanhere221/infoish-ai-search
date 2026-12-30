@@ -63,6 +63,8 @@ Not interested? Reply STOP and we won't email you again.
 
 `{marketplace_fee_line}`: use the "already has a profile" version if the creator is on infoishai.com/creators, otherwise the "not on Infoishai yet" version (see Shared lines).
 
+Emails the sender sends (`creator_first_v1`, `renderCreatorFirst()` in src/lib/outreach/sending.ts): `{personal_line}` is a fixed sentence, `I watched your video "<title>".` (`post` off YouTube and TikTok), from the video a person noted at the Check queue, never written by a model. `{marketplace_fee_line}` is the sender's creator fee line (Shared lines). `{sender_title}` is written mid-sentence ("co-founder").
+
 ## 2. Creator follow-up 1
 
 Same thread. Sent after `followup_after_days`, only if no reply.

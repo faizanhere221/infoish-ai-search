@@ -5376,6 +5376,37 @@ async function sendingChecks() {
     assert.equal(sd.CREATOR_FEE_LINE, "Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee.")
   })
 
+  await check('sending: creator first email (C1) from the video noted at the check, word for word', () => {
+    const mb = { id: 'm1', address: 'farhan@getinfoishai.com', sender_first_name: 'Farhan', sender_title: 'Co-founder', signature: 'Farhan, Co-founder, Infoishai' }
+    assert.equal(sd.creatorFirstLine('Cursor vs Copilot \u2014 a week of tests', 'https://www.youtube.com/watch?v=abc'), 'I watched your video "Cursor vs Copilot, a week of tests".')
+    assert.equal(sd.creatorFirstLine('My AI stack', 'https://www.linkedin.com/posts/x-123'), 'I watched your post "My AI stack".')
+    assert.equal(sd.creatorFirstLine('', 'https://www.youtube.com/watch?v=abc'), null)
+    assert.equal(sd.creatorFirstLine('Title', null), null)
+    assert.equal(sd.creatorFirstLine('Title', 'http://youtube.com/watch?v=a'), null, 'https only')
+    const line = sd.creatorFirstLine('Cursor vs Copilot', 'https://youtu.be/abc')
+    const e = sd.renderCreatorFirst({ channelName: 'Dev With Sam', firstName: 'Sam Lee', niche: 'Developer Tools', line, mailbox: mb })
+    assert.equal(e.template, 'creator_first_v1')
+    assert.equal(e.subject, 'Paid collabs for Dev With Sam (Developer Tools brands)')
+    assert.equal(e.body, [
+      'Hi Sam,',
+      'I watched your video "Cursor vs Copilot".',
+      "I'm Farhan, co-founder of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.",
+      "We're building creator shortlists for tech and AI brands. To include you, please send:\n- Your rates or packages, per platform and format\n- Your top 3 audience countries",
+      sd.CREATOR_FEE_LINE,
+      sd.STOP_LINE,
+      `Best,\nFarhan, Co-founder, Infoishai\n${sd.COMPANY_LINE}`,
+    ].join('\n\n'))
+    assert.deepEqual(sd.emailProblems(e.subject, e.body), [])
+    assert.match(sd.renderCreatorFirst({ channelName: 'x', firstName: 'y', niche: 'z', line, mailbox: { ...mb, sender_title: 'CEO' } }).body, /I'm Farhan, CEO of Infoishai/)
+    const tpl = readFileSync(path.join(REPO_ROOT, 'docs/outreach-templates.md'), 'utf8').replace(/\r\n/g, '\n')
+    for (const part of ['We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.', "We're building creator shortlists for tech and AI brands. To include you, please send:", '- Your rates or packages, per platform and format', '- Your top 3 audience countries', '**Subject:** Paid collabs for {channel_name} ({niche} brands)']) {
+      assert.ok(tpl.includes(part), `template text: ${part}`)
+    }
+    const srv = readFileSync(path.join(REPO_ROOT, 'src/lib/outreach/sending-server.ts'), 'utf8')
+    assert.ok(srv.includes("rpc('outreach_send_creator_queue'") && srv.includes("pickMailbox(live, 'creator'"), 'the planner drafts creator emails on the creator stream')
+    assert.ok(srv.includes("settings.modes.creator === 'approve_each'"), 'creator emails only in approve-each mode')
+  })
+
   await check('step 3 rules: hype words only, opt-outs at once with no reply, 3 to 5 creators, creator asks, privacy at 24 months', async () => {
     const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8').replace(/\r\n/g, '\n')
     const values = await import(tsUrl('src/lib/seo/values.ts'))

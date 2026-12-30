@@ -382,6 +382,56 @@ export function renderBrandFollowUp(i: { company: string; firstName: string; fir
   return { template: 'brand_followup_v1', subject, body }
 }
 
+// ─── Creator first email (C1) ────────────────────────────────────────────────
+
+export type CreatorTemplate = 'creator_first_v1'
+
+/**
+ * The creator first line, from the video or post a person noted at the
+ * Check queue (extra.noted_video_url / noted_video_title), through a fixed
+ * sentence (no model). null = no line, so no send.
+ */
+export function creatorFirstLine(title: string | null | undefined, videoUrl: string | null | undefined): string | null {
+  const t = cleanQuote(String(title ?? ''))
+  const url = String(videoUrl ?? '').trim()
+  if (!t || !/^https:\/\//i.test(url)) {return null}
+  let host = ''
+  try {host = new URL(url).hostname.toLowerCase()} catch {return null}
+  const what = /(^|\.)(youtube\.com|youtu\.be|tiktok\.com)$/.test(host) ? 'video' : 'post'
+  return `I watched your ${what} "${t}".`
+}
+
+/** "Founder" reads "founder" mid-sentence; "CEO" stays "CEO". */
+const midSentence = (title: string) => (/^[A-Z][a-z]/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title)
+
+export interface CreatorFirstInput {
+  channelName: string
+  firstName: string
+  niche: string
+  line: string
+  mailbox: SendingMailbox
+}
+
+/**
+ * Creator first email, word for word from docs/outreach-templates.md
+ * section 1, with CREATOR_FEE_LINE as the fee line (the one version the
+ * sender uses for every creator email).
+ */
+export function renderCreatorFirst(i: CreatorFirstInput): { template: CreatorTemplate; subject: string; body: string } {
+  const sender = (i.mailbox.sender_first_name ?? '').trim()
+  const title = midSentence((i.mailbox.sender_title ?? '').trim())
+  const body = [
+    `Hi ${firstNameOf(i.firstName)},`,
+    i.line,
+    `I'm ${sender}, ${title} of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.`,
+    "We're building creator shortlists for tech and AI brands. To include you, please send:\n- Your rates or packages, per platform and format\n- Your top 3 audience countries",
+    CREATOR_FEE_LINE,
+    STOP_LINE,
+    signatureBlock(i.mailbox),
+  ].join('\n\n')
+  return { template: 'creator_first_v1', subject: `Paid collabs for ${i.channelName.trim()} (${i.niche.trim()} brands)`, body }
+}
+
 /**
  * Checks an email before it is drafted and again when a person edits it on
  * Approvals. Cold first emails and follow-ups only (replies in a thread are
@@ -461,6 +511,10 @@ export const QUEUE_WAIT_LABELS: Record<string, string> = {
   no_line: 'No signal for a first line yet (the homepage fit check adds one)',
   not_fit: 'Not a fit (homepage check)',
   no_first_name: 'The contact has no first name',
+  no_video: 'No video noted at the check (the creator first line needs one)',
+  no_niche: 'The creator has no niche',
+  no_name: 'The creator has no channel name',
+  template_problem: 'The email breaks the writing rules (often the quoted video title): change it on the lead',
   no_mx: 'The email domain has no MX record',
   no_mailbox: 'No sending mailbox with room',
 }

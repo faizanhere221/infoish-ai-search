@@ -594,10 +594,10 @@ function EmailDetails({ payload, pending, onChange }: { payload: Payload; pendin
       {line && (
         <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-2">
           <p className="text-xs text-slate-500">
-            First line from the {String(line.kind ?? '').replace(/_/g, ' ')} signal{line.seen_on ? ` (seen ${line.seen_on})` : ''}:{' '}
+            {line.kind === 'noted_video' ? 'First line from the video noted at the Check queue' : `First line from the ${String(line.kind ?? '').replace(/_/g, ' ')} signal`}{line.seen_on ? ` (seen ${line.seen_on})` : ''}:{' '}
             <ExternalLink href={line.source_url ?? null}>source</ExternalLink>
           </p>
-          {line.evidence && <p className="mt-1 text-xs text-slate-400">Evidence: {line.evidence}</p>}
+          {line.evidence && <p className="mt-1 text-xs text-slate-400">{line.kind === 'noted_video' ? 'Title' : 'Evidence'}: {line.evidence}</p>}
         </div>
       )}
       <label className="block text-xs uppercase tracking-wide text-slate-500">

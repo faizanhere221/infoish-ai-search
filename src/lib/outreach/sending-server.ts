@@ -3,8 +3,8 @@ import { createServerSupabase } from '@/lib/db'
 import { karachiDayStart, karachiToday } from '@/lib/outreach/rules'
 import {
   CLAIM_LIMIT_MAX, FIT_PAGES_PER_DAY, GATE_MANUAL_ITEMS, HOSTINGER_DKIM_SELECTORS, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS,
-  bulkApproveUnlocked, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
-  renderBrandFirst, renderBrandFollowUp, sendCapacity, sendGate, sendWindow,
+  bulkApproveUnlocked, creatorFirstLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
+  renderBrandFirst, renderBrandFollowUp, renderCreatorFirst, sendCapacity, sendGate, sendWindow,
   type DnsCheck, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
 } from '@/lib/outreach/sending'
 
@@ -157,6 +157,10 @@ interface DueFollowUp {
   to_name: string | null; subject: string; country: string | null; window_zone: string; window_start: number; window_end: number
   company: string | null; first_name: string | null
 }
+interface CreatorQueueItem {
+  lead_id: string; name: string | null; niche: string | null; country: string | null; email: string | null; email_norm: string
+  list: string | null; first_name: string | null; noted_video_url: string | null; noted_video_title: string | null
+}
 interface DueNext { brand_lead_id: string; company: string | null; country: string | null; mailbox_id: string; contact: QueueContact | null; line: LineSignal | null; fit: QueueFit | null }
 
 export interface PlanResult {
@@ -179,7 +183,10 @@ const PLAN_QUEUE_MAX = 100
  * a second person at a company after an unanswered follow-up, then new
  * companies by score, as many first emails as today's capacity leaves room
  * for (first-touch items have their own pending cap, outside the 25).
- * Only brands for now: creator first emails wait for step 4 (no line source).
+ * Creators (schema 30): first emails only, to Found creators with a video
+ * noted at the Check queue, oldest first (outreach_send_creator_queue()).
+ * Each stream runs only in approve_each mode, with its own room: today's
+ * capacity for the stream less its first emails already waiting.
  */
 export async function planSends(supabase: Supabase, userId: string, now: Date = new Date()): Promise<PlanResult> {
   const today = karachiToday(now)
@@ -187,28 +194,37 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
   const mailboxes = await loadSendMailboxes(supabase)
   const capacity = sendCapacity(mailboxes, today)
   const base: PlanResult = { ran: false, reason: null, capacity, pending_first: 0, drafted: 0, skipped: 0, capped: 0, waiting: {}, send_ids: [] }
-  if (settings.modes.brand !== 'approve_each') {return { ...base, reason: 'mode_off' }}
+  const brandOn = settings.modes.brand === 'approve_each'
+  const creatorOn = settings.modes.creator === 'approve_each'
+  if (!brandOn && !creatorOn) {return { ...base, reason: 'mode_off' }}
   if (settings.paused) {return { ...base, reason: 'paused' }}
   if (!gateFor(settings, mailboxes).ok) {return { ...base, reason: 'gate' }}
   const live = mailboxes.filter(isSendingMailbox)
   if (live.length === 0) {return { ...base, reason: 'no_mailbox' }}
   const byId = new Map(live.map((m) => [m.id, m]))
 
-  const { count: pendingFirst, error: pErr } = await supabase.from('outreach_sends').select('id', { count: 'exact', head: true })
-    .eq('kind', 'first').eq('status', 'pending_approval')
+  const { data: pendingRows, error: pErr } = await supabase.from('outreach_sends').select('stream')
+    .eq('kind', 'first').eq('status', 'pending_approval').limit(1000)
   if (pErr) {throw pErr}
-  const room = Math.max(0, capacity.total - (pendingFirst ?? 0))
+  const pendingFirst = (pendingRows ?? []).length
+  const pendingBy = (st: SendStream) => (pendingRows ?? []).filter((r) => r.stream === st).length
+  const room = brandOn ? Math.max(0, capacity.brand - pendingBy('brand')) : 0
+  const creatorRoom = creatorOn ? Math.max(0, capacity.creator - pendingBy('creator')) : 0
 
-  // What each mailbox already carries: sent / claimed today and every brand email still to go.
+  // What each mailbox already carries per stream: sent / claimed today and every email still to go.
   const dayStart = karachiDayStart(today).toISOString()
   const [{ data: open, error: oErr }, { data: done, error: dErr }] = await Promise.all([
-    supabase.from('outreach_sends').select('mailbox_id').eq('stream', 'brand').in('status', ['pending_approval', 'approved']),
-    supabase.from('outreach_sends').select('mailbox_id').eq('stream', 'brand').in('status', ['claimed', 'sent', 'unknown']).gte('claimed_at', dayStart),
+    supabase.from('outreach_sends').select('mailbox_id, stream').in('status', ['pending_approval', 'approved']),
+    supabase.from('outreach_sends').select('mailbox_id, stream').in('status', ['claimed', 'sent', 'unknown']).gte('claimed_at', dayStart),
   ])
   if (oErr) {throw oErr}
   if (dErr) {throw dErr}
-  const load = new Map<string, number>()
-  for (const r of [...(open ?? []), ...(done ?? [])]) {load.set(r.mailbox_id as string, (load.get(r.mailbox_id as string) ?? 0) + 1)}
+  const loads: Record<SendStream, Map<string, number>> = { brand: new Map(), creator: new Map() }
+  for (const r of [...(open ?? []), ...(done ?? [])]) {
+    const m = loads[r.stream === 'creator' ? 'creator' : 'brand']
+    m.set(r.mailbox_id as string, (m.get(r.mailbox_id as string) ?? 0) + 1)
+  }
+  const load = loads.brand
 
   const waiting: Record<string, number> = {}
   const wait = (k: string) => { waiting[k] = (waiting[k] ?? 0) + 1 }
@@ -245,9 +261,50 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     }
   }
 
-  const { data: dueData, error: dueErr } = await supabase.rpc('outreach_send_due', { p_limit: 50 })
-  if (dueErr) {throw dueErr}
-  const due = (dueData ?? { follow_ups: [], next_contacts: [] }) as { follow_ups: DueFollowUp[]; next_contacts: DueNext[] }
+  const creatorRow = async (q: CreatorQueueItem): Promise<Record<string, unknown> | null | 'stop'> => {
+    const name = (q.name ?? '').trim()
+    const niche = (q.niche ?? '').trim()
+    const first = (q.first_name ?? '').trim()
+    const text = creatorFirstLine(q.noted_video_title, q.noted_video_url)
+    if (!text) {wait('no_video'); return null}
+    if (!first) {wait('no_first_name'); return null}
+    if (!niche) {wait('no_niche'); return null}
+    if (!name) {wait('no_name'); return null}
+    if (!(await mxOk(q.email_norm))) {return null}
+    const mb = pickMailbox(live, 'creator', today, loads.creator) as SendMailbox | null
+    if (!mb) {wait('no_mailbox'); return 'stop'}
+    const email = renderCreatorFirst({ channelName: name, firstName: first, niche, line: text, mailbox: mb })
+    if (emailProblems(email.subject, email.body).length) {
+      // Give the mailbox slot back: nothing was drafted on it.
+      loads.creator.set(mb.id, Math.max(0, (loads.creator.get(mb.id) ?? 1) - 1))
+      wait('template_problem')
+      return null
+    }
+    const w = sendWindow(q.country)
+    const url = q.noted_video_url as string
+    return {
+      stream: 'creator', creator_lead_id: q.lead_id, mailbox_id: mb.id, kind: 'first',
+      to_email: q.email ?? q.email_norm, to_email_norm: q.email_norm, to_name: first, subject: email.subject, body: email.body,
+      template: email.template, line_kind: 'noted_video', line_source_url: url, line_text: text,
+      country: q.country && /^[A-Z]{2}$/.test(q.country) ? q.country : null, window_zone: w.zone, window_start: w.start, window_end: w.end,
+      approval: {
+        subject: `Email to ${name} (creator, ${q.lead_id})`,
+        note: `Creator first email (${email.template}). First line from the video noted at the Check queue: ${url}. Sent in the ${w.label} window from ${mb.address}.`,
+        payload: {
+          kind: 'first', stream: 'creator', channel: name, niche, to: q.email ?? q.email_norm, to_name: first,
+          mailbox_id: mb.id, mailbox_address: mb.address, email_subject: email.subject, template: email.template, window: w.label,
+          line: { kind: 'noted_video', text, source_url: url, evidence: q.noted_video_title },
+        },
+      },
+    }
+  }
+
+  let due: { follow_ups: DueFollowUp[]; next_contacts: DueNext[] } = { follow_ups: [], next_contacts: [] }
+  if (brandOn) {
+    const { data: dueData, error: dueErr } = await supabase.rpc('outreach_send_due', { p_limit: 50 })
+    if (dueErr) {throw dueErr}
+    due = (dueData ?? due) as typeof due
+  }
 
   // 1. Follow-ups: same mailbox, same thread. Never capped by the first-touch room.
   for (const f of due.follow_ups ?? []) {
@@ -311,7 +368,23 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     }
   }
 
-  if (rows.length === 0) {return { ...base, ran: true, pending_first: pendingFirst ?? 0, waiting }}
+  // 4. Creators (schema 30): first emails, oldest Found creator first.
+  let creatorLeft = creatorRoom
+  if (creatorLeft > 0) {
+    const { data: cData, error: cErr } = await supabase.rpc('outreach_send_creator_queue', { p_limit: Math.min(PLAN_QUEUE_MAX, creatorLeft * 3) })
+    // Before the discovery migration the function is missing: no creator emails.
+    if (cErr && cErr.code !== 'PGRST202' && cErr.code !== '42883') {throw cErr}
+    for (const q of ((cData as { items?: CreatorQueueItem[] } | null)?.items ?? [])) {
+      if (creatorLeft <= 0) {break}
+      const row = await creatorRow(q)
+      if (row === 'stop') {break}
+      if (!row) {continue}
+      rows.push(row)
+      creatorLeft -= 1
+    }
+  }
+
+  if (rows.length === 0) {return { ...base, ran: true, pending_first: pendingFirst, waiting }}
   const { data, error } = await supabase.rpc('outreach_send_draft', { p_rows: rows, p_first_cap: capacity.total, p_user_id: userId })
   if (error) {throw error}
   const out = data as { added: number; skipped: number; capped: number; pending_first: number; send_ids: string[] }
