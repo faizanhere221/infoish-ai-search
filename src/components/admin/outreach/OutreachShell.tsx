@@ -10,6 +10,7 @@ const TABS = [
   { href: '/admin/outreach/creators', label: 'Creators' },
   { href: '/admin/outreach/brands', label: 'Brands' },
   { href: '/admin/outreach/partners', label: 'Partners' },
+  { href: '/admin/outreach/discovery', label: 'Check queue' },
   { href: '/admin/outreach/database/creators', label: 'Creator DB' },
   { href: '/admin/outreach/database/brands', label: 'Client DB' },
   { href: '/admin/outreach/import', label: 'Import' },

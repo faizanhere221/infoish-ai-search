@@ -365,6 +365,8 @@ export const ASSIGN_SETTING_KEYS = {
   creator: 'assign_creator_owner',
   brand: 'assign_brand_owner',
   interested: 'assign_interested_owner',
+  // Big creators Cuto suggests (big_creator), passed in the Check queue (schema 30).
+  big_creator: 'assign_big_creator_owner',
 } as const
 export type AssignRule = keyof typeof ASSIGN_SETTING_KEYS
 export type AssignDefaults = Record<AssignRule, string | null>

@@ -158,3 +158,107 @@ export async function loadRequests(supabase: Supabase, opts: { status?: 'open' |
   if (error) {throw error}
   return (data ?? []) as CreatorRequestRow[]
 }
+
+// ─── The Check queue ─────────────────────────────────────────────────────────
+
+export const CANDIDATE_COLUMNS =
+  'id, kind, status, skip_reason, why_fits, source_url, channel_url, platform, name, niche, brief_id, request_id, email, email_found_on, email_found_url, ' +
+  'flags, big_creator, creator_lead_id, claimed_by, claim_expires_at, checked_by, checked_at, check_result, fail_reason, fail_note, company, domain, signal, ' +
+  'signal_id, brand_lead_id, agent_key_id, submitted_on, created_at'
+
+export interface CandidateRow {
+  id: string
+  kind: DiscoveryKind
+  status: string
+  skip_reason: string | null
+  why_fits: string
+  source_url: string
+  channel_url: string | null
+  platform: string | null
+  name: string | null
+  niche: string | null
+  brief_id: string | null
+  request_id: string | null
+  email: string | null
+  email_found_on: string | null
+  email_found_url: string | null
+  flags: string | null
+  big_creator: boolean
+  creator_lead_id: string | null
+  claimed_by: string | null
+  claim_expires_at: string | null
+  checked_by: string | null
+  checked_at: string | null
+  check_result: Record<string, unknown> | null
+  fail_reason: string | null
+  fail_note: string | null
+  company: string | null
+  domain: string | null
+  signal: Record<string, unknown> | null
+  signal_id: string | null
+  brand_lead_id: string | null
+  agent_key_id: string | null
+  submitted_on: string
+  created_at: string
+}
+
+export const QUEUE_VIEWS = ['pending', 'passed', 'failed', 'skipped', 'brands'] as const
+export type QueueView = (typeof QUEUE_VIEWS)[number]
+
+export async function loadQueue(supabase: Supabase, view: QueueView, limit: number, offset: number): Promise<{ items: CandidateRow[]; total: number }> {
+  let q = supabase.from('discovery_candidates').select(CANDIDATE_COLUMNS, { count: 'exact' })
+  if (view === 'brands') {q = q.eq('kind', 'brand').order('created_at', { ascending: false })}
+  else {
+    const status = view === 'pending' ? 'pending_check' : view
+    q = q.eq('kind', 'creator').eq('status', status).order(view === 'pending' ? 'created_at' : 'updated_at', { ascending: view === 'pending' })
+  }
+  // The pending queue is small (50 a day at most): read it whole and put request rows first.
+  const { data, error, count } = view === 'pending' ? await q.limit(500) : await q.range(offset, offset + limit - 1)
+  if (error) {throw error}
+  let items = (data ?? []) as unknown as CandidateRow[]
+  if (view === 'pending') {
+    items = [...items].sort((a, b) => Number(Boolean(b.request_id)) - Number(Boolean(a.request_id)) || a.created_at.localeCompare(b.created_at))
+      .slice(offset, offset + limit)
+  }
+  return { items, total: count ?? items.length }
+}
+
+export async function pendingCheckCount(supabase: Supabase): Promise<number> {
+  const { count, error } = await supabase.from('discovery_candidates').select('id', { count: 'exact', head: true }).eq('kind', 'creator').eq('status', 'pending_check')
+  if (error) {throw error}
+  return count ?? 0
+}
+
+/** What each queue row was suggested for: the request (with its brand) or the brief's brand. */
+export async function queueContext(supabase: Supabase, items: CandidateRow[]) {
+  const requestIds = [...new Set(items.map((i) => i.request_id).filter((x): x is string => Boolean(x)))]
+  const briefIds = [...new Set(items.map((i) => i.brief_id).filter((x): x is string => Boolean(x)))]
+  const requests = new Map<string, CreatorRequestRow>()
+  const briefBrand = new Map<string, string>()
+  if (requestIds.length) {
+    const { data, error } = await supabase.from('creator_requests').select(REQUEST_COLUMNS).in('id', requestIds)
+    if (error) {throw error}
+    for (const r of (data ?? []) as CreatorRequestRow[]) {requests.set(r.id, r)}
+  }
+  if (briefIds.length) {
+    const { data, error } = await supabase.from('brand_briefs').select('id, lead_id').in('id', briefIds)
+    if (error) {throw error}
+    for (const b of data ?? []) {briefBrand.set(b.id as string, b.lead_id as string)}
+  }
+  const brandIds = [...new Set([...[...requests.values()].map((r) => r.brand_lead_id), ...briefBrand.values()])]
+  const companies = new Map<string, string | null>()
+  if (brandIds.length) {
+    const { data, error } = await supabase.from('outreach_brands').select('lead_id, company').in('lead_id', brandIds)
+    if (error) {throw error}
+    for (const b of data ?? []) {companies.set(b.lead_id as string, (b.company as string | null) ?? null)}
+  }
+  return items.map((i) => {
+    const r = i.request_id ? requests.get(i.request_id) : undefined
+    const brandId = r?.brand_lead_id ?? (i.brief_id ? briefBrand.get(i.brief_id) : undefined) ?? null
+    return {
+      ...i,
+      for_brand: brandId ? { lead_id: brandId, company: companies.get(brandId) ?? null } : null,
+      request: r ? { id: r.id, needed: r.needed, found: r.found, niches: r.niches, countries: r.countries, platforms: r.platforms, status: r.status } : null,
+    }
+  })
+}

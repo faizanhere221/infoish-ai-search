@@ -50,6 +50,7 @@ const RULES: { rule: AssignRule; label: string; help: string }[] = [
   { rule: 'creator', label: 'New creator imports go to', help: 'Off: they stay unassigned for members to claim. Change any row in the import preview.' },
   { rule: 'brand', label: 'New brand imports go to', help: 'CSV and Apollo imports. Off: they stay unassigned for members to claim.' },
   { rule: 'interested', label: 'Interested leads go to', help: 'Creators marked Replied, brands marked Replied or Call booked.' },
+  { rule: 'big_creator', label: 'Big creators from Cuto go to', help: 'Creator candidates Cuto marks big. When one passes the Check queue the lead goes to this person, not the checker. Off: a big creator waits in the queue until it is set.' },
 ]
 
 // Who-changes-what on this page:

@@ -28,6 +28,7 @@ const patchSchema = z.object({
   assign_creator_owner: ownerId,
   assign_brand_owner: ownerId,
   assign_interested_owner: ownerId,
+  assign_big_creator_owner: ownerId,
   // Leads one member claims per Karachi day (outreach_claim_migration.sql).
   claim_daily_cap: z.number().int().min(1).max(CLAIM_DAILY_CAP_MAX).optional(),
   // Managed deal fee minimum per currency outside USD (super admins). A
