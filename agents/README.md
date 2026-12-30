@@ -159,3 +159,25 @@ npm run posting:check                   # pure tests (no network)
 - Each draft passes the code checks (banned words from the playbook, no dashes, pricing, links, hashtags, emoji, length), then a Haiku fact check (claims no fact supports). One rewrite with every problem; still refused = no draft and one `question` in Approvals for that slot. The API runs the code checks again and adds the "approved to name" check (name lists stay on the server); approving re-checks both.
 - Queue: at 6 pending post drafts the API answers `queue_full` and the run stops (`skipped: queue_full`). Post drafts never count toward the shared 25.
 - Cost: Sonnet 5.5 drafts, Haiku 5.5 checks. Every call reserves in the cost ledger's `posting` lane ($2 a month) first; a refusal stops the run (`counts.deferred`), the rest waits for the next run. The system prompt (prompt, voice, playbook, admin map, about 16,000 tokens) is cached within a run. A weekly run of 6 drafts costs roughly $0.15 to $0.30, a redo day about $0.05 to $0.10, so a month stays well under $2.
+
+## The sender (PC, not Railway)
+
+Sends outreach email in approve-each mode through each mailbox's Hostinger SMTP (port 587, STARTTLS). It runs on Faizan's Windows PC from Task Scheduler every 10 minutes (`sender/run-sender.cmd`), because Railway Hobby blocks SMTP. The setup, step by step: docs/sending-domains.md.
+
+Files: `sender/run.ts`, `sender/rules.ts` (pure), `sender/check.ts`, `sender/config.yaml`, `sender/prompt.md` (the fit check's category prompt). nodemailer is pinned at 10.6.11.
+
+One pass:
+
+1. Reports what a crashed pass left in `sender/.journal.json` (SMTP accepted = sent; no SMTP answer = "not sure it went", never resent).
+2. `POST /sending/plan`: the app drafts the next emails into Approvals (fixed templates, the first line from a stored signal; no model).
+3. `POST /sending/claim`: the approved emails due now (every rule is checked there: mode, pause, bounce gate, DNC, fingerprints, window, one company contact at a time, caps, spacing, away mode). Each is sent, copied to the mailbox's Sent folder (IMAP APPEND, so Agent 5 threads the reply) and reported (`POST /sending/sends/<id>/result`): sent / retry (4xx, nothing went) / failed / rejected (5xx at RCPT TO: a bounce, the email goes on the DNC list) / unknown.
+4. The homepage fit check (with `FIT_AGENT_KEY`, when the switch on the Sending page is on): `GET /sending/fit/next`, robots.txt obeyed, one page every 5 seconds, 4 a pass, 40 a day (the app counts). Haiku picks the category; the product line is the page's own meta description, og:description, h1 or title. `POST /sending/fit/results`. Model calls reserve in the `discovery` lane.
+
+```bash
+npm run sender:dry     # status and the fit list only: sends nothing, writes nothing
+npm run sender         # one pass
+npm run sender:fit     # the fit check only
+npm run sender:check   # pure tests (no network)
+```
+
+Env vars (`agents/.env.local` on the PC): `INFOISHAI_API_URL`, `SENDER_AGENT_KEY`, one `SMTP_PASSWORD_<ADDRESS>` (or `IMAP_PASSWORD_<ADDRESS>`) per sending mailbox; for the fit check `FIT_AGENT_KEY` and `ANTHROPIC_API_KEY`.

@@ -2,6 +2,8 @@
 
 Approved templates for Agent 5. First emails and follow-ups from this file go out without review, inside mailbox limits. Everything else goes to the Approvals page.
 
+**Sending (schema 29, `src/lib/outreach/sending.ts`).** Emails the app sends through the PC runner (agents/sender) run in approve-each mode: every first email and follow-up waits on Approvals as an `outreach_email` item, and a person approves or edits it. For brands the first line is not written by a model: it comes from one stored brand signal through a fixed sentence (`firstLine()`), with the signal's source on the card; no signal, no email. Templates 4a, 4b, 4c and 5 are rendered word for word by `renderBrandFirst()` / `renderBrandFollowUp()`, then the STOP line, the mailbox signature and the company line (Infoishai Ltd and the registered office). Follow-up 1 leaves `{fresh_line}` out (no new stored fact for it). Creator first emails come with step 4 and use the creator fee line below.
+
 ## How to use this file
 
 - `{placeholders}` are filled by the agent from the CRM. Never leave one empty: if a value is missing, skip the lead and add a question item.
@@ -29,6 +31,10 @@ Already has a profile on infoishai.com/creators:
 > You already have a free profile on Infoishai, so brands find and contact you there directly. On paid deals we bring you, a 10% fee comes out of your rate.
 
 The marketplace is free for creators. The 10% fee applies only to managed deals Infoishai brings, and comes out of the creator's rate.
+
+Creator fee line for emails the sender sends (step 4, approved 2026-12, `CREATOR_FEE_LINE` in `src/lib/outreach/sending.ts`):
+
+> Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee.
 
 ---
 
