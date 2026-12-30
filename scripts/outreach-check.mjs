@@ -822,8 +822,8 @@ async function contactsListsChecks() {
     assert.equal(rules.listFromSource('creator', 'creators.csv'), 'creators_new')
     assert.equal(rules.listFromSource('creator', 'creators_new_x.csv'), 'creators_new')
     assert.equal(rules.listFromSource('creator', 'manual'), 'manual')
-    assert.deepEqual([...rules.listsFor('brand')], ['yc', 'sponsor', 'apollo', 'manual'])
-    assert.deepEqual([...rules.listsFor('creator')], ['creators_new', 'creators_review', 'manual'])
+    assert.deepEqual([...rules.listsFor('brand')], ['yc', 'sponsor', 'apollo', 'cuto', 'manual'])
+    assert.deepEqual([...rules.listsFor('creator')], ['creators_new', 'creators_review', 'creators_cuto', 'manual'])
   })
 
   await check('contacts: old contact_name splits into first / last name like the migration', () => {
@@ -5400,7 +5400,7 @@ async function sendingChecks() {
     for (const on of sd.CREATOR_EMAIL_SOURCES) {
       assert.equal(sd.creatorEmailProblem('kim@gmail.com', { email_found_on: on, email_found_url: 'https://linktr.ee/kim' }), null, on)
     }
-    assert.deepEqual([...sd.CREATOR_EMAIL_SOURCES], ['about_page', 'website', 'link_page'])
+    assert.deepEqual([...sd.CREATOR_EMAIL_SOURCES], ['own_website', 'link_page', 'own_site_business_line', 'about_page', 'website'])
     assert.ok(sql.includes("IF p_send.stream = 'brand' AND outreach_personal_email_domain(v_dom) THEN RETURN 'personal_email'; END IF;"), 'SQL: brand only')
     assert.ok(sql.includes("coalesce(v_lead.extra ->> 'email_found_on', '') IN ('about_page', 'website', 'link_page')"), 'SQL: creator sources mirror')
     assert.ok(sql.includes("RETURN 'personal_email_no_source'"))
@@ -5475,9 +5475,226 @@ async function sendingChecks() {
 
 }
 
+async function discoveryChecks() {
+  const dv = await import(tsUrl('src/lib/outreach/discovery.ts'))
+  const rules = await import(tsUrl('src/lib/outreach/rules.ts'))
+  const sd = await import(tsUrl('src/lib/outreach/sending.ts'))
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8').replace(/\r\n/g, '\n')
+  const sql = read('supabase/outreach_discovery_migration.sql')
+  const NICHES = ['AI & Machine Learning', 'Developer Tools', 'SaaS & Software']
+  const TODAY = '2026-12-30'
+  const fn = (name, next) => sql.slice(sql.indexOf(`FUNCTION ${name}(`), next ? sql.indexOf(`FUNCTION ${next}(`) : undefined)
+
+  await check('discovery migration (schema 30): RLS, service_role only, needs 29, lists', () => {
+    assert.match(sql, /SELECT 30 \$fn\$/)
+    assert.match(sql, /outreach_schema_version\(\) < 29/)
+    for (const t of ['discovery_candidates', 'creator_requests']) {
+      assert.ok(sql.includes(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`), `${t} RLS`)
+      assert.ok(sql.includes(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.${t} TO service_role;`), `${t} grant`)
+    }
+    assert.ok(!/GRANT[^;]*\b(anon|authenticated)\b/.test(sql), 'never granted to anon / authenticated')
+    assert.ok(!/\bUUID\b/.test(sql), 'ids are VARCHAR(255)')
+    assert.ok(sql.includes("CHECK (list IN ('creators_new', 'creators_review', 'creators_cuto', 'manual'))"))
+    assert.ok(sql.includes("CHECK (list IN ('yc', 'sponsor', 'apollo', 'cuto', 'manual'))"))
+    assert.deepEqual([...rules.BRAND_LISTS], ['yc', 'sponsor', 'apollo', 'cuto', 'manual'])
+    assert.deepEqual([...rules.CREATOR_LISTS], ['creators_new', 'creators_review', 'creators_cuto', 'manual'])
+    assert.equal(rules.listFromSource('brand', dv.DISCOVERY_SOURCE), 'cuto')
+    assert.equal(rules.listFromSource('creator', dv.DISCOVERY_SOURCE), 'creators_cuto')
+    assert.equal(rules.listFromSource('creator', 'creators_new_x.csv'), 'creators_new', 'finder files unchanged')
+    assert.ok(sql.includes("WHEN p_lead_type = 'brand' AND s LIKE 'cuto_discovery%' THEN 'cuto'"))
+    assert.ok(sql.includes("WHEN p_lead_type = 'creator' AND s LIKE 'cuto_discovery%' THEN 'creators_cuto'"))
+    assert.ok(sql.indexOf("s LIKE 'cuto_discovery%' THEN 'creators_cuto'") < sql.indexOf("s LIKE 'creators%' THEN 'creators_new'"), 'cuto before the creators prefix')
+  })
+
+  await check('discovery migration: replaced functions are copies of their latest versions', () => {
+    const s29 = read('supabase/outreach_sending_migration.sql')
+    const body = (src, name) => src.slice(src.indexOf(`CREATE OR REPLACE FUNCTION ${name}(`)).split('\n$fn$;')[0]
+    assert.equal(body(sql, 'outreach_send_queue').replace("'sponsor', 'cuto', 'manual'", "'sponsor', 'manual'"), body(s29, 'outreach_send_queue'), 'send queue: only the cuto list added')
+    const blk = (src) => src.slice(src.indexOf('CREATE OR REPLACE FUNCTION outreach_send_blocker(')).split('\n$$;')[0]
+    const b30 = blk(sql)
+    assert.ok(b30.includes("IN ('about_page', 'website', 'link_page', 'own_website', 'own_site_business_line')"), 'blocker takes every creator source')
+    assert.deepEqual([...sd.CREATOR_EMAIL_SOURCES].sort(), ['about_page', 'link_page', 'own_site_business_line', 'own_website', 'website'])
+    assert.ok(b30.includes("IF p_send.stream = 'brand' AND outreach_personal_email_domain(v_dom) THEN RETURN 'personal_email'; END IF;"))
+    const lists = read('supabase/outreach_contacts_lists_migration.sql')
+    const setList = (src) => src.slice(src.indexOf('CREATE OR REPLACE FUNCTION outreach_set_list(')).split('\n$$;')[0]
+    assert.equal(setList(sql).replace("'creators_review', 'creators_cuto', 'manual'", "'creators_review', 'manual'").replace("'apollo', 'cuto', 'manual'", "'apollo', 'manual'"), setList(lists))
+  })
+
+  await check('discovery: platform hosts (Cuto never opens them) and channel URLs', () => {
+    for (const u of ['https://www.youtube.com/@a', 'https://youtu.be/x', 'https://m.youtube.com/watch?v=1', 'https://instagram.com/a', 'https://www.tiktok.com/@a',
+      'https://x.com/a', 'https://twitter.com/a', 'https://t.co/a', 'https://www.linkedin.com/in/a', 'https://lnkd.in/a']) {
+      assert.equal(dv.isPlatformHost(u), true, u)
+    }
+    for (const u of ['https://linktr.ee/a', 'https://kim.tv/about', 'https://news.ycombinator.com/item?id=1', 'https://xbox.com', 'https://notx.com']) {
+      assert.equal(dv.isPlatformHost(u), false, u)
+    }
+    const hosts = /outreach_norm_domain\(p_url\), ''\) ~\s*'([^']+)'/.exec(sql)?.[1]
+    assert.equal(hosts, '(^|\\.)(youtube\\.com|youtu\\.be|instagram\\.com|instagr\\.am|tiktok\\.com|x\\.com|twitter\\.com|t\\.co|linkedin\\.com|lnkd\\.in)$', 'SQL mirrors isPlatformHost()')
+    assert.equal(dv.channelPlatform('https://www.youtube.com/@fireship'), 'youtube')
+    assert.equal(dv.channelPlatform('https://youtube.com/channel/UC123abc'), 'youtube')
+    assert.equal(dv.channelPlatform('https://youtube.com/watch?v=abc'), null, 'a video is not a channel')
+    assert.equal(dv.channelPlatform('https://youtu.be/abc'), null)
+    assert.equal(dv.channelPlatform('https://www.tiktok.com/@kim'), 'tiktok')
+    assert.equal(dv.channelPlatform('https://www.tiktok.com/@kim/video/1'), null)
+    assert.equal(dv.channelPlatform('https://instagram.com/kim.codes'), 'instagram')
+    assert.equal(dv.channelPlatform('https://instagram.com/p/xyz'), null)
+    assert.equal(dv.channelPlatform('https://x.com/kim'), 'twitter')
+    assert.equal(dv.channelPlatform('https://x.com/search'), null)
+    assert.equal(dv.channelPlatform('https://www.linkedin.com/in/kim'), 'linkedin')
+    assert.equal(dv.channelPlatform('https://www.linkedin.com/company/acme'), null)
+    assert.equal(dv.channelPlatform('http://youtube.com/@kim'), null, 'https only')
+  })
+
+  await check('discovery: creator candidates (email only with its source page, never a phone, flags, big creator)', () => {
+    const base = { channel_url: 'https://www.youtube.com/@kimcodes', niche: 'Developer Tools', why_fits: 'Weekly AI coding tool reviews, US audience.', source_url: 'https://kim.dev/about' }
+    const ok = dv.validateCreatorCandidate(base, NICHES)
+    assert.ok(ok.values, JSON.stringify(ok.errors))
+    assert.equal(ok.values.platform, 'youtube')
+    assert.equal(ok.values.big_creator, false)
+    assert.equal(ok.values.email, null)
+    assert.ok(dv.validateCreatorCandidate({ ...base, source_url: 'https://www.youtube.com/@kimcodes/about' }, NICHES).errors.source_url, 'source on YouTube refused')
+    assert.ok(dv.validateCreatorCandidate({ ...base, source_url: 'https://x.com/kim/status/1' }, NICHES).errors.source_url, 'source on X refused')
+    assert.ok(dv.validateCreatorCandidate({ ...base, channel_url: 'https://youtube.com/watch?v=1' }, NICHES).errors.channel_url)
+    assert.ok(dv.validateCreatorCandidate({ ...base, niche: 'Cooking' }, NICHES).errors.niche)
+    assert.ok(dv.validateCreatorCandidate({ ...base, email: 'kim@gmail.com' }, NICHES).errors.email_found_on, 'email needs where it was found')
+    assert.ok(dv.validateCreatorCandidate({ ...base, email: 'kim@gmail.com', email_found_on: 'own_website' }, NICHES).errors.email_found_url)
+    assert.ok(dv.validateCreatorCandidate({ ...base, email: 'kim@gmail.com', email_found_on: 'link_page', email_found_url: 'https://www.instagram.com/kim' }, NICHES).errors.email_found_url, 'never a platform page')
+    assert.ok(dv.validateCreatorCandidate({ ...base, email: 'kim@gmail.com', email_found_on: 'youtube_about', email_found_url: 'https://kim.dev' }, NICHES).errors.email_found_on)
+    const em = dv.validateCreatorCandidate({ ...base, email: 'kim@gmail.com', email_found_on: 'own_site_business_line', email_found_url: 'https://kim.dev/contact' }, NICHES)
+    assert.ok(em.values, JSON.stringify(em.errors))
+    assert.equal(em.values.email_found_on, 'own_site_business_line')
+    assert.ok(dv.validateCreatorCandidate({ ...base, phone: '+1 555 123 4567' }, NICHES).errors.phone)
+    assert.ok(dv.validateCreatorCandidate({ ...base, why_fits: 'Call +44 20 7946 0958 for rates' }, NICHES).errors.why_fits, 'no phone in text')
+    assert.ok(dv.validateCreatorCandidate({ ...base, why_fits: 'Write to kim@kim.dev' }, NICHES).errors.why_fits, 'no email in text')
+    assert.ok(dv.validateCreatorCandidate({ ...base, why_fits: 'Posted a review on 2026-12-12, 120000 subscribers' }, NICHES).values, 'a date is not a phone')
+    const fl = dv.validateCreatorCandidate({ ...base, flags: ['comments look repetitive', 'no face'], big_creator: true }, NICHES)
+    assert.equal(fl.values.flags, 'comments look repetitive; no face')
+    assert.equal(fl.values.big_creator, true)
+    assert.ok(dv.validateCreatorCandidate({ ...base, flags: 'x'.repeat(301) }, NICHES).errors.flags)
+    assert.ok(dv.validateCreatorCandidate({ ...base, big_creator: 'yes' }, NICHES).errors.big_creator)
+  })
+
+  await check('discovery: brand candidates (no email, signal kinds, fit only from the own site, YC from the directory)', () => {
+    const base = { company: 'Acme AI', domain: 'https://www.acme.ai/pricing', why_fits: 'AI coding assistant, launched in November.', source_url: 'https://techcrunch.com/acme' }
+    const ok = dv.validateBrandCandidate(base, TODAY)
+    assert.ok(ok.values, JSON.stringify(ok.errors))
+    assert.equal(ok.values.domain, 'acme.ai')
+    assert.equal(ok.values.signal, null)
+    assert.ok(dv.validateBrandCandidate({ ...base, email: 'ceo@acme.ai' }, TODAY).errors.email, 'no emails on brand candidates')
+    assert.ok(dv.validateBrandCandidate({ ...base, domain: 'linkedin.com' }, TODAY).errors.domain)
+    assert.ok(dv.validateBrandCandidate({ ...base, source_url: 'https://www.linkedin.com/company/acme' }, TODAY).errors.source_url)
+    const fund = dv.validateBrandCandidate({ ...base, signal: { kind: 'funding', source_url: 'https://techcrunch.com/acme', seen_on: TODAY, event_on: '2026-12-01', evidence: 'Acme raised a $4M seed', detail: { round: 'seed' } } }, TODAY)
+    assert.ok(fund.values?.signal, JSON.stringify(fund.errors))
+    assert.equal(fund.values.signal.kind, 'funding')
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'sponsors_creators', source_url: 'https://acme.ai', seen_on: TODAY, evidence: 'x' } }, TODAY).errors['signal.kind'])
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'competitor_of', source_url: 'https://acme.ai', seen_on: TODAY, evidence: 'x' } }, TODAY).errors['signal.kind'])
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'ai_saas_fit', source_url: 'https://techcrunch.com/acme', seen_on: TODAY, evidence: 'AI coding assistant', detail: { category: 'ai' } } }, TODAY).errors['signal.source_url'], 'fit from the own site only')
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'ai_saas_fit', source_url: 'https://app.acme.ai/', seen_on: TODAY, evidence: 'AI coding assistant', detail: { category: 'ai' } } }, TODAY).values?.signal)
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'yc', source_url: 'https://techcrunch.com/acme', seen_on: TODAY, evidence: 'YC W25' } }, TODAY).errors['signal.source_url'])
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'funding', source_url: 'https://x.com/acme/status/1', seen_on: TODAY, event_on: TODAY, evidence: 'raised' } }, TODAY).errors['signal.source_url'], 'never a platform page')
+    assert.ok(dv.validateBrandCandidate({ ...base, signal: { kind: 'funding', source_url: 'https://techcrunch.com/acme', seen_on: TODAY, evidence: 'raised' } }, TODAY).errors['signal.event_on'], 'funding needs its date')
+  })
+
+  await check('discovery: the platform check (pass needs a real presenter, real views, the niche, a recent upload, a noted video)', () => {
+    const base = { presenter_real: true, fake_engagement: false, niche_fit: true, last_upload_on: '2026-12-20', noted_video_url: 'https://www.youtube.com/watch?v=abc123', noted_video_title: 'I tried 5 AI coding tools', first_name: 'Kim' }
+    const ok = dv.validatePass(base, 'youtube', TODAY)
+    assert.ok(ok.values, JSON.stringify(ok.errors))
+    assert.ok(dv.validatePass({ ...base, presenter_real: false }, 'youtube', TODAY).errors.presenter_real)
+    assert.ok(dv.validatePass({ ...base, fake_engagement: true }, 'youtube', TODAY).errors.fake_engagement)
+    assert.ok(dv.validatePass({ ...base, niche_fit: false }, 'youtube', TODAY).errors.niche_fit)
+    assert.ok(dv.validatePass({ ...base, last_upload_on: '2026-11-30' }, 'youtube', TODAY).errors.last_upload_on, '30 days = inactive')
+    assert.ok(dv.validatePass({ ...base, last_upload_on: '2026-12-01' }, 'youtube', TODAY).values, '29 days is fine')
+    assert.ok(dv.validatePass({ ...base, noted_video_url: 'https://www.tiktok.com/@kim/video/1' }, 'youtube', TODAY).errors.noted_video_url, 'on the creator platform')
+    assert.ok(dv.validatePass({ ...base, noted_video_url: 'https://www.youtube.com/@kim' }, 'youtube', TODAY).errors.noted_video_url, 'a video, not the channel')
+    assert.ok(dv.validatePass({ ...base, noted_video_title: '' }, 'youtube', TODAY).errors.noted_video_title)
+    assert.ok(dv.validatePass({ ...base, email: 'kim@gmail.com' }, 'youtube', TODAY).errors.email_found_on)
+    assert.ok(dv.validatePass({ ...base, email: 'kim@gmail.com', email_found_on: 'about_page', email_found_url: 'https://kim.dev/about' }, 'youtube', TODAY).values)
+    const sg = dv.validatePass({ ...base, sightings: [{ brand_name: 'Acme', brand_domain: 'acme.ai', content_url: 'https://www.youtube.com/watch?v=abc123', evidence_type: 'yt_paid_label' }] }, 'youtube', TODAY)
+    assert.equal(sg.values.sightings[0].platform, 'youtube')
+    assert.equal(sg.values.sightings[0].seen_on, TODAY)
+    assert.ok(dv.validatePass({ ...base, sightings: [{ brand_name: 'Acme', brand_domain: 'acme', content_url: 'https://www.youtube.com/watch?v=1', evidence_type: 'nope' }] }, 'youtube', TODAY).errors['sightings.0.evidence_type'])
+    assert.ok(dv.validateFail({ reason: 'other' }).errors.note, 'other needs a note')
+    assert.equal(dv.validateFail({ reason: 'fake_engagement' }).values.reason, 'fake_engagement')
+    assert.ok(dv.validateFail({ reason: 'bad' }).errors.reason)
+  })
+
+  await check('discovery: owner of a passed lead, the backup gate, outcomes for Cuto', () => {
+    assert.deepEqual(dv.passOwner(false, 'u1', 'faizan'), { owner: 'u1', error: null }, 'the checker owns it')
+    assert.deepEqual(dv.passOwner(true, 'u1', 'faizan'), { owner: 'faizan', error: null }, 'a big creator goes to Faizan')
+    assert.ok(dv.passOwner(true, 'u1', null).error, 'refused until the big creator owner is set')
+    assert.equal(dv.BACKUP_THRESHOLD, 20)
+    assert.equal(dv.backupNeeded(19), true)
+    assert.equal(dv.backupNeeded(20), false)
+    assert.deepEqual(dv.DISCOVERY_CAP_PER_DAY, { creator: 50, brand: 50 })
+    const o = (c, lead) => dv.candidateOutcome({ kind: 'creator', skip_reason: null, fail_reason: null, ...c }, lead)
+    assert.deepEqual(o({ status: 'skipped', skip_reason: 'in_crm' }, null), { outcome: 'skipped', reason: 'in_crm' })
+    assert.equal(o({ status: 'pending_check' }, null).outcome, 'pending')
+    assert.deepEqual(o({ status: 'failed', fail_reason: 'fake_engagement' }, null), { outcome: 'failed', reason: 'fake_engagement' })
+    assert.equal(o({ status: 'passed' }, { status: 'found', deleted_at: null }).outcome, 'passed')
+    assert.equal(o({ status: 'passed' }, { status: 'contacted', deleted_at: null }).outcome, 'contacted')
+    assert.equal(o({ status: 'passed' }, { status: 'replied', deleted_at: null }).outcome, 'replied')
+    assert.equal(o({ status: 'passed' }, { status: 'not_interested', deleted_at: null }).outcome, 'not_a_fit')
+    assert.equal(o({ status: 'passed' }, { status: 'found', deleted_at: '2026-12-01' }).outcome, 'removed')
+    const b = (status, lead) => dv.candidateOutcome({ kind: 'brand', status, skip_reason: null, fail_reason: null }, lead)
+    assert.equal(b('added', { status: 'found', deleted_at: null, fit_outcome: 'not_fit' }).outcome, 'not_a_fit')
+    assert.equal(b('added', { status: 'found', deleted_at: null }).outcome, 'added')
+    assert.equal(b('signal_added', { status: 'call_booked', deleted_at: null }).outcome, 'replied')
+    const t = dv.feedbackTotals([
+      { kind: 'creator', niche: 'Developer Tools', outcome: 'passed', reason: null },
+      { kind: 'creator', niche: 'Developer Tools', outcome: 'failed', reason: 'fake_engagement' },
+      { kind: 'creator', niche: 'Developer Tools', outcome: 'pending', reason: null },
+      { kind: 'creator', niche: 'Developer Tools', outcome: 'skipped', reason: 'in_crm' },
+      { kind: 'brand', niche: null, outcome: 'added', reason: null },
+    ])
+    assert.equal(t.by_kind.creator.passed, 1)
+    assert.equal(t.reasons.creator['failed:fake_engagement'], 1)
+    assert.equal(t.reasons.creator['skipped:in_crm'], 1)
+    assert.deepEqual(t.niches, [{ niche: 'Developer Tools', checked: 2, passed: 1, pass_pct: 50 }], 'skipped and pending are not checked')
+    assert.equal(t.by_kind.brand.added, 1)
+  })
+
+  await check('discovery: creator requests (from a brief, niches or markets, 1 to 50)', () => {
+    assert.ok(dv.validateRequest({ niches: ['Developer Tools'], countries: ['us'], needed: 5 }, NICHES).values?.countries.includes('US'))
+    assert.ok(dv.validateRequest({ needed: 5 }, NICHES).errors.niches, 'a niche or a market')
+    assert.ok(dv.validateRequest({ niches: ['Cooking'], needed: 5 }, NICHES).errors.niches)
+    assert.ok(dv.validateRequest({ niches: ['Developer Tools'], needed: 0 }, NICHES).errors.needed)
+    assert.ok(dv.validateRequest({ niches: ['Developer Tools'], platforms: ['facebook'], needed: 2 }, NICHES).errors.platforms)
+    const r = dv.requestFromBrief({ platforms: ['youtube', 'twitter'], niches: ['Developer Tools'], countries: ['US', 'GB'], creators_wanted: 8 }, 3)
+    assert.equal(r.needed, 3, 'only the missing creators')
+    assert.deepEqual(r.countries, ['US', 'GB'])
+    assert.equal(dv.requestFromBrief({ platforms: null, niches: null, countries: null, creators_wanted: null }).needed, 5)
+  })
+
+  await check('discovery SQL: every import check at submit, caps per key, claims, the email cleared on fail, 12-month retention', () => {
+    const submit = fn('outreach_discovery_submit', 'outreach_discovery_claim')
+    for (const r of dv.SKIP_REASONS) {assert.ok(submit.includes(`'${r}'`), `skip reason ${r} in SQL`)}
+    for (const k of ["k.key_type = 'profile_url'", "d.key_type = 'profile_url'", "h.key_type = 'profile_url'", 'outreach_creator_blocked(NULL, v_url)',
+      "k.key_type = 'email'", "h.key_type = 'email'", "d.key_type = 'domain' AND d.key_value = v_edom", "h.key_type = 'domain'", "interval '12 months'",
+      "hashtext('discovery_cap:creator:'", "hashtext('discovery_cap:brand:'", "hashtext('brand_domain:' || v_dom)", "status <> 'skipped'",
+      "'outreach_discovery_cap'", "'cuto_discovery'", "'cuto', p_user_id"]) {
+      assert.ok(submit.includes(k), k)
+    }
+    assert.ok(submit.indexOf("hashtext('discovery_url:'") < submit.indexOf("hashtext('discovery_cap:creator:'"), 'lock order: url then cap')
+    assert.ok(submit.includes("CASE WHEN v_skip IS NULL THEN v_email END"), 'a skipped row keeps no email')
+    const pass = fn('outreach_discovery_pass', 'outreach_discovery_fail')
+    assert.ok(pass.includes("'outreach_discovery_not_claimed'"))
+    assert.ok(pass.includes("'cuto_discovery'"))
+    assert.ok(pass.includes('outreach_brand_sighting_add(NULL'))
+    assert.ok(pass.includes("'email_found_on', CASE WHEN v_email IS NOT NULL"))
+    assert.ok(pass.includes("status = CASE WHEN found + 1 >= needed THEN 'filled'"))
+    const fail = fn('outreach_discovery_fail', 'outreach_discovery_retention')
+    assert.ok(fail.includes('email = NULL, email_norm = NULL'), 'the email goes on fail')
+    assert.ok(fn('outreach_discovery_retention', 'outreach_send_blocker').includes("interval '12 months'"))
+    assert.ok(sql.includes('creator_lead_id   VARCHAR(255) REFERENCES outreach_creators(lead_id) ON DELETE CASCADE'), 'erase and hard deletes take the candidate')
+    for (const s of dv.CANDIDATE_EMAIL_SOURCES) {assert.ok(sql.includes(`'${s}'`), s)}
+    for (const r of dv.FAIL_REASONS) {assert.ok(sql.includes(`'${r}'`), r)}
+  })
+}
+
 await brandSignalsChecks()
 await shortlistChecks()
 await sendingChecks()
+await discoveryChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {

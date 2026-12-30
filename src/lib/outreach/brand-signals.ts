@@ -56,7 +56,7 @@ export const EVIDENCE_LABELS: Record<EvidenceType, string> = {
 export const SIGHTING_PLATFORMS = ['youtube', 'instagram', 'tiktok', 'twitter', 'linkedin', 'other'] as const
 export type SightingPlatform = (typeof SIGHTING_PLATFORMS)[number]
 
-export const SIGNAL_LISTS = ['apollo', 'yc', 'sponsor', 'manual'] as const
+export const SIGNAL_LISTS = ['apollo', 'yc', 'sponsor', 'cuto', 'manual'] as const
 export const TOP_DEFAULT = 30
 export const TOP_MAX = 100
 export const TOP_VIEWS = ['ready', 'needs_contacts', 'all'] as const

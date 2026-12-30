@@ -86,6 +86,14 @@ export interface OutreachFeatures {
   // outreach_sending_migration.sql (version 29): email sending in
   // approve-each mode (outreach_sends, the claim, fit checks).
   sending: boolean
+  // outreach_discovery_migration.sql (version 30): Cuto's discovery
+  // candidates, the Check queue, creator requests, the creator first email.
+  discovery: boolean
+}
+
+export const NEEDS_DISCOVERY_MIGRATION = {
+  error: 'Run supabase/outreach_discovery_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_SENDING_MIGRATION = {
@@ -146,7 +154,7 @@ export const NEEDS_YOUTUBE_REFRESH_MIGRATION = {
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23, creatorBlock: v >= 24, brandSignals: v >= 25, sightingCap: v >= 26, briefs: v >= 27, budgetBasis: v >= 28, sending: v >= 29,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23, creatorBlock: v >= 24, brandSignals: v >= 25, sightingCap: v >= 26, briefs: v >= 27, budgetBasis: v >= 28, sending: v >= 29, discovery: v >= 30,
   }
 }
 

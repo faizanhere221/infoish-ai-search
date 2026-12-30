@@ -1038,11 +1038,13 @@ export function parseMailboxFullDetail(detail: string | null | undefined): { sen
 // ─── Lists ───────────────────────────────────────────────────────────────────
 // Which list a lead came from. Mirrors outreach_list_from_source().
 
-export const BRAND_LISTS = ['yc', 'sponsor', 'apollo', 'manual'] as const
-export const CREATOR_LISTS = ['creators_new', 'creators_review', 'manual'] as const
+// cuto / creators_cuto: leads from Cuto's discovery suggestions (schema 30,
+// source cuto_discovery).
+export const BRAND_LISTS = ['yc', 'sponsor', 'apollo', 'cuto', 'manual'] as const
+export const CREATOR_LISTS = ['creators_new', 'creators_review', 'creators_cuto', 'manual'] as const
 export const LIST_LABELS: Record<string, string> = {
-  yc: 'YC', sponsor: 'Sponsor', apollo: 'Apollo', manual: 'Manual',
-  creators_new: 'Creators (new)', creators_review: 'Creators (review)',
+  yc: 'YC', sponsor: 'Sponsor', apollo: 'Apollo', cuto: 'Cuto', manual: 'Manual',
+  creators_new: 'Creators (new)', creators_review: 'Creators (review)', creators_cuto: 'Creators (Cuto)',
 }
 
 export function listsFor(leadType: LeadType): readonly string[] {
@@ -1055,9 +1057,11 @@ export function listFromSource(leadType: LeadType, source: unknown): string {
     if (s.startsWith('yc_brands')) {return 'yc'}
     if (s.startsWith('sponsor_brands')) {return 'sponsor'}
     if (s.startsWith('apollo')) {return 'apollo'}
+    if (s.startsWith('cuto_discovery')) {return 'cuto'}
     return 'manual'
   }
   if (s.startsWith('creators_review')) {return 'creators_review'}
+  if (s.startsWith('cuto_discovery')) {return 'creators_cuto'}
   if (s.startsWith('creators')) {return 'creators_new'}
   return 'manual'
 }

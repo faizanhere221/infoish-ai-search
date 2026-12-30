@@ -420,14 +420,18 @@ export function pauseLabel(reason: string | null | undefined): string {
 /**
  * The personal-domain block (gmail and the like) is for brand contacts only.
  * A creator's email on a personal domain is fine when it was found on the
- * creator's own public About page, website or link page, and the lead
- * records where: extra.email_found_on (one of these) and
- * extra.email_found_url (the https page). Never from YouTube API data.
+ * creator's own public website, About page, link page or a business line on
+ * their own site, and the lead records where: extra.email_found_on (one of
+ * these) and extra.email_found_url (the https page). Never from YouTube API
+ * data. own_website / link_page / own_site_business_line are the values
+ * Cuto's discovery playbook uses (schema 30); about_page / website the step 3
+ * ones. Mirrored by outreach_send_blocker() and outreach_send_creator_queue().
  */
-export const CREATOR_EMAIL_SOURCES = ['about_page', 'website', 'link_page'] as const
+export const CREATOR_EMAIL_SOURCES = ['own_website', 'link_page', 'own_site_business_line', 'about_page', 'website'] as const
 export type CreatorEmailSource = (typeof CREATOR_EMAIL_SOURCES)[number]
 export const CREATOR_EMAIL_SOURCE_LABELS: Record<CreatorEmailSource, string> = {
-  about_page: 'About page', website: 'Own website', link_page: 'Link page',
+  own_website: 'Own website', link_page: 'Link page', own_site_business_line: 'Business line on own site',
+  about_page: 'About page', website: 'Own website',
 }
 
 /** Why a brand contact's email can't get an outreach email, or null. */
