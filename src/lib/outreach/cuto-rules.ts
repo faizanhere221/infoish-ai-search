@@ -5,7 +5,7 @@
 // [/report|/status] and /api/admin/outreach/briefing/handover. The contract
 // Cuto follows is docs/cuto-schema.md: change both together.
 
-export const CUTO_SCHEMA_VERSION = '1.4'
+export const CUTO_SCHEMA_VERSION = '1.5'
 export const CUTO_TIMEZONE = 'Asia/Karachi'
 /** Display contract: the top 5 decisions in detail, every other decision as a count by type. */
 export const CUTO_TOP_N = 5
@@ -463,7 +463,7 @@ function shiftDay(day: string, n: number): string {
 
 /** How the API behaves, sent with every briefing so Cuto never guesses. The full contract: docs/cuto-schema.md. */
 export const CUTO_DOCS = {
-  contract: 'docs/cuto-schema.md (schema 1.4)',
+  contract: 'docs/cuto-schema.md (schema 1.5)',
   auth: 'Authorization: Bearer iak_... (the cuto agent key). Checked on every request: the key, the account (role agent, active) and the scope.',
   scopes: {
     'cuto:fetch': 'GET /api/admin/outreach/briefing/cuto',
@@ -496,7 +496,56 @@ export const CUTO_DOCS = {
   top_brands: 'top_brands (schema 1.3, information only, not in the report): brands still at Found with sourced signals and a work-email contact ready, best 5 with the reason, plus counts (ready, needs contacts). Show one line of counts and the 5 with their links. Never invent or add a reason; never name a brand to another brand or creator.',
   sightings: 'POST /api/admin/outreach/sightings { sightings: [{ brand_lead_id? | brand_name + brand_domain, creator_lead_id, content_url, seen_on, evidence_type, note? }] } (1..50): only sightings you checked on the public page itself (YouTube "Includes paid promotion" label, #ad / #sponsored, "sponsored by", sponsor link, creator code, "Paid partnership" label). Never from YouTube API fields. A new domain becomes a Found brand on the sponsor list. One result per row.',
   shortlists: 'shortlists (schema 1.4, information only, not in the report): pending shortlists built from a brand brief, oldest first (5 at most), each with approval_id, shortlist_version, the brief, rows and totals. For each one not reviewed at this version (reviewed_version differs), POST /api/admin/outreach/briefing/cuto/shortlist-review { idempotency_key, run_id (this fetch), approval_id, shortlist_version, review_note, cover_email? }. The note says what to check (fit to the brief, budget, gaps); the cover email is a draft for Faizan to send with the shortlist. You never change creators, rates, fees or totals: say it in the note. No dashes, email addresses, phone numbers or links other than https://infoishai.com; never "escrow" or "no platform fees". A changed shortlist answers 409 cuto_shortlist_changed: fetch again.',
+  sender: 'sender (schema 1.5, information only, not in the report): the email sender in approve-each mode. Modes, pause, the gate, today\'s capacity, emails waiting on Approvals and approved to send, sent / failed / not-sure-it-went today, the bounce gate over the last 50 sends, each sending mailbox by id and label with its sends today, and the PC runner\'s last run. alerts lists what needs Faizan (paused, emails not sure they went, the runner not seen for an hour while approved emails wait). Watch and report it; you never send email, claim a send or change a setting. null before the sending migration.',
   posts: 'posts (schema 1.2, information only, not in the report): Agent 1 LinkedIn post drafts. Show to_post (approved, not posted yet, suggested for today or overdue) with the link, and the counts. Post drafts waiting in Approvals are ordinary decisions (type post_draft). null until the posting migration has run.',
   privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null. Mailboxes appear by id and label, never by address.',
   times: `Every timestamp is ISO 8601 UTC; period from / to are ISO dates; briefing_date and the window are ${CUTO_TIMEZONE} (UTC+5, no DST). Money is in major units (550.00 USD).`,
 } as const
+
+// ─── Sender (schema 1.5, information only) ───────────────────────────────────
+
+export interface CutoSenderInput {
+  modes: Record<string, string>
+  paused: { at: string; reason: string } | null
+  gate: { ok: boolean; items: { key: string; ok: boolean }[] }
+  capacity: { brand: number; creator: number; total: number }
+  counts: { pending_approval: number; approved: number; claimed: number; unknown: number; sent_today: number; failed_today: number; cancelled_today: number }
+  bounces: { sends: number; bounces: number; complaints: number; tripped: boolean }
+  mailboxes: { id: string; address: string; sending: boolean; paused: boolean; pause_reason: string | null; cap_brands_today: number; cap_creators_today: number; sent_today: number }[]
+  runner: { last_run_at: string | null; last_status: string | null }
+}
+
+export const CUTO_RUNNER_QUIET_MINUTES = 60
+
+/** The packet's sender section: mailboxes by id and label (the part before the @), never an address. */
+export function cutoSenderSection(s: CutoSenderInput, base: string, now: Date) {
+  const runnerAge = s.runner.last_run_at ? Math.round((now.getTime() - Date.parse(s.runner.last_run_at)) / 60_000) : null
+  const runnerQuiet = s.counts.approved > 0 && (runnerAge === null || runnerAge > CUTO_RUNNER_QUIET_MINUTES)
+  const alerts: string[] = []
+  if (s.paused) {alerts.push(`Sending is paused (${s.paused.reason.replace(/_/g, ' ')}): a super admin resumes it on the Sending page.`)}
+  if (s.counts.unknown > 0) {alerts.push(`${s.counts.unknown} email${s.counts.unknown === 1 ? '' : 's'} not sure it went: check the mailbox Sent folder and resolve on the Sending page.`)}
+  if (runnerQuiet) {
+    const waiting = `${s.counts.approved} approved email${s.counts.approved === 1 ? '' : 's'} wait`
+    alerts.push(runnerAge === null ? `The PC runner has never run and ${waiting}: set up Task Scheduler (docs/sending-domains.md).` : `The PC runner last ran ${runnerAge} minutes ago and ${waiting}: check the PC is on.`)
+  }
+  if (s.bounces.tripped) {alerts.push(`The bounce gate tripped: ${s.bounces.bounces} bounces and ${s.bounces.complaints} complaints in the last ${s.bounces.sends} sends.`)}
+  for (const m of s.mailboxes) {if (m.paused) {alerts.push(`The ${m.address.split('@')[0]} mailbox is paused (${(m.pause_reason ?? 'manual').replace(/_/g, ' ')}).`)}}
+  return {
+    modes: s.modes,
+    paused: Boolean(s.paused),
+    pause_reason: s.paused?.reason ?? null,
+    gate_ok: s.gate.ok,
+    gate_missing: s.gate.items.filter((i) => !i.ok).map((i) => i.key),
+    capacity: { brand: s.capacity.brand, creator: s.capacity.creator },
+    queued: { pending_approval: s.counts.pending_approval, approved: s.counts.approved, sending_now: s.counts.claimed },
+    today: { sent: s.counts.sent_today, failed: s.counts.failed_today, not_sure: s.counts.unknown, cancelled: s.counts.cancelled_today },
+    bounces: s.bounces,
+    mailboxes: s.mailboxes.map((m) => ({
+      mailbox: m.id, mailbox_label: `${m.address.split('@')[0].slice(0, 40)} mailbox`, sending: m.sending, paused: m.paused,
+      pause_reason: m.pause_reason, sent_today: m.sent_today, cap_today: { brand: m.cap_brands_today, creator: m.cap_creators_today },
+    })),
+    runner: { last_run_at: s.runner.last_run_at, last_status: s.runner.last_status, quiet: runnerQuiet },
+    alerts,
+    admin_link: `${base}/admin/outreach/sending`,
+  }
+}

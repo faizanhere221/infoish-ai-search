@@ -3673,14 +3673,36 @@ async function cutoChecks() {
   }
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
 
-  await check('cuto 1.4: schema version, display contract and the named scopes', () => {
-    assert.equal(c.CUTO_SCHEMA_VERSION, '1.4')
+  await check('cuto 1.5: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.5')
     assert.equal(c.CUTO_TOP_N, 5)
     assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
     assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'cuto:shortlist', 'runs:write'])
     assert.ok(c.CUTO_DOCS.shortlists.includes('never change creators, rates, fees or totals'))
     assert.ok(c.CUTO_DOCS.failed_fetch.includes('do not send a report'))
     assert.ok(c.CUTO_DOCS.delivery.includes('not opened or read'))
+  })
+
+  await check('cuto 1.5 sender section: counts, mailboxes by label never by address, alerts', () => {
+    const now = new Date('2027-01-04T10:00:00Z')
+    const input = {
+      modes: { brand: 'approve_each', creator: 'off' }, paused: null, gate: { ok: true, items: [{ key: 'privacy_approved', ok: true }] },
+      capacity: { brand: 5, creator: 3, total: 8 },
+      counts: { pending_approval: 4, approved: 2, claimed: 0, unknown: 1, sent_today: 3, failed_today: 0, cancelled_today: 1 },
+      bounces: { sends: 20, bounces: 0, complaints: 0, tripped: false },
+      mailboxes: [{ id: 'mb1', address: 'faizan@trysend.co', sending: true, paused: false, pause_reason: null, cap_brands_today: 5, cap_creators_today: 3, sent_today: 3 }],
+      runner: { last_run_at: '2027-01-04T08:30:00Z', last_status: 'ok' },
+    }
+    const s = c.cutoSenderSection(input, 'https://infoishai.com', now)
+    assert.ok(!JSON.stringify(s).includes('@'), 'no address anywhere')
+    assert.equal(s.mailboxes[0].mailbox_label, 'faizan mailbox')
+    assert.deepEqual(s.queued, { pending_approval: 4, approved: 2, sending_now: 0 })
+    assert.equal(s.runner.quiet, true, '90 minutes with approved emails waiting')
+    assert.equal(s.alerts.length, 2, 'not sure + runner quiet')
+    const calm = c.cutoSenderSection({ ...input, counts: { ...input.counts, unknown: 0, approved: 0 } }, 'https://infoishai.com', now)
+    assert.deepEqual(calm.alerts, [])
+    assert.equal(c.cutoSenderSection({ ...input, paused: { at: 'x', reason: 'bounce_gate' } }, '', now).alerts[0].includes('bounce gate'), true)
+    assert.ok(c.CUTO_DOCS.sender.includes('never send email'))
   })
 
   await check('cuto comparison: a faithful briefing passes all five checks', () => {

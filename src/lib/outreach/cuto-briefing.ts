@@ -3,7 +3,7 @@ import { createServerSupabase } from '@/lib/db'
 import { loadBriefingFacts, type BriefingFacts } from '@/lib/outreach/briefing'
 import {
   CUTO_DEADLINE_PKT, CUTO_DEALS_MAX, CUTO_DOCS, CUTO_SCHEMA_VERSION, CUTO_TIMEZONE, CUTO_TOP_N, CUTO_WINDOW,
-  cutoDelivery, cutoRunRows, estMinutes, freshnessSources, isQuietDay, money, orderDeals, packetFreshness, plannedRuns, priorityScore,
+  cutoDelivery, cutoRunRows, cutoSenderSection, estMinutes, freshnessSources, isQuietDay, money, orderDeals, packetFreshness, plannedRuns, priorityScore,
   safeName, scrubPersonal, uniqueBy, type CutoDelivery, type CutoDigest,
 } from '@/lib/outreach/cuto-rules'
 import { addDays } from '@/lib/outreach/rules'
@@ -13,6 +13,7 @@ import { postingSchemaVersion, readPostingSettings } from '@/lib/posts/server'
 import { captureError } from '@/lib/error-tracking'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { shortlistVersion, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
+import { sendingStatus } from '@/lib/outreach/sending-server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -121,6 +122,18 @@ async function loadShortlists(supabase: Supabase, base: string) {
     }
   } catch (err) {
     captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_shortlists' })
+    return null
+  }
+}
+
+// Schema 1.5, information only: the email sender's state for Cuto to watch.
+// null before schema 29 or when it fails to load (never fails the packet).
+async function loadSender(supabase: Supabase, base: string, now: Date) {
+  try {
+    if (!(await outreachFeatures(supabase)).sending) {return null}
+    return cutoSenderSection(await sendingStatus(supabase, now), base, now)
+  } catch (err) {
+    captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_sender' })
     return null
   }
 }
@@ -386,12 +399,13 @@ function numbers(today: BriefingFacts, yesterday: BriefingFacts, pending: number
 }
 
 export async function buildCutoBriefing(supabase: Supabase, date: string, base: string, now = new Date()) {
-  const [facts, yesterday, decisions, posts, shortlists] = await Promise.all([
+  const [facts, yesterday, decisions, posts, shortlists, sender] = await Promise.all([
     loadBriefingFacts(supabase, date),
     loadBriefingFacts(supabase, addDays(date, -1)),
     loadDecisions(supabase, now, base),
     loadPosts(supabase, date, base),
     loadShortlists(supabase, base),
+    loadSender(supabase, base, now),
   ])
   const problems = await loadProblems(supabase, facts, now, base)
   const dealValues = await brandValues(supabase, facts.deals.map((d) => d.lead_id))
@@ -515,6 +529,8 @@ export async function buildCutoBriefing(supabase: Supabase, date: string, base: 
       : null,
     // Schema 1.4, information only: never in the digest or the report comparison.
     shortlists,
+    // Schema 1.5, information only: never in the digest or the report comparison.
+    sender,
     docs: CUTO_DOCS,
   }
 

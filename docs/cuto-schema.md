@@ -1,4 +1,6 @@
-# Cuto daily briefing: API contract, schema 1.4
+# Cuto daily briefing: API contract, schema 1.5
+
+Schema 1.5 (additive): the packet adds `sender`, the email sender's state (approve-each mode, the PC runner). Cuto watches it and tells Faizan what needs him; it never sends email, claims a send or changes a setting. Information only: `sender` is not in the digest and the report does not cover it. A 1.4 report works unchanged.
 
 Schema 1.4 (additive): the packet adds `shortlists`, pending shortlists built from a brand brief, and Cuto may send a review note and a cover-email draft for each (`cuto:shortlist`). Information only: `shortlists` is not in the digest and the report does not cover it. A 1.3 report works unchanged.
 
@@ -102,6 +104,33 @@ For each item whose `reviewed_version` differs from `shortlist_version`:
 ```
 
 Answer 201 `{ message, review }`; the same key and body again: 200 `idempotent_replay`. Refused: 400 `cuto_review_rules` with `problems` (no em or en dashes, email addresses, phone numbers, links other than https://infoishai.com, "escrow" or "no platform fees"); 404 `cuto_unknown_shortlist` / `cuto_unknown_run`; 409 `cuto_shortlist_changed` (fetch again: the rows changed), `cuto_shortlist_reviewed` (this version has a review), `cuto_shortlist_closed` (decided), `cuto_idempotency_conflict`. The body has no other field: you never change creators, rates, fees or totals. If you think a creator should go, say so in the note. Nothing is sent to the brand: Faizan approves and sends.
+
+## The sender (`sender`, schema 1.5)
+
+Read-only, no new scope. `null` before the sending migration (schema 29) or when it fails to load.
+
+```json
+"sender": {
+  "modes": { "brand": "approve_each", "creator": "off" },
+  "paused": false, "pause_reason": null,
+  "gate_ok": true, "gate_missing": [],
+  "capacity": { "brand": 5, "creator": 3 },
+  "queued": { "pending_approval": 4, "approved": 2, "sending_now": 0 },
+  "today": { "sent": 3, "failed": 0, "not_sure": 1, "cancelled": 1 },
+  "bounces": { "sends": 20, "bounces": 0, "complaints": 0, "tripped": false },
+  "mailboxes": [{ "mailbox": "mb1", "mailbox_label": "faizan mailbox", "sending": true, "paused": false, "pause_reason": null, "sent_today": 3, "cap_today": { "brand": 5, "creator": 3 } }],
+  "runner": { "last_run_at": "2027-01-04T08:30:00Z", "last_status": "ok", "quiet": true },
+  "alerts": ["1 email not sure it went: check the mailbox Sent folder and resolve on the Sending page."],
+  "admin_link": "https://infoishai.com/admin/outreach/sending"
+}
+```
+
+- `queued.pending_approval`: emails waiting on Approvals (type `outreach_email`, counted with the other decisions too). `approved`: approved, waiting for their send window and the claim.
+- `today.not_sure`: the runner could not tell whether an email went. A person checks the Sent folder; it is never resent.
+- `bounces`: the last 50 sends (since the last resume). Sending pauses at 3+ bounces and over 5%, or any spam complaint.
+- `runner.quiet`: approved emails wait and the PC runner has not run for 60 minutes (the PC is off, or Task Scheduler stopped).
+- `alerts`: plain lines for Faizan. Show them when there are any; say nothing about the sender on a day with none.
+- Mailboxes by id and label (the part before the @), never an address.
 
 ## Freshness
 
