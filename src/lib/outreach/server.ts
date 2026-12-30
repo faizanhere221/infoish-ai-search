@@ -180,6 +180,7 @@ const RPC_ERRORS: Record<string, [number, string]> = {
   outreach_signal_from_sighting: [409, 'This signal comes from a sighting. Remove the sighting instead.'],
   outreach_sighting_no_creator: [404, 'Creator lead not found (or deleted). Add the creator first.'],
   outreach_sighting_no_domain: [400, "Add the brand's website domain (example.com)."],
+  outreach_sighting_brand_cap: [429, 'Daily limit reached: this key has added 20 new brands through sightings today (Karachi day). Sightings of brands already in the CRM still go in; new brands wait until tomorrow.'],
   outreach_block_note_required: [400, 'Add a note for the reason "Other".'],
   outreach_vetting_bad_date: [400, 'The date of the numbers is in the future. Use today or an earlier day.'],
   outreach_dnc: [409, 'This lead is on the do-not-contact list.'],

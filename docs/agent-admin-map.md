@@ -124,11 +124,11 @@ Migration `supabase/outreach_brand_signals_migration.sql`; pure rules `src/lib/o
 
 | Who | Method and path | What |
 |---|---|---|
-| staff (members: own leads) | GET `/leads/brands/B-0123/signals` | `{signals, sightings (with creator_name), score, reasons}` |
+| staff (members: own leads) | GET `/leads/brands/B-0123/signals` | `{signals, sightings (with creator_name), score, reasons, added_by_cuto}` |
 | admins | POST `/leads/brands/B-0123/signals` | One signal `{kind, source_url, seen_on, event_on?, evidence, detail?}`; same kind + source again = 200 "Already recorded" |
 | admins | DELETE `/leads/brands/B-0123/signals/<id>` | Remove (soft); a sponsors signal goes with its sighting (409 `outreach_signal_from_sighting`) |
 | admins | POST `/signals` | `{signals: [{lead_id? \| domain?, ...signal}]}` (1..200), brands not in the CRM skipped; one result per row |
-| admins, Cuto (`sightings:write`) | POST `/sightings` | `{sightings: [...]}` (1..50), see docs/cuto-schema.md; a new domain = a Found brand on the sponsor list (source `sponsor_brands_sighting`, unassigned); DNC, fingerprints and deleted brands skip the row |
+| admins, Cuto (`sightings:write`) | POST `/sightings` | `{sightings: [...]}` (1..50), see docs/cuto-schema.md; a new domain = a Found brand on the sponsor list (source `sponsor_brands_sighting`, unassigned; Cuto's: `sponsor_brands_sighting_cuto`, "Added by Cuto"); DNC, fingerprints and deleted brands skip the row. Cuto: at most 20 new brands per key per Karachi day (schema 26, row code `outreach_sighting_brand_cap`); before schema 26 only brands already in the CRM |
 | admins | DELETE `/sightings/<id>` | Remove (soft), with its signal |
 | staff (members: own brands) | GET `/brands/top?view=ready\|needs_contacts\|all&limit=30&list=` | `{ready_total, needs_contacts_total, items: [{lead_id, company, domain, list, country, owner_name, score, latest_on, work_contacts, personal_contacts, reasons, reason}]}`: brands at Found with a score above 0. Ready = a Found contact with a work email not on the do-not-contact list; personal email domains (gmail, googlemail, yahoo.*, hotmail.*, outlook.*, live.*, msn, icloud, me, aol, proton.me / protonmail, qq, 163) never count |
 

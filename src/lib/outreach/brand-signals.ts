@@ -63,6 +63,14 @@ export const TOP_VIEWS = ['ready', 'needs_contacts', 'all'] as const
 export type TopView = (typeof TOP_VIEWS)[number]
 export const EVIDENCE_MAX = 500
 export const SIGHTINGS_PER_REQUEST = 50
+// New brands one agent key (Cuto) may add through sightings per Karachi day
+// (outreach_brand_sighting_add(p_max_new_brands), schema 26). People: no cap.
+export const SIGHTING_NEW_BRANDS_PER_DAY = 20
+// Source of a brand Cuto's sighting added (still the sponsor list).
+export const BRAND_SOURCE_CUTO = 'sponsor_brands_sighting_cuto'
+export function addedByCuto(source: unknown): boolean {
+  return typeof source === 'string' && source.trim().toLowerCase() === BRAND_SOURCE_CUTO
+}
 export const SIGNALS_PER_REQUEST = 200
 
 // ─── Dates ───────────────────────────────────────────────────────────────────
@@ -206,7 +214,7 @@ export function validateSignal(input: unknown, today: string): { values: SignalV
       errors.source_url = 'Use the company page in the Y Combinator directory (ycombinator.com/companies/...).'
     }
     const batch = text(d.batch).toUpperCase()
-    if (batch && !/^[WSFX]\d{2}$/.test(batch)) {errors['detail.batch'] = 'Batch like W24 or S23.'}
+    if (batch && !/^[WSFXP]\d{2}$/.test(batch)) {errors['detail.batch'] = 'Batch like W24 or S23.'}
     else if (batch) {detail.batch = batch}
   }
 
@@ -330,3 +338,28 @@ function reasonText(kind: SignalKind, s: SignalRow, count: number): string {
 export function reasonLine(reasons: SignalReason[]): string {
   return reasons.filter((r) => r.points > 0).map((r) => r.text).join('; ') || 'No current signal'
 }
+
+// ─── YC directory backfill (scripts/yc-backfill.mjs) ─────────────────────────
+
+/** The YC directory slug from a CRM company name: "(YC W26)" dropped, lower case, runs of other characters as one dash. */
+export function ycSlug(company: string | null | undefined): string | null {
+  const s = String(company ?? '').replace(/\(\s*YC[^)]*\)/gi, '').trim().toLowerCase()
+    .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return s || null
+}
+
+const SHARED_SITE_HOSTS = ['vercel.app', 'netlify.app', 'github.io', 'herokuapp.com', 'notion.site', 'webflow.io', 'framer.website', 'framer.ai', 'carrd.co', 'super.site', 'wixsite.com', 'pages.dev', 'onrender.com', 'fly.dev', 'replit.app']
+
+/** The same site: equal hosts, or one a subdomain of the other (app.acme.com and acme.com). */
+export function domainsMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = normDomain(a)
+  const y = normDomain(b)
+  if (!x || !y || !x.includes('.') || !y.includes('.')) {return false}
+  if (x === y) {return true}
+  // On a shared host (acme.vercel.app) only the exact host is the same site.
+  if (SHARED_SITE_HOSTS.some((h) => x === h || y === h || x.endsWith(`.${h}`) || y.endsWith(`.${h}`))) {return false}
+  return x.endsWith(`.${y}`) || y.endsWith(`.${x}`)
+}
+
+export const YC_COMPANY_URL = 'https://www.ycombinator.com/companies/'

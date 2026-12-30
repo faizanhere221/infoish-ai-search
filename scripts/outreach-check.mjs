@@ -4876,6 +4876,20 @@ async function brandSignalsChecks() {
     assert.match(sql, /SELECT 25 \$fn\$/, 'schema version 25')
   })
 
+  await check('brand signals: YC slug from the company name, website match for the backfill', () => {
+    assert.equal(bs.ycSlug('Abundant'), 'abundant')
+    assert.equal(bs.ycSlug('Acme AI (YC W26)'), 'acme-ai', 'drops the (YC ...) part')
+    assert.equal(bs.ycSlug('Café Labs, Inc.'), 'cafe-labs-inc')
+    assert.equal(bs.ycSlug('  '), null)
+    assert.ok(bs.domainsMatch('https://www.abundant.ai/', 'abundant.ai'))
+    assert.ok(bs.domainsMatch('https://app.acme.com', 'acme.com'), 'subdomain of ours')
+    assert.ok(!bs.domainsMatch('https://acme.io', 'acme.com'))
+    assert.ok(!bs.domainsMatch('https://other.vercel.app', 'acme.vercel.app'), 'shared host: exact only')
+    assert.ok(!bs.domainsMatch('https://notacme.com', 'acme.com'), 'suffix without a dot is not a subdomain')
+    assert.ok(!bs.domainsMatch(null, 'acme.com'))
+    assert.deepEqual(bs.validateSignal({ kind: 'yc', source_url: 'https://www.ycombinator.com/companies/acme', seen_on: today, evidence: 'Listed', detail: { batch: 'p25' } }, today).errors ?? {}, {}, 'Spring batch P25 accepted')
+  })
+
   await check('brand signals: score counts each kind once, best row, removed rows never', () => {
     const r = bs.brandScore([
       sig('sponsors_creators', '2026-12-01', { id: 'a', sighting_id: 's1' }),
@@ -4946,6 +4960,25 @@ async function brandSignalsChecks() {
     assert.ok(e({ content_url: 'youtube.com/watch?v=x' }).content_url, 'https link required')
     assert.ok(e({ seen_on: '2027-01-01' }).seen_on, 'no future date')
     assert.ok(!bs.EVIDENCE_TYPES.some((t) => /api/i.test(t)), 'no evidence type comes from API data')
+  })
+
+  await check('sighting cap (schema 26): 20 new brands per key per Karachi day, Cuto brands on the sponsor list', async () => {
+    const cap = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_sighting_cap_migration.sql'), 'utf8')
+    assert.match(cap, /SELECT 26 \$fn\$/, 'schema version 26')
+    assert.match(cap, /outreach_schema_version\(\) < 25/, 'needs 25 first')
+    assert.match(cap, /DROP FUNCTION IF EXISTS outreach_brand_sighting_add\(VARCHAR, TEXT, TEXT, VARCHAR, TEXT, VARCHAR, DATE, VARCHAR, TEXT, VARCHAR, VARCHAR\);/, 'old signature dropped')
+    assert.match(cap, /pg_advisory_xact_lock\(hashtext\('sighting_cap:' \|\| p_agent_key_id\)\)/, 'one lock per key')
+    assert.match(cap, /RAISE EXCEPTION 'outreach_sighting_brand_cap'/)
+    assert.match(cap, /AT TIME ZONE 'Asia\/Karachi'/, 'Karachi day')
+    assert.ok(cap.includes(`'${bs.BRAND_SOURCE_CUTO}'`), 'Cuto source mirrored')
+    assert.equal(rules.listFromSource('brand', bs.BRAND_SOURCE_CUTO), 'sponsor', 'a Cuto brand stays on the sponsor list')
+    assert.equal(bs.SIGHTING_NEW_BRANDS_PER_DAY, 20)
+    assert.ok(bs.addedByCuto('sponsor_brands_sighting_cuto') && !bs.addedByCuto('sponsor_brands_sighting') && !bs.addedByCuto(null))
+    const server = readFileSync(path.join(REPO_ROOT, 'src/lib/outreach/server.ts'), 'utf8')
+    assert.match(server, /outreach_sighting_brand_cap: \[429, 'Daily limit reached: this key has added 20 new brands/, 'error text names the same cap')
+    const helper = readFileSync(path.join(REPO_ROOT, 'src/lib/outreach/brand-signals-server.ts'), 'utf8')
+    assert.match(helper, /caller\.isAgent && !caller\.agentKeyId/, 'an agent call without a key never runs uncapped')
+    assert.match(helper, /caller\.isAgent && !capped && !v\.brand_lead_id/, 'before 26 an agent adds no new brands')
   })
 
   await check('brand signals migration: RLS, service_role only, no made-up YC URLs', () => {

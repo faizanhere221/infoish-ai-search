@@ -21,6 +21,7 @@ interface TopRow {
   work_contacts: number
   personal_contacts: number
   reasons: SignalReason[]
+  added_by_cuto?: boolean
 }
 
 interface TopData { ready_total: number; needs_contacts_total: number; items: TopRow[] }
@@ -93,6 +94,7 @@ export function TopBrands() {
                   <td className="px-3 py-2 text-slate-500">{i + 1}</td>
                   <td className="px-3 py-2">
                     <Link href={`/admin/outreach/brands?owner=&q=${encodeURIComponent(b.lead_id)}`} className="font-medium text-white hover:underline">{b.company ?? b.domain ?? b.lead_id}</Link>
+                    {b.added_by_cuto && <span className="ml-1.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] text-violet-300" title="Cuto added this brand from a sighting it checked">Added by Cuto</span>}
                     <div className="text-xs text-slate-500">{b.lead_id}{b.domain ? ` · ${b.domain}` : ''}{b.list ? ` · ${b.list}` : ''}</div>
                   </td>
                   <td className="px-3 py-2 font-semibold text-emerald-300">{b.score}</td>

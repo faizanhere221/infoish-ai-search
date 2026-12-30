@@ -26,6 +26,7 @@ interface Evidence {
   sightings: Sighting[]
   score: number
   reasons: SignalReason[]
+  added_by_cuto?: boolean
 }
 
 const VIA: Record<string, string> = { person: 'by a person', cuto: 'by Cuto', backfill: 'from the import', agent: 'by an agent' }
@@ -70,7 +71,9 @@ export function BrandSignalsPanel({ leadId, company }: { leadId: string; company
   return (
     <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/40 p-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 font-medium text-white"><Radar className="h-4 w-4 text-violet-400" /> Signals: score {data.score}</p>
+        <p className="flex items-center gap-1.5 font-medium text-white"><Radar className="h-4 w-4 text-violet-400" /> Signals: score {data.score}
+          {data.added_by_cuto && <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-normal text-violet-300" title="Cuto added this brand from a sighting it checked">Added by Cuto</span>}
+        </p>
         {isAdmin && mode === 'none' && (
           <div className="flex gap-2">
             <button onClick={() => setMode('signal')} className={ghostButtonClass + ' px-2 py-1 text-xs'}><Plus className="h-3.5 w-3.5" /> Signal</button>

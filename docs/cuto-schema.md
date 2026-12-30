@@ -67,6 +67,8 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 
 Answer 200: `{ message, results: [{ row, ok, brand_lead_id, brand_created, duplicate, sighting_id } | { row, ok: false, error, code? }] }`. One bad row never stops the others. The brand is found by lead id or domain; a new domain becomes a Found brand on the sponsor list, unassigned. A domain on the do-not-contact list, a removed brand's fingerprint or a deleted brand is skipped with the reason. The same brand and page again answers `duplicate: true`. Each sighting adds the brand's "Sponsors creators" signal. Cuto never removes a sighting (admins do on the brand).
 
+**Daily cap on new brands:** your key adds at most 20 new brands per day (Karachi day, midnight PKT) through sightings. Past it, a row that would create a brand answers `ok: false`, `code: "outreach_sighting_brand_cap"` (status 429 in the row); sightings of brands already in the CRM still go in. Send the rest the next day. Brands you add show "Added by Cuto" to the team. Before the backend's schema 26 a row for a domain the CRM does not have answers `code: "outreach_needs_migration"` (409): send only brands already in the CRM until then.
+
 ## Freshness
 
 Staleness comes from each source's `as_of`, never from the fetch time.

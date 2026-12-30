@@ -23,7 +23,9 @@ const bodySchema = z.object({
 // Each row: the brand by id or domain, else a new Found brand on the sponsor
 // list (unassigned); the sighting and its "sponsors creators" signal in one
 // transaction. YouTube API fields are never a sighting. Answers one result per
-// row; a bad row never stops the others.
+// row; a bad row never stops the others. The Cuto key adds at most 20 new
+// brands per Karachi day (schema 26; row error outreach_sighting_brand_cap,
+// 429); before schema 26 it records sightings only of brands already in the CRM.
 export async function POST(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -35,7 +37,8 @@ export async function POST(request: NextRequest) {
     const parsed = bodySchema.safeParse(await request.json().catch(() => null))
     if (!parsed.success) {return NextResponse.json({ error: `Send sightings: 1 to ${SIGHTINGS_PER_REQUEST} rows`, fields: parsed.error.flatten().fieldErrors }, { status: 400 })}
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).brandSignals) {return NextResponse.json(NEEDS_BRAND_SIGNALS_MIGRATION, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.brandSignals) {return NextResponse.json(NEEDS_BRAND_SIGNALS_MIGRATION, { status: 409 })}
 
     const today = karachiToday()
     const results: Record<string, unknown>[] = []
@@ -46,7 +49,7 @@ export async function POST(request: NextRequest) {
         results.push({ row: i, ok: false, error: errors[bad[0]], fields: errors })
         continue
       }
-      const out = await addSighting(supabase, caller, values)
+      const out = await addSighting(supabase, caller, values, features.sightingCap)
       results.push({ row: i, ...out })
     }
     const added = results.filter((r) => r.ok === true && r.duplicate === false)

@@ -12,6 +12,7 @@
     "test:security:fresh": "node scripts/refresh-test-tokens.mjs && npm run test:security",
     "test:tokens": "node scripts/refresh-test-tokens.mjs",
     "test:outreach": "node scripts/outreach-check.mjs",
+    "yc:backfill": "node --no-warnings scripts/yc-backfill.mjs",
     "test:seo": "node scripts/seo-check.mjs",
     "test:posting": "node scripts/posting-check.mjs",
     "test:cuto": "node scripts/cuto-smoke.mjs",
