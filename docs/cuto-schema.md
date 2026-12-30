@@ -1,4 +1,6 @@
-# Cuto daily briefing: API contract, schema 1.2
+# Cuto daily briefing: API contract, schema 1.3
+
+Schema 1.3 (additive): the packet adds `top_brands`, the brands to contact first, and Cuto may record brand sightings it checked (`sightings:write`). Information only: `top_brands` is not in the digest and the report does not cover it. A 1.2 report works unchanged.
 
 Schema 1.2 (additive): the packet adds `posts`, Agent 1's LinkedIn post drafts. Information only: it is not in the digest and the report does not cover it. A 1.1 report works unchanged.
 
@@ -14,9 +16,10 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 |---|---|---|
 | `cuto:fetch` | `GET /api/admin/outreach/briefing/cuto?date=YYYY-MM-DD[&mode=test]` | Fetch the packet. Every fetch is logged by the backend. |
 | `cuto:report` | `POST /api/admin/outreach/briefing/cuto/report` | Confirm delivery and say what was shown. |
+| `sightings:write` | `POST /api/admin/outreach/sightings` | Record brand sightings you checked on the public video or post itself (schema 1.3; a key made before it lacks this scope). |
 | `runs:write` | `POST /api/admin/outreach/agent-runs`, `PATCH /api/admin/outreach/agent-runs/<id>`, `GET /api/admin/outreach/agent-runs/latest`, `GET /api/admin/outreach/agent-runs/usage` | Cuto's own run log and model cost. Not needed for fetch or report: the backend logs those itself. |
 
-`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the three scopes above. Every other route answers 403.
+`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the four scopes above. Every other route answers 403.
 
 ## Daily timeline (PKT = Asia/Karachi, UTC+5, no DST)
 
@@ -41,7 +44,28 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 - Deals: up to 20 (`deals.items`), ordered by due date (none last), then value. Say "N more" when `deals.truncated` is true (`deals.total`).
 - Notable replies, problems, numbers and tomorrow as given.
 - Posts (`posts`, schema 1.2), when not `null`: list `posts.to_post` (channel, slot, suggested time in PKT, "overdue" when `overdue`) with the link, then one line of counts (`pending` waiting in Approvals, `redo` waiting for a new version, `approved_not_posted`, posted this week against `targets`), and the launch countdown when `launch` is set. Never show post text: Faizan copies it from the admin. Post drafts waiting in Approvals are also ordinary decisions (type `post_draft`), ranked like the rest. Cuto never drafts or rewrites posts. Leave `posts` out of the report.
+- Top brands (`top_brands`, schema 1.3), when not `null`: one line of counts (`ready` = at least one Found contact with a work email, `needs_contacts`), then `top` (at most 5: company, lead id, score, `reason`) with the links. Show the reasons as given: never add, guess or reword a reason. Never name a brand to another brand or to a creator. Leave `top_brands` out of the report.
+- **Brand sightings** (`sightings:write`): when you checked a public video or post yourself and it shows a brand paying the creator, send it to `POST /api/admin/outreach/sightings` (below). Only what the page shows: the YouTube "Includes paid promotion" label, #ad / #sponsored, "sponsored by", a sponsor link, a creator code, the Instagram / TikTok "Paid partnership" label. Never from YouTube API fields, never from memory. Never tell anyone which other brands a creator works with.
 - If you think the order is wrong, add `suggested_reorder` to the report (ids + reason). It is saved for Faizan's review and never affects the comparison.
+
+## Brand sightings (`sightings:write`, schema 1.3)
+
+`POST /api/admin/outreach/sightings`
+
+```
+{ sightings: [{                     // 1 to 50
+    brand_lead_id?: "B-0123",        // a brand in the CRM, or:
+    brand_name: string,              // as the video or post shows it (always)
+    brand_domain?: "example.com",    // needed without brand_lead_id
+    creator_lead_id: "C-0123",       // the creator must be in the CRM
+    content_url: "https://...",      // the video or post you checked
+    seen_on: "YYYY-MM-DD",           // the day you checked it, not in the future
+    evidence_type: "yt_paid_label" | "ad_hashtag" | "sponsored_by" | "sponsor_link" | "creator_code" | "paid_partnership",
+    note?: string                    // up to 500 characters
+}] }
+```
+
+Answer 200: `{ message, results: [{ row, ok, brand_lead_id, brand_created, duplicate, sighting_id } | { row, ok: false, error, code? }] }`. One bad row never stops the others. The brand is found by lead id or domain; a new domain becomes a Found brand on the sponsor list, unassigned. A domain on the do-not-contact list, a removed brand's fingerprint or a deleted brand is skipped with the reason. The same brand and page again answers `duplicate: true`. Each sighting adds the brand's "Sponsors creators" signal. Cuto never removes a sighting (admins do on the brand).
 
 ## Freshness
 
@@ -69,7 +93,7 @@ Query: `date` (Karachi day, default today), `mode` (`live` default, or `test`). 
 Response 200 (types):
 
 ```
-schema_version: "1.2"
+schema_version: "1.3"
 run_id: string                     // send it back in the report
 mode: "live" | "test"
 generated_at: ISO timestamp (UTC)
@@ -110,6 +134,11 @@ notable_replies: [{ reply_id, summary, concerns: { lead_type, lead_id, name }, a
 problems: [{ key, severity: "critical" | "high" | "medium" | "low", source, summary, first_seen: ISO | null, last_seen: ISO | null,
              affected: { mailbox?: mailbox id, mailbox_label?: string, platform?, run_id?, agent? }, admin_link }]
 tomorrow: { date: ISO date, planned_runs: [{ agent, at: ISO, what }], tasks: [{ label, count, admin_link }] }
+top_brands: {                      // schema 1.3, information only; null before outreach_brand_signals_migration.sql or on a read error
+  ready: number, needs_contacts: number,
+  top: [{ lead_id, company: string | null, score: number, reason: string, admin_link }],   // at most 5, best first
+  admin_link
+} | null
 posts: {                           // schema 1.2, information only; null before the posting migration or on a read error
   pending: number, redo: number, approved_not_posted: number,
   to_post: [{ id, channel: "linkedin_personal" | "linkedin_company", channel_label, slot_label,
@@ -193,7 +222,7 @@ All values are invented. Fields not shown in a sample are as in the normal day.
 
 ```json
 {
-  "schema_version": "1.2",
+  "schema_version": "1.3",
   "run_id": "run_7f3a",
   "mode": "live",
   "generated_at": "2026-12-12T15:52:00.000Z",
@@ -268,6 +297,12 @@ All values are invented. Fields not shown in a sample are as in the normal day.
     "targets": { "linkedin_personal": 4, "linkedin_company": 2 },
     "launch": null,
     "admin_link": "https://infoishai.com/admin/posts"
+  },
+  "top_brands": {
+    "ready": 12, "needs_contacts": 31,
+    "top": [ { "lead_id": "B-0218", "company": "Acme Labs", "score": 50, "reason": "Sponsors creators: 2 sightings, latest 2026-12-04; Y Combinator W24",
+      "admin_link": "https://infoishai.com/admin/outreach/brands?owner=&q=B-0218" } ],
+    "admin_link": "https://infoishai.com/admin/outreach/brands/top"
   }
 }
 ```
