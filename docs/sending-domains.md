@@ -52,7 +52,7 @@ On /admin/outreach/mailboxes (admins):
 On /admin/outreach/sending, "Sending mailboxes" (super admins):
 
 - [ ] **Check DNS**. MX, SPF, DKIM and DMARC must all pass; the card lists what is missing.
-- [ ] Fill in the **first name** (Faizan / Farhan), **title** (Founder / Co-Founder) and **signature** (`Faizan Islam, Founder, Infoishai`). The company line (Infoishai Ltd and the registered office) and the STOP line are added to every email by the app.
+- [ ] Fill in the **first name** (Faizan / Farhan), **title** (Founder / Co-Founder) and **signature**, the approved text only: `Faizan Islam, Founder, Infoishai` on Faizan's mailboxes, `Farhan Islam, Co-Founder, Infoishai` on farhan@getinfoishai.com (approved by Farhan on 2026-12-30). The company line (Infoishai Ltd and the registered office) and the STOP line are added to every email by the app.
 - [ ] Set the caps: brands a day (at most 10) and creators a day (at most 5). Start at 5 and 3.
 - [ ] **Turn on sending**. The app refuses it while anything above is missing.
 
