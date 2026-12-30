@@ -23,13 +23,18 @@
     "posting": "tsx posting/run.ts",
     "posting:dry": "tsx posting/run.ts --dry-run",
     "posting:redo": "tsx posting/run.ts --redo",
-    "posting:check": "tsx posting/check.ts"
+    "posting:check": "tsx posting/check.ts",
+    "sender": "tsx sender/run.ts",
+    "sender:dry": "tsx sender/run.ts --dry",
+    "sender:fit": "tsx sender/run.ts --fit-only",
+    "sender:check": "tsx sender/check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
     "google-auth-library": "^11.4.1",
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.4",
+    "nodemailer": "10.6.11",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },

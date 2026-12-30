@@ -23,6 +23,7 @@
     "outreach/**/*.ts",
     "briefing/**/*.ts",
     "seo/**/*.ts",
-    "posting/**/*.ts"
+    "posting/**/*.ts",
+    "sender/**/*.ts"
   ]
 }

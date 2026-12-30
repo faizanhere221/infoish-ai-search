@@ -1,3 +1,7 @@
 node_modules/
 .env
 .env*.local
+sender/.lock
+sender/.journal.json
+sender/.journal.json.tmp
+sender/sender.log
