@@ -188,7 +188,9 @@ export default function PrivacyPolicy() {
               services. Every email says how to stop: reply STOP and we add your address to our
               do-not-contact list and never email you again. We keep outreach records for up to 24 months
               after the last contact, then delete them, except the do-not-contact entry, which we keep so
-              we never contact you again. Infoishai Ltd (company no. 17604110, Office 2431, 85 Dunstall
+              we never contact you again. If we remove your record, we keep a one-way code of your email
+              for up to 12 more months so we don&apos;t add you again by mistake. Infoishai Ltd (company no.
+              17604110, Office 2431, 85 Dunstall
               Hill, Wolverhampton, WV6 0SR, UK) is the data controller. To ask what we hold or to have it
               deleted, reply to any of our emails or write to us through the contact page.
             </p>

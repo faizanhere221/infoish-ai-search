@@ -5383,9 +5383,10 @@ async function sendingChecks() {
     assert.ok(!/screenshot/i.test(t), 'no screenshots asked')
     assert.ok(t.includes('- Your top 3 audience countries'))
     assert.ok(!/shortlist of 5\b/.test(t), 'brand emails offer 3 to 5')
-    const privacy = read('src/app/privacy/page.tsx').replace(/\s+/g, ' ')
+    const privacy = read('src/app/privacy/page.tsx').replace(/\s+/g, ' ').replace(/&apos;/g, "'")
     assert.ok(privacy.includes('We keep outreach records for up to 24 months after the last contact, then delete them, except the do-not-contact entry'))
-    assert.ok(!/\b12 months\b/.test(privacy), 'no 12-month retention left on the privacy page')
+    assert.ok(privacy.includes("If we remove your record, we keep a one-way code of your email for up to 12 more months so we don't add you again by mistake."), 'fingerprint sentence')
+    assert.ok(!/\b12 months after our last contact\b/.test(privacy), 'no 12-month retention left on the privacy page')
   })
 
   await check('sending: personal email domains blocked for brands; a creator\'s only with the page it was found on', () => {
