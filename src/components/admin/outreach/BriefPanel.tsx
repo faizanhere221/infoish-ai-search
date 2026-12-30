@@ -6,7 +6,8 @@ import { Check, ClipboardList, ListChecks, Loader2, X } from 'lucide-react'
 import { NICHES } from '@/utils/constants'
 import { countryName, CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, formatMoney, RATE_FORMAT_LABELS, RATE_FORMATS } from '@/lib/outreach/database'
 import {
-  BRIEF_CLOSE_LABELS, BRIEF_CLOSE_REASONS, BRIEF_REQUIRED, BRIEF_REQUIRED_LABELS, MANAGED_FEE_MIN_USD, SHORTLIST_MAX_SIZE,
+  BRIEF_CLOSE_LABELS, BRIEF_CLOSE_REASONS, BRIEF_REQUIRED, BRIEF_REQUIRED_LABELS, BUDGET_BASES, BUDGET_BASIS_LABELS, feeLineLabel, SHORTLIST_DEFAULT_SIZE, SHORTLIST_MAX_SIZE,
+  type BudgetBasis,
   validateBrief, type BriefRow, type LeftOut, type ShortlistRow, type ShortlistTotals,
 } from '@/lib/outreach/shortlist'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
@@ -27,12 +28,13 @@ interface Preview {
   more: ShortlistRow[]
   left_out: LeftOut[]
   candidates: number
+  fee_minimum: number | null
   active_shortlists: number
   max_active: number
 }
 
 const EMPTY_FORM = {
-  budget_min: '', budget_max: '', budget_currency: 'USD', countries: [] as string[], niches: [] as string[], platforms: [] as string[],
+  budget_min: '', budget_max: '', budget_currency: 'USD', budget_basis: 'per_creator' as BudgetBasis, countries: [] as string[], niches: [] as string[], platforms: [] as string[],
   formats: [] as string[], creators_wanted: '', timeline_start: '', timeline_end: '', deliverables: '', source: '', notes: '',
 }
 type Form = typeof EMPTY_FORM
@@ -41,7 +43,7 @@ function toForm(b: BriefView | null): Form {
   if (!b) {return { ...EMPTY_FORM }}
   return {
     budget_min: b.budget_min === null ? '' : String(b.budget_min), budget_max: b.budget_max === null ? '' : String(b.budget_max),
-    budget_currency: b.budget_currency, countries: b.countries.map((c) => countryName(c)), niches: b.niches, platforms: b.platforms, formats: b.formats,
+    budget_currency: b.budget_currency, budget_basis: b.budget_basis ?? 'per_creator', countries: b.countries.map((c) => countryName(c)), niches: b.niches, platforms: b.platforms, formats: b.formats,
     creators_wanted: b.creators_wanted === null ? '' : String(b.creators_wanted), timeline_start: b.timeline_start ?? '', timeline_end: b.timeline_end ?? '',
     deliverables: b.deliverables ?? '', source: b.source ?? '', notes: b.notes ?? '',
   }
@@ -127,7 +129,7 @@ export function BriefPanel({ leadId }: { leadId: string }) {
             })}
           </ul>
           <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs text-slate-300 sm:grid-cols-2">
-            <div><dt className="inline text-slate-500">Budget: </dt><dd className="inline">{open.budget_min === null && open.budget_max === null ? 'not set' : `${open.budget_min !== null ? formatMoney(open.budget_min, open.budget_currency) : ''}${open.budget_min !== null && open.budget_max !== null ? ' to ' : ''}${open.budget_max !== null ? formatMoney(open.budget_max, open.budget_currency) : ''}`}</dd></div>
+            <div><dt className="inline text-slate-500">Budget: </dt><dd className="inline">{open.budget_min === null && open.budget_max === null ? 'not set' : `${open.budget_min !== null ? formatMoney(open.budget_min, open.budget_currency) : ''}${open.budget_min !== null && open.budget_max !== null ? ' to ' : ''}${open.budget_max !== null ? formatMoney(open.budget_max, open.budget_currency) : ''}, ${BUDGET_BASIS_LABELS[open.budget_basis ?? 'per_creator'].toLowerCase()}`}</dd></div>
             <div><dt className="inline text-slate-500">Market: </dt><dd className="inline">{open.countries.map((c) => countryName(c)).join(', ') || 'not set'}</dd></div>
             <div><dt className="inline text-slate-500">Niche: </dt><dd className="inline">{open.niches.join(', ') || 'not set'}</dd></div>
             <div><dt className="inline text-slate-500">Timeline: </dt><dd className="inline">{open.timeline_start || open.timeline_end ? `${open.timeline_start ?? '…'} to ${open.timeline_end ?? '…'}` : 'not set'}</dd></div>
@@ -191,8 +193,14 @@ function BriefForm({ leadId, brief, onDone, onCancel }: { leadId: string; brief:
 
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-      <Field label="Budget (total for the deal)" error={errors.budget_max ?? errors.budget_min ?? errors.budget_currency} className="md:col-span-2">
+      <Field
+        label={form.budget_basis === 'per_creator' ? 'Budget per creator (their rate plus our 10%)' : 'Budget (total for the deal, our fee included)'}
+        error={errors.budget_max ?? errors.budget_min ?? errors.budget_currency ?? errors.budget_basis} className="md:col-span-2"
+      >
         <div className="flex gap-2">
+          <select className={selectClass} value={form.budget_basis} onChange={(e) => set('budget_basis', e.target.value as BudgetBasis)} aria-label="Budget basis">
+            {BUDGET_BASES.map((b) => <option key={b} value={b}>{BUDGET_BASIS_LABELS[b]}</option>)}
+          </select>
           <input className={inputClass} inputMode="decimal" placeholder="Min" value={form.budget_min} onChange={(e) => set('budget_min', e.target.value)} aria-label="Minimum budget" />
           <input className={inputClass} inputMode="decimal" placeholder="Max" value={form.budget_max} onChange={(e) => set('budget_max', e.target.value)} aria-label="Maximum budget" />
           <select className={selectClass} value={form.budget_currency} onChange={(e) => set('budget_currency', e.target.value)} aria-label="Budget currency">
@@ -274,7 +282,7 @@ function ShortlistBuilder({ brief, onClose, onQueued }: { brief: BriefView; onCl
         </div>
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="text-slate-400">Size
-            <input className={inputClass + ' ml-1 w-20 py-1'} inputMode="numeric" value={size} onChange={(e) => setSize(e.target.value)} placeholder="10" />
+            <input className={inputClass + ' ml-1 w-20 py-1'} inputMode="numeric" value={size} onChange={(e) => setSize(e.target.value)} placeholder={String(SHORTLIST_DEFAULT_SIZE)} />
           </label>
           <button onClick={() => void call(false)} disabled={busy} className={ghostButtonClass + ' px-2 py-1 text-xs'}>Rebuild</button>
           {exclude.length > 0 && <button onClick={() => setExclude([])} className={ghostButtonClass + ' px-2 py-1 text-xs'}>Put back {exclude.length} taken off</button>}
@@ -283,7 +291,8 @@ function ShortlistBuilder({ brief, onClose, onQueued }: { brief: BriefView; onCl
         {error && <p className="rounded bg-red-500/10 px-2 py-1 text-xs text-red-300">{error}</p>}
         {preview && (
           <>
-            <p className="text-xs text-slate-400">{preview.candidates} Database entr{preview.candidates === 1 ? 'y' : 'ies'} match the niche and market. Ranked by vetting, audience in the market, niche, availability; cheaper first on a tie. Taken in order while the total stays within the budget.</p>
+            <p className="text-xs text-slate-400">{preview.candidates} Database entr{preview.candidates === 1 ? 'y' : 'ies'} match the niche and market. Ranked by vetting, audience in the market, niche, availability; cheaper first on a tie. {preview.brief.budget_basis === 'total' ? 'Taken in order while the total stays within the budget.' : 'Each creator\'s rate plus our 10% is within the per creator budget; no cut across rows.'}</p>
+            {preview.fee_minimum === null && <p className="rounded bg-amber-500/10 px-2 py-1 text-xs text-amber-300">No Infoishai fee minimum is set for {preview.brief.budget_currency}. A super admin sets it on the Team page before this shortlist goes to Approvals.</p>}
             <ShortlistTable rows={preview.rows} totals={preview.totals} onRemove={(id) => setExclude((x) => [...x, id])} />
             {preview.more.length > 0 && (
               <details className="text-xs text-slate-400">
@@ -304,7 +313,7 @@ function ShortlistBuilder({ brief, onClose, onQueued }: { brief: BriefView; onCl
               </p>
             )}
             <div className="flex gap-2">
-              <button onClick={() => void call(true)} disabled={busy || preview.rows.length === 0 || (full && !override)} className={buttonClass}>Add to Approvals</button>
+              <button onClick={() => void call(true)} disabled={busy || preview.rows.length === 0 || preview.fee_minimum === null || (full && !override)} className={buttonClass}>Add to Approvals</button>
               <button onClick={onClose} className={ghostButtonClass}>Cancel</button>
             </div>
             <p className="text-xs text-slate-500">Nothing is sent. The shortlist waits on Approvals; approve it, then copy the text or download the CSV.</p>
@@ -339,8 +348,8 @@ export function ShortlistTable({ rows, totals, onRemove }: { rows: ShortlistRow[
         </tbody>
         <tfoot className="text-slate-300">
           <tr><td /><td className="px-2 py-1" colSpan={2}>Creator fees</td><td className="px-2 py-1 text-right">{formatMoney(totals.creators_subtotal, totals.currency)}</td><td colSpan={3} /></tr>
-          <tr><td /><td className="px-2 py-1" colSpan={2}>Infoishai fee{totals.minimum_applied ? ` (minimum ${formatMoney(MANAGED_FEE_MIN_USD, 'USD')} per deal)` : ' (10%)'}</td><td className="px-2 py-1 text-right">{formatMoney(totals.infoishai_fee, totals.currency)}</td><td colSpan={3} /></tr>
-          <tr className="font-semibold text-white"><td /><td className="px-2 py-1" colSpan={2}>Total{totals.budget_max !== null ? ` (budget ${formatMoney(totals.budget_max, totals.currency)})` : ''}</td><td className="px-2 py-1 text-right">{formatMoney(totals.total, totals.currency)}</td><td colSpan={3} /></tr>
+          <tr><td /><td className="px-2 py-1" colSpan={2}>{feeLineLabel(totals)}</td><td className="px-2 py-1 text-right">{formatMoney(totals.infoishai_fee, totals.currency)}</td><td colSpan={3} /></tr>
+          <tr className="font-semibold text-white"><td /><td className="px-2 py-1" colSpan={2}>Total{totals.budget_max !== null ? ` (budget ${formatMoney(totals.budget_max, totals.currency)}${totals.budget_basis === 'per_creator' ? ' per creator' : ''})` : ''}</td><td className="px-2 py-1 text-right">{formatMoney(totals.total, totals.currency)}</td><td colSpan={3} /></tr>
         </tfoot>
       </table>
     </div>

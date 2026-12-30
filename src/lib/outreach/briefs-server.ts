@@ -3,9 +3,11 @@ import { NICHES } from '@/utils/constants'
 import { karachiToday } from '@/lib/outreach/rules'
 import { searchCreatorDb } from '@/lib/outreach/database-server'
 import {
-  briefMissing, briefSearchFilters, briefStale, MAX_ACTIVE_SHORTLISTS, pickShortlist, rankCandidates, SHORTLIST_CANDIDATES,
-  workingDaysSince, type BriefRow, type BriefValues, type Candidate, type LeftOut, type ShortlistRow, type ShortlistTotals,
+  briefMissing, briefSearchFilters, briefStale, feeMinimum, MANAGED_FEE_MIN_SETTING, MAX_ACTIVE_SHORTLISTS, parseFeeMinimums, pickShortlist,
+  rankCandidates, SHORTLIST_CANDIDATES, workingDaysSince, type BriefRow, type BriefValues, type Candidate, type LeftOut, type ShortlistRow,
+  type ShortlistTotals,
 } from '@/lib/outreach/shortlist'
+import { NEEDS_BUDGET_BASIS_MIGRATION } from '@/lib/outreach/schema'
 import type { OutreachCaller } from '@/lib/outreach/server'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -13,7 +15,29 @@ type Supabase = ReturnType<typeof createServerSupabase>
 // Server side of brand briefs and the shortlist builder (schema 27). Pure
 // rules: shortlist.ts.
 
-export const BRIEF_COLUMNS = 'id, lead_id, version, status, budget_min, budget_max, budget_currency, countries, niches, platforms, formats, creators_wanted, timeline_start, timeline_end, deliverables, source, notes, confirmed_at, shortlists_built, created_by, created_at, updated_at, closed_at, close_reason'
+// Every column: budget_basis exists from schema 28 only, and a missing
+// column in a named select fails the read (briefFromDb() fills the default).
+export const BRIEF_COLUMNS = '*'
+
+/**
+ * The brief values to write. Before schema 28 there is no budget_basis
+ * column: a per_creator brief (the default, how every brief reads then) is
+ * saved without it; asking for a total budget answers 409 "run the migration".
+ */
+export function briefWriteValues(values: BriefValues, budgetBasis: boolean): { row: Record<string, unknown> } | { conflict: typeof NEEDS_BUDGET_BASIS_MIGRATION } {
+  if (budgetBasis) {return { row: { ...values } }}
+  if (values.budget_basis === 'total') {return { conflict: NEEDS_BUDGET_BASIS_MIGRATION }}
+  const row: Record<string, unknown> = { ...values }
+  delete row.budget_basis
+  return { row }
+}
+
+/** The deal fee minimums outside USD (outreach_settings.managed_fee_minimums; defaults GBP 80, EUR 90). */
+export async function loadFeeMinimums(supabase: Supabase): Promise<Record<string, number>> {
+  const { data, error } = await supabase.from('outreach_settings').select('value').eq('key', MANAGED_FEE_MIN_SETTING).maybeSingle()
+  if (error) {throw error}
+  return parseFeeMinimums(data?.value)
+}
 
 /** NICHES names only (the same list as the Client Database). */
 export function nicheErrors(niches: string[]): string | null {
@@ -23,7 +47,10 @@ export function nicheErrors(niches: string[]): string | null {
 
 export function briefFromDb(r: Record<string, unknown>): BriefRow {
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
-  return { ...(r as unknown as BriefRow), budget_min: num(r.budget_min), budget_max: num(r.budget_max), budget_currency: String(r.budget_currency ?? 'USD').trim() }
+  return {
+    ...(r as unknown as BriefRow), budget_min: num(r.budget_min), budget_max: num(r.budget_max), budget_currency: String(r.budget_currency ?? 'USD').trim(),
+    budget_basis: r.budget_basis === 'total' ? 'total' : 'per_creator',
+  }
 }
 
 export interface BriefView extends BriefRow {
@@ -64,6 +91,9 @@ export interface ShortlistPreview {
   more: ShortlistRow[] // ranked, fit, not taken (past the size wanted)
   left_out: LeftOut[]
   candidates: number
+  // The deal minimum in the brief's currency; null = none set on the Team
+  // page, and the build refuses to queue (the minimum is never skipped).
+  fee_minimum: number | null
   active_shortlists: number
   max_active: number
 }
@@ -75,10 +105,12 @@ export interface ShortlistPreview {
  */
 export async function previewShortlist(supabase: Supabase, caller: OutreachCaller, brief: BriefRow, opts: { size?: number | null; exclude?: string[] }): Promise<ShortlistPreview> {
   const values: BriefValues = brief
-  const [found, active] = await Promise.all([
+  const [found, active, minimums] = await Promise.all([
     searchCreatorDb(supabase, caller, briefSearchFilters(values), SHORTLIST_CANDIDATES, 0),
     activeShortlists(supabase),
+    loadFeeMinimums(supabase),
   ])
+  const feeMin = feeMinimum(values.budget_currency, minimums)
   const exclude = new Set(opts.exclude ?? [])
   const cands: Candidate[] = found.rows.filter((r) => !exclude.has(r.lead_id)).map((r) => ({
     lead_id: r.lead_id, name: r.name, profile_url: r.profile_url, niche: r.niche, availability: r.availability,
@@ -86,7 +118,7 @@ export async function previewShortlist(supabase: Supabase, caller: OutreachCalle
     vetting: r.vetting, blocked: !!r.blocked,
   }))
   const { ranked, leftOut } = rankCandidates(cands, values)
-  const { rows, overBudget, totals } = pickShortlist(ranked, values, opts.size)
+  const { rows, overBudget, totals } = pickShortlist(ranked, values, opts.size, feeMin)
   const taken = new Set(rows.map((r) => r.lead_id))
   const over = new Set(overBudget.map((o) => o.lead_id))
   return {
@@ -95,6 +127,7 @@ export async function previewShortlist(supabase: Supabase, caller: OutreachCalle
     more: ranked.filter((r) => !taken.has(r.lead_id) && !over.has(r.lead_id)).slice(0, 20),
     left_out: [...overBudget, ...leftOut.filter((l) => !exclude.has(l.lead_id))],
     candidates: found.total,
+    fee_minimum: feeMin,
     active_shortlists: active,
     max_active: MAX_ACTIVE_SHORTLISTS,
   }

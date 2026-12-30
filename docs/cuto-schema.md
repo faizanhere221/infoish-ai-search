@@ -80,9 +80,9 @@ The packet's `shortlists` (null before the backend's schema 27):
 { pending: number,                  // every pending brief shortlist
   items: [{                         // oldest first, 5 at most
     approval_id, shortlist_version: "v<16 hex>", brand, lead_id, created_at,
-    brief: { niches, countries, platforms, formats, creators_wanted, timeline_start, timeline_end, budget_max, budget_currency, deliverables } | null,
+    brief: { niches, countries, platforms, formats, creators_wanted, timeline_start, timeline_end, budget_max, budget_currency, budget_basis, deliverables } | null,  // budget_basis: per_creator (budget_max = one creator's rate plus 10%) or total
     rows: [{ name, link, platform, format, price, fee, currency, why: [string], verified_on }],
-    totals: { currency, creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget },
+    totals: { currency, budget_basis, fee_minimum, creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget },  // older items lack budget_basis / fee_minimum: read them as total and the USD $100
     left_out: number,               // creators the rules left out (the reasons are on the card)
     reviewed_version: string | null, // the version your last review covered
     admin_link }] }

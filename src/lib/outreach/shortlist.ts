@@ -29,12 +29,42 @@ export const BRIEF_REQUIRED_LABELS: Record<BriefRequirement, string> = {
 // days needs reconfirming before a shortlist starts.
 export const MAX_ACTIVE_SHORTLISTS = 3
 export const BRIEF_STALE_WORKING_DAYS = 5
-export const SHORTLIST_DEFAULT_SIZE = 10
+export const SHORTLIST_DEFAULT_SIZE = 5
 export const SHORTLIST_MAX_SIZE = 50
 // Infoishai's fee on a managed deal (Terms, "Managed Deals"): 10% of each
 // creator fee, at least $100 per deal (once, on the total).
 export const MANAGED_FEE_RATE = 0.1
 export const MANAGED_FEE_MIN_USD = 100
+// The minimum in other currencies: fixed equivalents set by a super admin
+// (outreach_settings.managed_fee_minimums, schema 28). USD is never a setting.
+export const MANAGED_FEE_MIN_DEFAULTS: Record<string, number> = { GBP: 80, EUR: 90 }
+export const MANAGED_FEE_MIN_SETTING = 'managed_fee_minimums'
+
+/** The deal fee minimum for a currency: USD $100, else the setting (defaults GBP 80, EUR 90), null when none is set. */
+export function feeMinimum(currency: string, settings: Record<string, number> | null | undefined): number | null {
+  const c = currency.toUpperCase()
+  if (c === 'USD') {return MANAGED_FEE_MIN_USD}
+  const v = { ...MANAGED_FEE_MIN_DEFAULTS, ...(settings ?? {}) }[c]
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null
+}
+
+/** Reads the stored setting: { CODE: amount > 0 }; anything else is dropped. USD is ignored. */
+export function parseFeeMinimums(value: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {return out}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const code = k.toUpperCase()
+    const n = typeof v === 'number' ? v : Number(v)
+    if (/^[A-Z]{3}$/.test(code) && code !== 'USD' && Number.isFinite(n) && n > 0 && n < 1e7) {out[code] = Math.round(n * 100) / 100}
+  }
+  return out
+}
+
+// per_creator: budget_max is the most one creator costs (rate plus our 10%);
+// total: budget_max is the whole deal. Default per_creator (schema 28).
+export const BUDGET_BASES = ['per_creator', 'total'] as const
+export type BudgetBasis = (typeof BUDGET_BASES)[number]
+export const BUDGET_BASIS_LABELS: Record<BudgetBasis, string> = { per_creator: 'Per creator', total: 'Total for the deal' }
 // Candidates read from the Creator Database per build.
 export const SHORTLIST_CANDIDATES = 300
 
@@ -42,6 +72,7 @@ export interface BriefValues {
   budget_min: number | null
   budget_max: number | null
   budget_currency: string
+  budget_basis: BudgetBasis
   countries: string[]
   niches: string[]
   platforms: string[]
@@ -117,6 +148,9 @@ export function validateBrief(input: unknown): { values: BriefValues | null; err
   if (max === 'bad') {errors.budget_max = 'A number, 0 or more.'}
   if (typeof min === 'number' && typeof max === 'number' && min > max) {errors.budget_max = 'The top of the budget is below the bottom.'}
   const currency = (text(p.budget_currency) || 'USD').toUpperCase()
+  const basisIn = text(p.budget_basis) || 'per_creator'
+  if (!(BUDGET_BASES as readonly string[]).includes(basisIn)) {errors.budget_basis = 'Per creator or total.'}
+  const basis = basisIn as BudgetBasis
   if (!/^[A-Z]{3}$/.test(currency)) {errors.budget_currency = 'A 3-letter currency code (USD).'}
   const countries: string[] = []
   for (const c of list(p.countries, 30)) {
@@ -149,6 +183,7 @@ export function validateBrief(input: unknown): { values: BriefValues | null; err
     budget_min: typeof min === 'number' ? min : null,
     budget_max: typeof max === 'number' ? max : null,
     budget_currency: currency,
+    budget_basis: basis,
     countries, niches, platforms, formats,
     creators_wanted: wanted,
     timeline_start: start, timeline_end: end,
@@ -200,13 +235,15 @@ export interface LeftOut { lead_id: string; name: string | null; reason: string 
 
 export interface ShortlistTotals {
   currency: string
+  budget_basis: BudgetBasis
+  fee_minimum: number | null // the deal minimum in this currency; null = none set (the build refuses to queue)
   creators_subtotal: number
   fee_rows_sum: number // sum of the 10% row fees
   infoishai_fee: number // max(10% of the subtotal, $100 minimum)
   minimum_applied: boolean
   total: number
   budget_max: number | null
-  within_budget: boolean
+  within_budget: boolean // total: the deal total; per_creator: every creator's rate plus 10%
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -235,10 +272,15 @@ function pickRate(c: Candidate, b: BriefValues): { platform: string; format: str
   return { platform: best.platform, format: best.format, price: Number(best.price), currency: b.budget_currency }
 }
 
+/** One creator's cost against a per-creator budget: the rate plus Infoishai's 10%. */
+export const creatorCost = (price: number) => round2(price + round2(price * MANAGED_FEE_RATE))
+
 /**
  * Ranks the candidates for a brief. Left out (with the reason): blocked,
  * no green or amber vetting check from the last 90 days, booked, no rate in
- * the brief's currency / format / platform, a single rate above the budget.
+ * the brief's currency / format / platform, a single rate above the budget
+ * (per_creator: the rate plus our 10% above budget_max; total: the rate
+ * alone above it).
  * Points: green vetting 3 (amber 1), audience in a brief country 2, niche
  * match 2, available 1. Ties: cheaper first, then the lead id.
  */
@@ -254,7 +296,10 @@ export function rankCandidates(cands: Candidate[], b: BriefValues): { ranked: Sh
     if (c.availability === 'booked') {out('booked'); continue}
     const rate = pickRate(c, b)
     if (!rate) {out(`no ${b.budget_currency} rate${b.formats.length ? ` for ${b.formats.map((f) => RATE_FORMAT_LABELS[f as RateFormat] ?? f).join(' / ')}` : ''}`); continue}
-    if (cap !== null && rate.price > cap) {out(`rate ${formatMoney(rate.price, rate.currency)} above the budget`); continue}
+    if (cap !== null && b.budget_basis === 'per_creator' && creatorCost(rate.price) > cap) {
+      out(`rate ${formatMoney(rate.price, rate.currency)} plus 10% is above the ${formatMoney(cap, rate.currency)} per creator budget`); continue
+    }
+    if (cap !== null && b.budget_basis !== 'per_creator' && rate.price > cap) {out(`rate ${formatMoney(rate.price, rate.currency)} above the budget`); continue}
     const why: string[] = []
     let points = 0
     if (v.status === 'green') {points += 3; why.push('vetting green')} else {points += 1; why.push('vetting amber')}
@@ -275,37 +320,54 @@ export function rankCandidates(cands: Candidate[], b: BriefValues): { ranked: Sh
   return { ranked, leftOut }
 }
 
+export interface TotalsOptions {
+  basis: BudgetBasis
+  feeMinimum: number | null // feeMinimum(currency, settings)
+}
+
 /** Fees and total for rows: 10% per row, the deal fee max(10% of the subtotal, the minimum). */
-export function shortlistTotals(rows: Pick<ShortlistRow, 'price' | 'fee'>[], currency: string, budgetMax: number | null): ShortlistTotals {
+export function shortlistTotals(rows: Pick<ShortlistRow, 'price' | 'fee'>[], currency: string, budgetMax: number | null, opts: TotalsOptions): ShortlistTotals {
   const subtotal = round2(rows.reduce((s, r) => s + r.price, 0))
   const feeRows = round2(rows.reduce((s, r) => s + r.fee, 0))
   const pct = round2(subtotal * MANAGED_FEE_RATE)
-  // The $100 minimum is in USD; in another currency the minimum is not converted, so it is not applied.
-  const min = currency === 'USD' ? MANAGED_FEE_MIN_USD : 0
-  const fee = rows.length ? Math.max(pct, min) : 0
+  const fee = rows.length ? Math.max(pct, opts.feeMinimum ?? 0) : 0
   const total = round2(subtotal + fee)
+  const within = budgetMax === null ? true
+    : opts.basis === 'per_creator' ? rows.every((r) => creatorCost(r.price) <= budgetMax)
+    : total <= budgetMax
   return {
-    currency, creators_subtotal: subtotal, fee_rows_sum: feeRows, infoishai_fee: fee, minimum_applied: rows.length > 0 && fee > pct,
-    total, budget_max: budgetMax, within_budget: budgetMax === null || total <= budgetMax,
+    currency, budget_basis: opts.basis, fee_minimum: opts.feeMinimum,
+    creators_subtotal: subtotal, fee_rows_sum: feeRows, infoishai_fee: fee, minimum_applied: rows.length > 0 && fee > pct,
+    total, budget_max: budgetMax, within_budget: within,
   }
 }
 
 /**
- * Takes the ranked rows in order while the deal total (creator fees plus
- * Infoishai's fee) stays within the budget, up to the size wanted. A row
- * that would pass the budget is skipped (a cheaper one further down may fit).
+ * Takes the ranked rows in order up to the size wanted. per_creator: every
+ * ranked row already fits (rankCandidates left out the rest), no cut across
+ * rows. total: only while the deal total (creator fees plus Infoishai's fee)
+ * stays within the budget; a row that would pass it is skipped (a cheaper
+ * one further down may fit).
  */
-export function pickShortlist(ranked: ShortlistRow[], b: BriefValues, size?: number | null): { rows: ShortlistRow[]; overBudget: LeftOut[]; totals: ShortlistTotals } {
+export function pickShortlist(ranked: ShortlistRow[], b: BriefValues, size: number | null | undefined, feeMin: number | null): { rows: ShortlistRow[]; overBudget: LeftOut[]; totals: ShortlistTotals } {
   const want = Math.min(Math.max(size ?? b.creators_wanted ?? SHORTLIST_DEFAULT_SIZE, 1), SHORTLIST_MAX_SIZE)
+  const opts: TotalsOptions = { basis: b.budget_basis, feeMinimum: feeMin }
   const rows: ShortlistRow[] = []
   const overBudget: LeftOut[] = []
   for (const r of ranked) {
     if (rows.length >= want) {break}
-    const next = shortlistTotals([...rows, r], b.budget_currency, b.budget_max)
-    if (!next.within_budget) {overBudget.push({ lead_id: r.lead_id, name: r.name, reason: 'would take the total over the budget' }); continue}
+    if (b.budget_basis === 'total') {
+      const next = shortlistTotals([...rows, r], b.budget_currency, b.budget_max, opts)
+      if (!next.within_budget) {overBudget.push({ lead_id: r.lead_id, name: r.name, reason: 'would take the total over the budget' }); continue}
+    }
     rows.push(r)
   }
-  return { rows, overBudget, totals: shortlistTotals(rows, b.budget_currency, b.budget_max) }
+  return { rows, overBudget, totals: shortlistTotals(rows, b.budget_currency, b.budget_max, opts) }
+}
+
+/** The fee line: "Infoishai fee (10%)" or "... (minimum £80 per deal)". */
+export function feeLineLabel(t: Pick<ShortlistTotals, 'minimum_applied' | 'fee_minimum' | 'currency'>): string {
+  return t.minimum_applied && t.fee_minimum !== null ? `Infoishai fee (minimum ${formatMoney(t.fee_minimum, t.currency)} per deal)` : 'Infoishai fee (10%)'
 }
 
 // ─── Output (what the brand sees: no vetting verdict, numbers or notes) ────
@@ -329,7 +391,7 @@ export function shortlistCsv(rows: ShortlistRow[], totals: ShortlistTotals): str
   })
   lines.push('')
   lines.push(['', 'Creator fees', '', '', '', '', totals.creators_subtotal.toFixed(2), '', ''].map(csvCell).join(','))
-  lines.push(['', totals.minimum_applied ? `Infoishai fee (minimum ${formatMoney(MANAGED_FEE_MIN_USD, 'USD')} per deal)` : 'Infoishai fee (10%)', '', '', '', '', '', totals.infoishai_fee.toFixed(2), ''].map(csvCell).join(','))
+  lines.push(['', feeLineLabel(totals), '', '', '', '', '', totals.infoishai_fee.toFixed(2), ''].map(csvCell).join(','))
   lines.push(['', 'Total', '', '', '', '', totals.total.toFixed(2), '', ''].map(csvCell).join(','))
   return lines.join('\n') + '\n'
 }
@@ -345,7 +407,7 @@ export function shortlistPlainText(rows: ShortlistRow[], totals: ShortlistTotals
   })
   blocks.push([
     `Creator fees: ${formatMoney(totals.creators_subtotal, totals.currency)}`,
-    `Infoishai fee: ${formatMoney(totals.infoishai_fee, totals.currency)}${totals.minimum_applied ? ` (minimum ${formatMoney(MANAGED_FEE_MIN_USD, 'USD')} per deal)` : ' (10%)'}`,
+    `${feeLineLabel(totals).replace(/ \(/, ': ' + formatMoney(totals.infoishai_fee, totals.currency) + ' (')}`,
     `Total: ${formatMoney(totals.total, totals.currency)}`,
   ].join('\n'))
   return blocks.join('\n\n')
@@ -363,7 +425,11 @@ export function syncShortlistPayload(payload: Record<string, unknown>): Record<s
   const rows = (payload.rows as ShortlistRow[]).filter((r) => r && keep.has(r.lead_id))
   const t = payload.totals as Partial<ShortlistTotals>
   const currency = typeof t.currency === 'string' ? t.currency : 'USD'
-  return { ...payload, rows, totals: shortlistTotals(rows, currency, typeof t.budget_max === 'number' ? t.budget_max : null) }
+  // Totals built before schema 28 carry no basis / minimum: they were total
+  // budgets with the $100 minimum in USD only.
+  const basis: BudgetBasis = t.budget_basis === 'per_creator' ? 'per_creator' : 'total'
+  const feeMin = typeof t.fee_minimum === 'number' ? t.fee_minimum : t.fee_minimum === null ? null : currency === 'USD' ? MANAGED_FEE_MIN_USD : null
+  return { ...payload, rows, totals: shortlistTotals(rows, currency, typeof t.budget_max === 'number' ? t.budget_max : null, { basis, feeMinimum: feeMin }) }
 }
 
 // ─── Cuto's review (schema 27, packet 1.4) ───────────────────────────────────

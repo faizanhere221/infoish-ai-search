@@ -22,11 +22,15 @@ const bodySchema = z.object({
 // POST /api/admin/outreach/briefs/[id]/shortlist (admins)
 //   { version, commit: false, size?, exclude? }  preview: the ranked
 //     shortlist within the budget, the next ones that fit, everyone left out
-//     and why, the totals (10% per row, $100 minimum per deal)
+//     and why, the totals (10% per row, the deal minimum: $100, or the
+//     Team page setting in GBP / EUR / other currencies). The budget is per
+//     creator (rate plus 10% at most budget_max) or the deal total, by
+//     the brief's budget_basis.
 //   { version, commit: true, size?, exclude?, override? }  the same build,
 //     queued as one `shortlist` item on Approvals (outreach_brief_shortlist():
 //     qualified, confirmed within 5 working days, 3 active shortlists at most;
-//     override: super admins only). Nothing is sent.
+//     override: super admins only). Refused (409 outreach_fee_minimum_missing)
+//     when the brief's currency has no minimum set. Nothing is sent.
 // The build reads the Creator Database again on commit, so the queued
 // shortlist is what the rules give now, not an old preview.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
@@ -47,6 +51,12 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
     const preview = await previewShortlist(supabase, caller, brief, { size, exclude })
     if (!commit) {return NextResponse.json({ preview })}
 
+    if (preview.fee_minimum === null) {
+      return NextResponse.json({
+        error: `No Infoishai fee minimum is set for ${brief.budget_currency}. A super admin sets it on the Team page (Managed deal fee minimum) before this shortlist is queued.`,
+        code: 'outreach_fee_minimum_missing', preview,
+      }, { status: 409 })
+    }
     if (preview.rows.length === 0) {return NextResponse.json({ error: 'No creator fits this brief yet. Check who was left out and why.', code: 'outreach_shortlist_empty', preview }, { status: 409 })}
     const { data: company } = await supabase.from('outreach_brands').select('company').eq('lead_id', brief.lead_id).maybeSingle()
     const name = (company?.company as string | null) ?? brief.lead_id

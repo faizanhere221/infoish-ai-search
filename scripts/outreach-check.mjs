@@ -5010,7 +5010,7 @@ async function shortlistChecks() {
   const sl = await import(tsUrl('src/lib/outreach/shortlist.ts'))
   const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_briefs_migration.sql'), 'utf8')
   const brief = (o = {}) => ({
-    budget_min: null, budget_max: 2000, budget_currency: 'USD', countries: ['US'], niches: ['AI & Machine Learning'], platforms: [], formats: [],
+    budget_min: null, budget_max: 2000, budget_currency: 'USD', budget_basis: 'total', countries: ['US'], niches: ['AI & Machine Learning'], platforms: [], formats: [],
     creators_wanted: 3, timeline_start: '2027-01-10', timeline_end: null, deliverables: null, source: null, notes: null, ...o,
   })
   const vet = (status, checked_at = '2026-12-01') => ({ status, verdict: status, checked_at, expires_on: null, reasons: [] })
@@ -5080,27 +5080,28 @@ async function shortlistChecks() {
   })
 
   await check('shortlist: fees 10% per row, $100 minimum once per deal, picks stay within the budget', () => {
-    const t = sl.shortlistTotals([{ price: 300, fee: 30 }, { price: 200, fee: 20 }], 'USD', 1000)
+    const usd = { basis: 'total', feeMinimum: 100 }
+    const t = sl.shortlistTotals([{ price: 300, fee: 30 }, { price: 200, fee: 20 }], 'USD', 1000, usd)
     assert.equal(t.creators_subtotal, 500)
     assert.equal(t.infoishai_fee, 100, '10% is 50: the $100 minimum applies')
     assert.ok(t.minimum_applied)
     assert.equal(t.total, 600)
-    const big = sl.shortlistTotals([{ price: 3000, fee: 300 }], 'USD', null)
+    const big = sl.shortlistTotals([{ price: 3000, fee: 300 }], 'USD', null, usd)
     assert.equal(big.infoishai_fee, 300)
     assert.ok(!big.minimum_applied)
-    assert.equal(sl.shortlistTotals([], 'USD', 100).infoishai_fee, 0, 'no creators, no fee')
+    assert.equal(sl.shortlistTotals([], 'USD', 100, usd).infoishai_fee, 0, 'no creators, no fee')
     const ranked = sl.rankCandidates([cand('C-1', 900), cand('C-2', 900), cand('C-3', 150)], brief({ budget_max: 1200 })).ranked
-    const pick = sl.pickShortlist(ranked, brief({ budget_max: 1200 }))
+    const pick = sl.pickShortlist(ranked, brief({ budget_max: 1200 }), null, 100)
     assert.deepEqual(pick.rows.map((r) => r.lead_id), ['C-3', 'C-1'], 'C-2 would pass 1,200; C-3 still fits')
     assert.equal(pick.totals.total, 1155, '1,050 + 10% fee 105')
     assert.ok(pick.totals.within_budget)
     assert.deepEqual(pick.overBudget.map((o) => o.lead_id), ['C-2'])
-    assert.equal(sl.pickShortlist(ranked, brief({ budget_max: null, creators_wanted: 1 })).rows.length, 1, 'size wanted')
+    assert.equal(sl.pickShortlist(ranked, brief({ budget_max: null, creators_wanted: 1 }), null, 100).rows.length, 1, 'size wanted')
   })
 
   await check('shortlist: CSV and text carry no vetting verdict or ids, cells cannot run as formulas', () => {
     const { ranked } = sl.rankCandidates([cand('C-1', 500, { name: '=HYPERLINK("x")' })], brief())
-    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief(), null, 100)
     const csv = sl.shortlistCsv(rows, totals)
     assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`), 'formula escaped')
     assert.ok(!/C-1\b/.test(csv) && !/green|amber/i.test(csv), 'no lead id or verdict')
@@ -5113,7 +5114,7 @@ async function shortlistChecks() {
 
   await check('shortlist: content version moves with creators, rates and total; Cuto text rules', () => {
     const { ranked } = sl.rankCandidates([cand('C-1', 500), cand('C-2', 400)], brief())
-    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief(), null, 100)
     const p = { creator_lead_ids: rows.map((r) => r.lead_id), rows, totals, left_out: [] }
     const v = sl.shortlistVersion(p)
     assert.match(v, /^v[0-9a-f]{16}$/)
@@ -5127,12 +5128,73 @@ async function shortlistChecks() {
 
   await check('shortlist: an edited item keeps rows and totals in step with the creators left', () => {
     const { ranked } = sl.rankCandidates([cand('C-1', 500), cand('C-2', 400)], brief())
-    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief(), null, 100)
     const out = sl.syncShortlistPayload({ creator_lead_ids: ['C-2'], rows, totals })
     assert.deepEqual(out.rows.map((r) => r.lead_id), ['C-2'])
     assert.equal(out.totals.creators_subtotal, 400)
     assert.equal(out.totals.total, 500)
     assert.deepEqual(sl.syncShortlistPayload({ creator_lead_ids: ['C-9'] }), { creator_lead_ids: ['C-9'] }, 'an agent shortlist without rows is untouched')
+    const old = { ...totals }
+    delete old.budget_basis
+    delete old.fee_minimum
+    const legacy = sl.syncShortlistPayload({ creator_lead_ids: ['C-2'], rows, totals: old })
+    assert.equal(legacy.totals.budget_basis, 'total', 'a shortlist built before schema 28 stays a total budget')
+    assert.equal(legacy.totals.fee_minimum, 100, 'with the USD minimum')
+  })
+
+  await check('briefs: budget basis per creator (default) or total, mirrored in the schema 28 migration', () => {
+    const sql28 = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_brief_budget_basis_migration.sql'), 'utf8')
+    assert.match(sql28, /SELECT 28 \$fn\$/, 'schema version 28')
+    assert.match(sql28, /outreach_schema_version\(\) < 27/, 'needs 27 first')
+    assert.match(sql28, /budget_basis TEXT NOT NULL DEFAULT 'per_creator'/)
+    for (const b of sl.BUDGET_BASES) {assert.ok(sql28.includes(`'${b}'`), `SQL allows ${b}`)}
+    assert.match(sql28, /'\{"GBP": 80, "EUR": 90\}'/, 'seeds the GBP / EUR minimums')
+    assert.equal(sl.validateBrief({}).values.budget_basis, 'per_creator', 'default per creator')
+    assert.equal(sl.validateBrief({ budget_basis: 'total' }).values.budget_basis, 'total')
+    assert.ok(sl.validateBrief({ budget_basis: 'monthly' }).errors.budget_basis)
+  })
+
+  await check('shortlist: per creator budget leaves out a rate plus 10% above the max, no cut across rows', () => {
+    const b = brief({ budget_basis: 'per_creator', budget_max: 1100, creators_wanted: null })
+    const { ranked, leftOut } = sl.rankCandidates([cand('C-1', 1000), cand('C-2', 1001), cand('C-3', 900), cand('C-4', 950)], b)
+    assert.deepEqual(ranked.map((r) => r.lead_id).sort(), ['C-1', 'C-3', 'C-4'], '1,000 + 100 = 1,100 fits; 1,001 + 100.10 does not')
+    assert.match(leftOut.find((l) => l.lead_id === 'C-2').reason, /plus 10% is above the \$1,100 per creator budget/)
+    const pick = sl.pickShortlist(ranked, b, null, 100)
+    assert.equal(pick.rows.length, 3, 'all three taken: the total (3,135) passes 1,100 and that is fine per creator')
+    assert.deepEqual(pick.overBudget, [])
+    assert.ok(pick.totals.within_budget)
+    assert.equal(pick.totals.budget_basis, 'per_creator')
+    assert.equal(pick.totals.total, 3135)
+    const tot = sl.rankCandidates([cand('C-1', 1050)], brief({ budget_max: 1100 }))
+    assert.equal(tot.ranked.length, 1, 'total basis: a single rate up to the max still ranks')
+  })
+
+  await check('shortlist: default size 5, still editable up to 50', () => {
+    assert.equal(sl.SHORTLIST_DEFAULT_SIZE, 5)
+    const many = Array.from({ length: 12 }, (_, i) => cand(`C-${i + 1}`, 100 + i))
+    const b = brief({ budget_basis: 'per_creator', budget_max: null, creators_wanted: null })
+    const { ranked } = sl.rankCandidates(many, b)
+    assert.equal(sl.pickShortlist(ranked, b, null, 100).rows.length, 5)
+    assert.equal(sl.pickShortlist(ranked, b, 8, 100).rows.length, 8)
+    assert.equal(sl.pickShortlist(ranked, b, 999, 100).rows.length, 12, 'capped at 50, here all 12')
+  })
+
+  await check('shortlist: deal minimum outside USD from the setting (GBP 80, EUR 90), never skipped', () => {
+    assert.equal(sl.feeMinimum('USD', { USD: 1 }), 100, 'USD is fixed at $100, never a setting')
+    assert.equal(sl.feeMinimum('GBP', {}), 80)
+    assert.equal(sl.feeMinimum('eur', null), 90)
+    assert.equal(sl.feeMinimum('GBP', { GBP: 85 }), 85, 'the setting wins over the default')
+    assert.equal(sl.feeMinimum('CAD', {}), null, 'no amount set: the build refuses to queue')
+    assert.equal(sl.feeMinimum('CAD', { CAD: 135 }), 135)
+    assert.deepEqual(sl.parseFeeMinimums({ gbp: '85', USD: 5, CAD: -1, AUD: 'x', SGD: 130 }), { GBP: 85, SGD: 130 })
+    const b = brief({ budget_currency: 'GBP', budget_basis: 'per_creator', budget_max: null })
+    const { ranked } = sl.rankCandidates([cand('C-1', 300, { rates: [{ platform: 'youtube', format: 'integration', price: 300, currency: 'GBP' }] })], b)
+    const pick = sl.pickShortlist(ranked, b, null, sl.feeMinimum('GBP', {}))
+    assert.equal(pick.totals.infoishai_fee, 80, '10% is 30: the GBP 80 minimum applies')
+    assert.ok(pick.totals.minimum_applied)
+    assert.equal(pick.totals.total, 380)
+    assert.match(sl.shortlistCsv(pick.rows, pick.totals), /Infoishai fee \(minimum £80 per deal\),,,,,,80\.00/)
+    assert.match(sl.shortlistPlainText(pick.rows, pick.totals), /Infoishai fee: £80 \(minimum £80 per deal\)/)
   })
 }
 

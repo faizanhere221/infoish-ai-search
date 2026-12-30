@@ -269,6 +269,62 @@ function AddMember() {
   )
 }
 
+// Managed deal fee minimum outside USD (schema 28 seeds GBP 80, EUR 90).
+// USD stays $100 (Terms). The shortlist builder uses these and refuses to
+// queue a brief in a currency with no minimum. Super admins change them.
+function FeeMinimumsCard({ isSuper }: { isSuper: boolean }) {
+  const { toast } = useOutreach()
+  const [mins, setMins] = useState<Record<string, number> | null>(null)
+  const [codes, setCodes] = useState<string[]>([])
+
+  const load = useCallback(async () => {
+    const res = await fetch('/api/admin/outreach/settings')
+    const data = await readJson<{ settings: { managed_fee_minimums?: Record<string, number> }; fee_min_currencies?: string[] }>(res)
+    if (res.ok) {
+      setMins(data.settings?.managed_fee_minimums ?? {})
+      setCodes(data.fee_min_currencies ?? [])
+    }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const save = async (code: string, raw: string) => {
+    const v = raw.trim() === '' ? null : Number(raw)
+    if (v !== null && (!Number.isFinite(v) || v <= 0)) {toast('error', 'A number above 0, or empty to remove it'); return}
+    if (v === (mins?.[code] ?? null)) {return}
+    const res = await fetch('/api/admin/outreach/settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ managed_fee_minimums: { [code]: v } }),
+    })
+    const data = await readJson<Record<string, unknown>>(res)
+    if (!res.ok) {toast('error', data.error ?? 'Save failed'); return}
+    toast('success', v === null ? `${code} minimum removed` : `${code} minimum saved`)
+    await load()
+  }
+
+  if (!mins) {return null}
+  return (
+    <Card title="Managed deal fee minimum">
+      <p className="mb-3 text-xs text-slate-500">
+        Infoishai&apos;s fee on a managed deal is 10% of the creator fees, at least $100 per deal. A brief in another currency uses the fixed amount here.
+        A currency with no amount gets no shortlist until one is set.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <span className="flex items-center gap-1 text-xs text-slate-400">USD <span className="rounded bg-slate-800 px-2 py-1 text-white">100</span></span>
+        {codes.map((c) => (
+          <label key={`${c}:${mins[c] ?? ''}`} className="flex items-center gap-1 text-xs text-slate-400">
+            {c}
+            <input type="number" min={1} disabled={!isSuper} defaultValue={mins[c] ?? ''} placeholder="not set"
+              onBlur={(e) => void save(c, e.target.value)}
+              className="w-24 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-right text-xs text-white disabled:opacity-60" aria-label={`Fee minimum in ${c}`} />
+          </label>
+        ))}
+      </div>
+      {!isSuper && <p className="mt-2 text-xs text-slate-500">Only a super admin changes these.</p>}
+    </Card>
+  )
+}
+
 export default function OutreachTeamPage() {
   useDocumentTitle('Outreach team')
   const { me, team, toast, refreshTeam, bump } = useOutreach()
@@ -385,6 +441,8 @@ export default function OutreachTeamPage() {
       </div>
 
       <DefaultOwnerRules />
+
+      <FeeMinimumsCard isSuper={isSuper} />
 
       {isSuper ? <AddMember /> : <p className="text-xs text-slate-500">Only a super admin adds or removes team members and changes roles.</p>}
 

@@ -83,7 +83,7 @@ async function loadShortlists(supabase: Supabase, base: string) {
     const briefIds = items.map((i) => (i.context as Record<string, unknown> | null)?.brief_id).filter((x): x is string => typeof x === 'string')
     const leadIds = items.map((i) => i.lead_id as string).filter(Boolean)
     const [briefs, brands] = await Promise.all([
-      briefIds.length ? supabase.from('brand_briefs').select('id, niches, countries, platforms, formats, creators_wanted, timeline_start, timeline_end, budget_max, budget_currency, deliverables').in('id', briefIds) : Promise.resolve({ data: [], error: null }),
+      briefIds.length ? supabase.from('brand_briefs').select('*').in('id', briefIds) : Promise.resolve({ data: [], error: null }),
       leadIds.length ? supabase.from('outreach_brands').select('lead_id, company').in('lead_id', leadIds) : Promise.resolve({ data: [], error: null }),
     ])
     if (briefs.error) {throw briefs.error}
@@ -108,6 +108,7 @@ async function loadShortlists(supabase: Supabase, base: string) {
             niches: b.niches, countries: b.countries, platforms: b.platforms, formats: b.formats, creators_wanted: b.creators_wanted,
             timeline_start: b.timeline_start, timeline_end: b.timeline_end,
             budget_max: b.budget_max === null ? null : Number(b.budget_max), budget_currency: String(b.budget_currency ?? 'USD').trim(),
+            budget_basis: b.budget_basis === 'total' ? 'total' : 'per_creator',
             deliverables: scrubPersonal(b.deliverables as string | null, 300),
           } : null,
           rows: rows.map((r) => ({ name: scrubPersonal(r.name, 120), link: r.link, platform: r.platform, format: r.format, price: r.price, fee: r.fee, currency: r.currency, why: r.why, verified_on: r.verified_on })),

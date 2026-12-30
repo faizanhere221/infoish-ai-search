@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
-import { activeShortlists, briefFromDb, briefView, loadBriefs, nicheErrors, BRIEF_COLUMNS } from '@/lib/outreach/briefs-server'
+import { activeShortlists, briefFromDb, briefView, briefWriteValues, loadBriefs, nicheErrors, BRIEF_COLUMNS } from '@/lib/outreach/briefs-server'
 import { MAX_ACTIVE_SHORTLISTS, validateBrief } from '@/lib/outreach/shortlist'
 import { NEEDS_BRIEFS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, leadAccess, leadNotFound, leadTypeFromSegment, mapDbError, unauthorized } from '@/lib/outreach/server'
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 }
 
 // POST: record a brief (staff who reach the lead). { budget_min?, budget_max?,
-// budget_currency?, countries[], niches[] (NICHES), platforms[], formats[],
+// budget_currency?, budget_basis? (per_creator default | total, schema 28), countries[], niches[] (NICHES), platforms[], formats[],
 // creators_wanted?, timeline_start?, timeline_end?, deliverables?, source?,
 // notes? }. One open brief per brand (409 when one is open: edit or close
 // it). A brief may be saved before it is qualified; the shortlist waits.
@@ -53,14 +53,17 @@ export async function POST(request: NextRequest, { params }: Params) {
     const nicheErr = values ? nicheErrors(values.niches) : null
     if (!values || nicheErr) {return NextResponse.json({ error: 'Check the brief', fields: nicheErr ? { ...errors, niches: nicheErr } : errors }, { status: 400 })}
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).briefs) {return NextResponse.json(NEEDS_BRIEFS_MIGRATION, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.briefs) {return NextResponse.json(NEEDS_BRIEFS_MIGRATION, { status: 409 })}
+    const write = briefWriteValues(values, features.budgetBasis)
+    if ('conflict' in write) {return NextResponse.json(write.conflict, { status: 409 })}
     if (!(await leadAccess(supabase, caller, 'brand', params.leadId))) {return leadNotFound()}
     const exists = await brandExists(supabase, params.leadId)
     if (exists === 'missing') {return leadNotFound()}
     if (exists === 'deleted') {return NextResponse.json({ error: 'This brand is deleted. Restore it first.', code: 'outreach_deleted' }, { status: 409 })}
 
     const { data, error } = await supabase.from('brand_briefs')
-      .insert({ ...values, lead_id: params.leadId, created_by: caller.userId, updated_by: caller.userId })
+      .insert({ ...write.row, lead_id: params.leadId, created_by: caller.userId, updated_by: caller.userId })
       .select(BRIEF_COLUMNS).single()
     if (error) {
       if (error.code === '23505') {return NextResponse.json({ error: 'This brand has an open brief. Edit it, or close it first.', code: 'outreach_brief_open' }, { status: 409 })}

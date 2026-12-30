@@ -10,6 +10,11 @@ import {
   isMissingSchema, NEEDS_ASSIGNMENT_MIGRATION, NEEDS_CLAIM_MIGRATION, NEEDS_MIGRATION, outreachFeatures,
 } from '@/lib/outreach/schema'
 import { adminOnly, getOutreachCaller, loadAssignDefaults, loadTeam, unauthorized } from '@/lib/outreach/server'
+import { CURRENCIES } from '@/lib/outreach/database'
+import { MANAGED_FEE_MIN_DEFAULTS, MANAGED_FEE_MIN_SETTING, parseFeeMinimums } from '@/lib/outreach/shortlist'
+
+// Currencies with a settable deal fee minimum (USD is fixed at $100).
+const FEE_MIN_CURRENCIES = CURRENCIES.filter((c) => c !== 'USD')
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
@@ -25,6 +30,10 @@ const patchSchema = z.object({
   assign_interested_owner: ownerId,
   // Leads one member claims per Karachi day (outreach_claim_migration.sql).
   claim_daily_cap: z.number().int().min(1).max(CLAIM_DAILY_CAP_MAX).optional(),
+  // Managed deal fee minimum per currency outside USD (super admins). A
+  // currency left out keeps its value; null removes it (GBP / EUR then fall
+  // back to the defaults 80 / 90, the minimum is never skipped).
+  managed_fee_minimums: z.record(z.enum(FEE_MIN_CURRENCIES as [string, ...string[]]), z.number().positive().max(1_000_000).nullable()).optional(),
 })
 
 // GET /api/admin/outreach/settings: { mailbox_window_hours, assign } (mailbox
@@ -43,16 +52,20 @@ export async function GET(request: NextRequest) {
       }
       throw error
     }
-    const [assign, features, capRow] = await Promise.all([
+    const [assign, features, capRow, feeRow] = await Promise.all([
       loadAssignDefaults(supabase),
       outreachFeatures(supabase),
       supabase.from('outreach_settings').select('value').eq('key', 'claim_daily_cap').maybeSingle(),
+      supabase.from('outreach_settings').select('value').eq('key', MANAGED_FEE_MIN_SETTING).maybeSingle(),
     ])
     return NextResponse.json({
       settings: {
         mailbox_window_hours: mailboxWindowHours(data?.value),
         claim_daily_cap: features.claim ? claimDailyCap(capRow.data?.value) : null,
+        // { GBP: 80, EUR: 90, ... }: the defaults with what was saved on top.
+        managed_fee_minimums: { ...MANAGED_FEE_MIN_DEFAULTS, ...parseFeeMinimums(feeRow.data?.value) },
       },
+      fee_min_currencies: FEE_MIN_CURRENCIES,
       assign,
       migrated: true,
       assignment: features.assignment,
@@ -108,6 +121,17 @@ export async function PATCH(request: NextRequest) {
       if (!(await outreachFeatures(supabase)).claim) {return NextResponse.json(NEEDS_CLAIM_MIGRATION, { status: 409 })}
       rows.push({ key: 'claim_daily_cap', value: claimCap, updated_by: caller.userId, updated_at: now })
     }
+    const feeMins = parsed.data.managed_fee_minimums
+    if (feeMins !== undefined) {
+      if (!caller.isSuperAdmin) {return NextResponse.json({ error: 'Only a super admin changes the fee minimums.' }, { status: 403 })}
+      const { data: cur, error: curErr } = await supabase.from('outreach_settings').select('value').eq('key', MANAGED_FEE_MIN_SETTING).maybeSingle()
+      if (curErr && !isMissingSchema(curErr)) {throw curErr}
+      const next: Record<string, number> = { ...parseFeeMinimums(cur?.value) }
+      for (const [code, v] of Object.entries(feeMins)) {
+        if (v === null) {delete next[code]} else {next[code] = Math.round(v * 100) / 100}
+      }
+      rows.push({ key: MANAGED_FEE_MIN_SETTING, value: next, updated_by: caller.userId, updated_at: now })
+    }
     if (rows.length === 0 && offKeys.length === 0) {return NextResponse.json({ error: 'Nothing to update' }, { status: 400 })}
 
     if (rows.length > 0) {
@@ -127,7 +151,7 @@ export async function PATCH(request: NextRequest) {
       entityType: 'outreach_settings',
       details: { ...Object.fromEntries(rows.map((r) => [r.key, r.value])), ...Object.fromEntries(offKeys.map((k) => [k, null])) },
     })
-    const message = hours !== undefined && rules.length === 0 && claimCap === undefined ? `A send now counts for ${hours} hours` : 'Settings saved'
+    const message = hours !== undefined && rules.length === 0 && claimCap === undefined && feeMins === undefined ? `A send now counts for ${hours} hours` : 'Settings saved'
     return NextResponse.json({
       message,
       settings: { mailbox_window_hours: hours ?? null, claim_daily_cap: claimCap ?? null },

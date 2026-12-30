@@ -119,15 +119,15 @@ Cuto takes over Agent 7's daily briefing. **The full contract Cuto follows is do
 
 People only: no agent key reaches these routes (403). A shortlist is built by the app's fixed rules, never by a model. Cuto reviews pending ones from its packet (`cuto:shortlist`, see Cuto).
 
-- **Brief** (`brand_briefs`): `lead_id`, `version`, `status` open / shortlisting / closed, `budget_min`, `budget_max`, `budget_currency`, `countries` (ISO codes), `niches` (NICHES), `platforms`, `formats`, `creators_wanted`, `timeline_start`, `timeline_end`, `deliverables`, `source`, `notes`, `confirmed_at`, `close_reason`. Qualified = budget + market + niche + timeline, confirmed within 5 working days.
-- **Shortlist item** (approvals `type: shortlist`, `agent: shortlist`): `context.brief_id`, `context.brief_version`; payload `creator_lead_ids`, `rows` (lead_id, name, link, platform, format, price, currency, fee, verified_on, why), `totals` (creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget), `left_out`.
+- **Brief** (`brand_briefs`): `lead_id`, `version`, `status` open / shortlisting / closed, `budget_min`, `budget_max`, `budget_currency`, `budget_basis` (schema 28: `per_creator` default, the max one creator costs with our 10%; or `total` for the deal), `countries` (ISO codes), `niches` (NICHES), `platforms`, `formats`, `creators_wanted`, `timeline_start`, `timeline_end`, `deliverables`, `source`, `notes`, `confirmed_at`, `close_reason`. Qualified = budget + market + niche + timeline, confirmed within 5 working days.
+- **Shortlist item** (approvals `type: shortlist`, `agent: shortlist`): `context.brief_id`, `context.brief_version`; payload `creator_lead_ids`, `rows` (lead_id, name, link, platform, format, price, currency, fee, verified_on, why), `totals` (currency, budget_basis, fee_minimum, creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget), `left_out`. Default size 5 (max 50). Deal minimum: $100 in USD, else `outreach_settings.managed_fee_minimums` (GBP 80, EUR 90 by default).
 
 | Who | Route | Body / answer |
 |---|---|---|
 | staff (members: own leads) | GET `/leads/brands/B-0123/briefs` | `{briefs (missing, qualified, stale), active_shortlists, max_active}` |
 | staff (members: own leads) | POST `/leads/brands/B-0123/briefs` | the brief fields; 409 `outreach_brief_open` when one is open |
 | staff (members: own leads) | PATCH `/briefs/<id>` | `{version, action: edit \| reconfirm \| close, brief?, close_reason?}` |
-| admins | POST `/briefs/<id>/shortlist` | `{version, commit, size?, exclude?, override? (super admins)}`; preview or one Approvals item |
+| admins | POST `/briefs/<id>/shortlist` | `{version, commit, size?, exclude?, override? (super admins)}`; preview (with `fee_minimum`) or one Approvals item; 409 `outreach_fee_minimum_missing` when the brief's currency has no minimum |
 
 ## Brand signals, sightings and top brands (schema 25)
 

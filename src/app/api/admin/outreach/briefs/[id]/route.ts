@@ -4,7 +4,7 @@ import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
 import { BRIEF_CLOSE_REASONS, validateBrief } from '@/lib/outreach/shortlist'
-import { BRIEF_COLUMNS, briefFromDb, briefView, loadBrief, nicheErrors } from '@/lib/outreach/briefs-server'
+import { BRIEF_COLUMNS, briefFromDb, briefView, briefWriteValues, loadBrief, nicheErrors } from '@/lib/outreach/briefs-server'
 import { NEEDS_BRIEFS_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, leadAccess, unauthorized } from '@/lib/outreach/server'
 
@@ -35,7 +35,8 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     if (!parsed.success) {return NextResponse.json({ error: 'Invalid input', fields: parsed.error.flatten().fieldErrors }, { status: 400 })}
     const { version, action } = parsed.data
     const supabase = createServerSupabase()
-    if (!(await outreachFeatures(supabase)).briefs) {return NextResponse.json(NEEDS_BRIEFS_MIGRATION, { status: 409 })}
+    const features = await outreachFeatures(supabase)
+    if (!features.briefs) {return NextResponse.json(NEEDS_BRIEFS_MIGRATION, { status: 409 })}
     const current = await loadBrief(supabase, params.id)
     if (!current || !(await leadAccess(supabase, caller, 'brand', current.lead_id))) {return notFound()}
     if (current.status === 'closed') {return NextResponse.json({ error: 'This brief is closed. Record a new brief for the brand.', code: 'outreach_brief_closed' }, { status: 409 })}
@@ -47,7 +48,9 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       const { values, errors } = validateBrief(parsed.data.brief ?? {})
       const nicheErr = values ? nicheErrors(values.niches) : null
       if (!values || nicheErr) {return NextResponse.json({ error: 'Check the brief', fields: nicheErr ? { ...errors, niches: nicheErr } : errors }, { status: 400 })}
-      update = { ...values, version: version + 1, updated_by: caller.userId, updated_at: now }
+      const write = briefWriteValues(values, features.budgetBasis)
+      if ('conflict' in write) {return NextResponse.json(write.conflict, { status: 409 })}
+      update = { ...write.row, version: version + 1, updated_by: caller.userId, updated_at: now }
     } else if (action === 'reconfirm') {
       update = { confirmed_at: now, updated_by: caller.userId, updated_at: now }
     } else {
