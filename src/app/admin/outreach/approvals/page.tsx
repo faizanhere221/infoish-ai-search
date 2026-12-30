@@ -9,7 +9,7 @@ import type { QueueSummary } from '@/lib/queue/rules'
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { ApprovalCard, type ApprovalItem } from '@/components/admin/outreach/ApprovalCard'
 import { AwayModeCard } from '@/components/admin/outreach/AwayModeCard'
-import { Card, ghostButtonClass, ProgressBar, selectClass } from '@/components/admin/outreach/ui'
+import { buttonClass, Card, ghostButtonClass, ProgressBar, selectClass } from '@/components/admin/outreach/ui'
 
 interface ListResponse {
   ready: boolean
@@ -76,7 +76,39 @@ export default function ApprovalsPage() {
     })()
   }, [waitingCount])
 
+  // "Approve all of today's" emails: on only after 14 clean days of sending and a super admin's switch (Sending page).
+  const [bulkEmails, setBulkEmails] = useState(false)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  useEffect(() => {
+    if (!me?.is_admin) {return}
+    void (async () => {
+      const res = await fetch('/api/admin/outreach/sending/status')
+      if (!res.ok) {setBulkEmails(false); return}
+      const body = await readJson<{ status?: { bulk_approve?: { on?: boolean } } }>(res)
+      setBulkEmails(Boolean(body.status?.bulk_approve?.on))
+    })()
+  }, [me, data])
+
   if (me && !me.is_admin) {return <p className="text-sm text-slate-400">Only admins review agent work.</p>}
+
+  const todayPkt = new Date(Date.now() + 5 * 3_600_000).toISOString().slice(0, 10)
+  const todaysEmails = (data?.approvals ?? []).filter((a) => a.type === 'outreach_email' && a.status === 'pending'
+    && new Date(Date.parse(a.created_at) + 5 * 3_600_000).toISOString().slice(0, 10) === todayPkt)
+  const approveTodaysEmails = async () => {
+    if (!window.confirm(`Approve ${todaysEmails.length} email${todaysEmails.length === 1 ? '' : 's'} drafted today, as written?`)) {return}
+    setBulkBusy(true)
+    let ok = 0
+    for (const a of todaysEmails) {
+      const res = await fetch(`/api/admin/outreach/approvals/${encodeURIComponent(a.id)}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision: 'approve' }),
+      })
+      if (res.ok) {ok += 1}
+    }
+    setBulkBusy(false)
+    toast(ok === todaysEmails.length ? 'success' : 'warn', `${ok} of ${todaysEmails.length} emails approved.`)
+    bump()
+    await load()
+  }
 
   const decide = async (item: ApprovalItem, decision: ApprovalDecision, body: Record<string, unknown>): Promise<boolean> => {
     const res = await fetch(`/api/admin/outreach/approvals/${encodeURIComponent(item.id)}`, {
@@ -226,6 +258,11 @@ export default function ApprovalsPage() {
           {(data?.agents ?? []).map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
         {data && <span className="text-xs text-slate-500">{data.total.toLocaleString()} item{data.total === 1 ? '' : 's'}</span>}
+        {bulkEmails && status === 'pending' && todaysEmails.length > 0 && (
+          <button className={buttonClass} disabled={bulkBusy} onClick={() => void approveTodaysEmails()}>
+            Approve all of today&apos;s emails ({todaysEmails.length})
+          </button>
+        )}
       </div>
 
       {loading && !data ? (

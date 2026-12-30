@@ -20,7 +20,7 @@ import {
   VETTING_PERIOD_LABELS, VETTING_SOURCE_LABELS, vettingReasons, vettingVerdict, verifiedLine,
   type VettingCountry, type VettingPeriod, type VettingSource, type VettingSummary,
 } from '@/lib/outreach/vetting'
-import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+import { buttonClass, ExternalLink, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 
 export type ApprovalItem = ApprovalRow & {
   lead_name: string | null
@@ -460,6 +460,8 @@ export function ApprovalCard({ item, onDecide }: {
             <ShortlistVetting ids={(payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string')} vetting={item.shortlist_vetting} />
           )}
 
+          {item.type === 'outreach_email' && <EmailDetails payload={payload} pending={pending} onChange={setPayload} />}
+
           {appliesChange && !seo && (
             <div className="rounded-lg border border-slate-800 p-3">
               <p className="mb-2 text-xs uppercase tracking-wide text-slate-500">Change to apply when approved</p>
@@ -482,10 +484,13 @@ export function ApprovalCard({ item, onDecide }: {
           {!seo && (item.draft !== null || ['reply', 'dm', 'question'].includes(item.type)) && (
             <div>
               <p className="mb-1 flex items-center gap-1 text-xs uppercase tracking-wide text-slate-500">
-                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : post ? 'Post text' : 'Draft'}{pending ? ' (edit in place)' : ''}
+                <Pencil className="h-3 w-3" /> {item.type === 'question' ? 'Question for you' : post ? 'Post text' : item.type === 'outreach_email' ? 'Email body' : 'Draft'}{pending ? ' (edit in place)' : ''}
               </p>
               <textarea value={draft} onChange={(e) => setDraft(e.target.value)} readOnly={!pending} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))}
                 className={cn(inputClass, 'font-sans leading-relaxed')} />
+              {item.type === 'outreach_email' && pending && (
+                <p className="mt-1 text-xs text-slate-500">Approving queues it: the runner sends it in the recipient&apos;s window, after the claim checks pass again.</p>
+              )}
               {item.type === 'reply' && pending && (
                 <p className="mt-1 text-xs text-slate-500">Nothing is sent yet: approving marks the draft approved. Copy it into the mailbox to reply.</p>
               )}
@@ -501,7 +506,7 @@ export function ApprovalCard({ item, onDecide }: {
 
           {pending && (
             <div className="flex flex-wrap justify-end gap-2">
-              <button disabled={busy} onClick={() => setDialog('redo')} className={ghostButtonClass}><RotateCcw className="h-4 w-4" /> Redo</button>
+              {item.type !== 'outreach_email' && <button disabled={busy} onClick={() => setDialog('redo')} className={ghostButtonClass}><RotateCcw className="h-4 w-4" /> Redo</button>}
               <button disabled={busy} onClick={() => setDialog('reject')} className={ghostButtonClass}><X className="h-4 w-4" /> Reject</button>
               <button disabled={busy || !edited} onClick={() => void decide('edit_approve')} className={ghostButtonClass} title={edited ? '' : 'Edit the draft or the change first'}>
                 <Pencil className="h-4 w-4" /> Edit &amp; approve
@@ -569,6 +574,37 @@ function BriefShortlist({ rows, totals, approved, review, version }: { rows: Sho
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+// An email to send (schema 29): who it goes to, from which mailbox and when,
+// the stored signal its first line comes from (with the source), and the
+// subject, editable before approving.
+function EmailDetails({ payload, pending, onChange }: { payload: Payload; pending: boolean; onChange: (p: Payload) => void }) {
+  const line = (payload.line ?? null) as { kind?: string; text?: string; source_url?: string; evidence?: string; seen_on?: string } | null
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-800 p-3 text-sm">
+      <dl className="grid gap-x-4 gap-y-1 md:grid-cols-2">
+        <div className="flex gap-2"><dt className="text-slate-500">To:</dt><dd className="text-slate-200">{String(payload.to_name ?? '')} {payload.to ? `<${String(payload.to)}>` : ''}{payload.title ? `, ${String(payload.title)}` : ''}</dd></div>
+        <div className="flex gap-2"><dt className="text-slate-500">From:</dt><dd className="text-slate-200">{String(payload.mailbox_address ?? '')}</dd></div>
+        <div className="flex gap-2"><dt className="text-slate-500">Window:</dt><dd className="text-slate-200">{String(payload.window ?? 'the thread window')}</dd></div>
+        <div className="flex gap-2"><dt className="text-slate-500">Template:</dt><dd className="text-slate-200">{String(payload.template ?? '')}</dd></div>
+      </dl>
+      {line && (
+        <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-2">
+          <p className="text-xs text-slate-500">
+            First line from the {String(line.kind ?? '').replace(/_/g, ' ')} signal{line.seen_on ? ` (seen ${line.seen_on})` : ''}:{' '}
+            <ExternalLink href={line.source_url ?? null}>source</ExternalLink>
+          </p>
+          {line.evidence && <p className="mt-1 text-xs text-slate-400">Evidence: {line.evidence}</p>}
+        </div>
+      )}
+      <label className="block text-xs uppercase tracking-wide text-slate-500">
+        Subject
+        <input className={cn(inputClass, 'mt-1 normal-case')} value={String(payload.email_subject ?? '')} readOnly={!pending} maxLength={200}
+          onChange={(e) => onChange({ ...payload, email_subject: e.target.value })} />
+      </label>
     </div>
   )
 }

@@ -3,15 +3,17 @@ import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
-import { GATE_MANUAL_ITEMS, SEND_MODES, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS, parseGate } from '@/lib/outreach/sending'
-import { loadSendSettings, sendingStatus } from '@/lib/outreach/sending-server'
+import { GATE_MANUAL_ITEMS, SEND_MODES, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS, mailboxEnableProblems, parseGate, warmupWeek } from '@/lib/outreach/sending'
+import { karachiToday } from '@/lib/outreach/rules'
+import { loadSendMailboxes, loadSendSettings, sendingStatus } from '@/lib/outreach/sending-server'
 import { NEEDS_SENDING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { adminOnly, getOutreachCaller, superAdminOnly, unauthorized } from '@/lib/outreach/server'
 
 export const dynamic = 'force-dynamic'
 export const fetchCache = 'force-no-store'
 
-// GET /api/admin/outreach/sending (admins): the status the Sending page shows.
+// GET /api/admin/outreach/sending (admins): the status the Sending page
+// shows, and every mailbox with its sending fields and what it lacks.
 export async function GET(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -19,7 +21,15 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = createServerSupabase()
     if (!(await outreachFeatures(supabase)).sending) {return NextResponse.json(NEEDS_SENDING_MIGRATION, { status: 409 })}
-    return NextResponse.json({ status: await sendingStatus(supabase) })
+    const today = karachiToday()
+    const [status, mailboxes] = await Promise.all([sendingStatus(supabase), loadSendMailboxes(supabase)])
+    return NextResponse.json({
+      status,
+      mailboxes: mailboxes.map((m) => ({
+        ...m, problems: mailboxEnableProblems(m),
+        warmup_week: m.send_warmup_started_on ? warmupWeek(m.send_warmup_started_on, m.send_warmup_held_days, today) : null,
+      })),
+    })
   } catch (err) {
     captureError(err, { route: 'GET /api/admin/outreach/sending' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
@@ -74,7 +84,7 @@ export async function PATCH(request: NextRequest) {
       if (b.bulk_approve) {
         const status = await sendingStatus(supabase)
         if (!status.bulk_approve.unlocked) {
-          return NextResponse.json({ error: `"Approve all of today's" unlocks after 14 clean days of sending. ${status.bulk_approve.reason ?? ''}`.trim(), code: 'outreach_bulk_locked' }, { status: 409 })
+          return NextResponse.json({ error: `"Approve all of today's" turns on only after 14 clean days of sending. ${status.bulk_approve.reason ?? ''}`.trim(), code: 'outreach_bulk_locked' }, { status: 409 })
         }
         row(SEND_SETTING.bulkApprove, true)
       } else {off.push(SEND_SETTING.bulkApprove)}
