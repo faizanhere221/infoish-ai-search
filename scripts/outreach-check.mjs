@@ -5664,6 +5664,13 @@ async function discoveryChecks() {
     assert.equal(t.by_kind.brand.added, 1)
   })
 
+  await check('discovery: the backup gate route, the Import warning and the 12-month cleanup in the daily cron', () => {
+    const gate = read('src/app/api/admin/outreach/discovery/backup/route.ts')
+    assert.ok(gate.includes('backupNeeded(pending)') && gate.includes("caller.agentName !== 'creator_discovery'"))
+    assert.ok(read('src/app/admin/outreach/import/page.tsx').includes('/api/admin/outreach/discovery/backup'))
+    assert.ok(read('src/app/api/cron/daily-summary/route.ts').includes("rpc('outreach_discovery_retention')"))
+  })
+
   await check('discovery 1.6 feedback: outcome per suggestion from the lead and the fit check, newest first, capped', () => {
     const base = { skip_reason: null, fail_reason: null, niche: 'Developer Tools', channel_url: null, domain: null, creator_lead_id: null, brand_lead_id: null }
     const f = dv.discoveryFeedback([

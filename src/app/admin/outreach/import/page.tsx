@@ -75,6 +75,17 @@ export default function OutreachImportPage() {
       }
     })()
   }, [])
+  // The YouTube finder is the backup to Cuto: it should run only while the
+  // Check queue is short (null = unknown, or before the discovery migration).
+  const [backupGate, setBackupGate] = useState<{ run: boolean; pending_checks: number; threshold: number } | null>(null)
+  useEffect(() => {
+    void (async () => {
+      const res = await fetch('/api/admin/outreach/discovery/backup')
+      if (!res.ok) {return}
+      const data = await readJson<{ run: boolean; pending_checks: number | null; threshold: number }>(res)
+      if (typeof data.pending_checks === 'number') {setBackupGate({ run: data.run, pending_checks: data.pending_checks, threshold: data.threshold })}
+    })()
+  }, [])
 
   const [fileName, setFileName] = useState('')
   const [fileType, setFileType] = useState<ImportFileType | ''>('')
@@ -281,6 +292,11 @@ export default function OutreachImportPage() {
             </select>
           )}
         </div>
+        {leadType === 'creator' && backupGate && !backupGate.run && (
+          <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">
+            {backupGate.pending_checks} creators from Cuto wait in the Check queue. The YouTube finder is the backup and runs only under {backupGate.threshold}: check the queue first.
+          </div>
+        )}
         {fileError && (
           <div className="mt-3 rounded-lg border border-amber-800 bg-amber-950/50 px-3 py-2 text-sm text-amber-200">{fileError}</div>
         )}

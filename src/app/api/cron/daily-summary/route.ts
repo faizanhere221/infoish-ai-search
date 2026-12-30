@@ -159,6 +159,20 @@ export async function GET(request: NextRequest) {
       captureError(retention.error, { route: 'GET /api/cron/daily-summary', step: 'outreach_retention' })
     }
 
+    // Discovery (schema 30): Cuto's suggestions that never became leads
+    // (skipped, failed) go after 12 months. Not tied to the retention
+    // switch: these rows are our own suggestion log, not leads. A missing
+    // function (before the migration) or a failure doesn't fail the run.
+    let discoveryRemoved: number | null = null
+    const { data: discoveryCount, error: discoveryError } = await supabase.rpc('outreach_discovery_retention')
+    if (discoveryError) {
+      if (discoveryError.code !== 'PGRST202' && discoveryError.code !== '42883') {
+        captureError(discoveryError, { route: 'GET /api/cron/daily-summary', step: 'outreach_discovery_retention' })
+      }
+    } else {
+      discoveryRemoved = Number(discoveryCount ?? 0)
+    }
+
     // Approval queue expiry (v4.1 section 3): Tier 1 proposals past 14 days,
     // briefs past 21 days, creator replies deferred at 72 hours then closed
     // when low value. Nothing is sent or published. A failure is reported
@@ -170,7 +184,7 @@ export async function GET(request: NextRequest) {
       captureError(err, { route: 'GET /api/cron/daily-summary', step: 'queue_expiry' })
     }
 
-    return NextResponse.json({ usersConsidered: userIdsToProcess.length, summariesSent: sent, founderEmails, outreachNoReply, outreachRetention, queueExpiry })
+    return NextResponse.json({ usersConsidered: userIdsToProcess.length, summariesSent: sent, founderEmails, outreachNoReply, outreachRetention, discoveryRemoved, queueExpiry })
   } catch (error) {
     captureError(error, { route: 'GET /api/cron/daily-summary' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
