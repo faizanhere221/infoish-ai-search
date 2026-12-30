@@ -5326,6 +5326,57 @@ async function sendingChecks() {
     assert.match(sql, /outreach_fit_daily_cap/)
     assert.equal(sd.FIT_PAGES_PER_DAY, 40)
   })
+
+  const mbx = (o = {}) => ({
+    id: 'm1', address: 'faizan@trysend.co', sender_first_name: 'Faizan', sender_title: 'Founder', signature: 'Faizan Islam, Founder, Infoishai',
+    is_active: true, send_enabled: true, send_paused_at: null, send_cap_brands: 5, send_cap_creators: 3,
+    send_warmup_started_on: null, send_warmup_held_days: 0, dns_check: { ok: true }, ...o,
+  })
+
+  await check('sending: the gate before the first send (privacy, opt-out, signatures, claim checks)', () => {
+    const none = sd.sendGate({}, [mbx()], true)
+    assert.equal(none.ok, false)
+    assert.deepEqual(none.items.filter((i) => !i.ok).map((i) => i.key), ['privacy_approved', 'opt_out_confirmed'])
+    const signed = { privacy_approved: { by: 'u', at: '2027-01-04T10:00:00Z' }, opt_out_confirmed: { by: 'u', at: '2027-01-04T10:00:00Z' } }
+    assert.equal(sd.sendGate(signed, [mbx()], true).ok, true)
+    assert.equal(sd.sendGate(signed, [], true).ok, false, 'no sending mailbox')
+    assert.equal(sd.sendGate(signed, [mbx({ signature: '' })], true).ok, false, 'a mailbox without a signature')
+    assert.equal(sd.sendGate(signed, [mbx()], false).ok, false, 'before the migration')
+    assert.deepEqual(sd.parseGate({ privacy_approved: { by: 'u', at: 'x' }, opt_out_confirmed: 'yes' }), { privacy_approved: { by: 'u', at: 'x' }, opt_out_confirmed: null })
+  })
+
+  await check('sending: a mailbox turns on only with DNS, identity and an allowed address; capacity and the mailbox pick', () => {
+    assert.deepEqual(sd.mailboxEnableProblems(mbx()), [])
+    assert.ok(sd.mailboxEnableProblems(mbx({ dns_check: null })).some((p) => /DNS/.test(p)))
+    assert.ok(sd.mailboxEnableProblems(mbx({ address: 'faizan@infoishai.com' })).length > 0)
+    assert.ok(sd.mailboxEnableProblems(mbx({ sender_title: null })).some((p) => /title/.test(p)))
+    const today = '2027-01-04'
+    // Never sent: warm-up week 1 = 2 brands + 1 creator.
+    assert.deepEqual(sd.sendCapacity([mbx()], today), { brand: 2, creator: 1, total: 3 })
+    // Week 3 = 5 + 3; paused and off mailboxes count 0.
+    const a = mbx({ id: 'a', address: 'a@x.co', send_warmup_started_on: '2026-12-21' })
+    const b = mbx({ id: 'b', address: 'b@x.co', send_warmup_started_on: '2026-12-21', send_paused_at: '2027-01-03T00:00:00Z' })
+    const c = mbx({ id: 'c', address: 'c@x.co', send_warmup_started_on: '2026-12-21', send_enabled: false })
+    assert.deepEqual(sd.sendCapacity([a, b, c], today), { brand: 5, creator: 3, total: 8 })
+    const d = mbx({ id: 'd', address: 'd@x.co', send_warmup_started_on: '2026-12-21' })
+    const load = new Map([['a', 4]])
+    assert.equal(sd.pickMailbox([a, d], 'brand', today, load).id, 'd', 'the one with the most room')
+    assert.equal(load.get('d'), 1)
+    for (let i = 0; i < 3; i++) {sd.pickMailbox([a, d], 'brand', today, load)}
+    assert.equal(load.get('a') + load.get('d'), 8)
+    sd.pickMailbox([a, d], 'brand', today, load)
+    sd.pickMailbox([a, d], 'brand', today, load)
+    assert.equal(sd.pickMailbox([a, d], 'brand', today, load), null, 'no room left')
+    assert.equal(sd.pickMailbox([b, c], 'brand', today, new Map()), null, 'paused / off mailboxes never picked')
+  })
+
+  await check('sending: the next person at a company carries its first-line signal (outreach_send_due)', () => {
+    const due = sql.slice(sql.indexOf('FUNCTION outreach_send_due'), sql.indexOf('FUNCTION outreach_fit_check_add'))
+    assert.match(due, /AS line,/)
+    assert.match(due, /AS fit/)
+    assert.match(due, /s\.kind <> 'competitor_of'/)
+  })
+
 }
 
 await brandSignalsChecks()

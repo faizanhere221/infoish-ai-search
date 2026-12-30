@@ -20,6 +20,9 @@ export const APPROVAL_TYPES = [
   // Agent 1 (posting, supabase/posting_agent_migration.sql): a LinkedIn post
   // draft; approving posts nothing (a person copies it and marks it posted).
   'post_draft',
+  // A brand or creator email in approve-each mode (supabase/outreach_sending_migration.sql):
+  // made only by the planner (/api/admin/outreach/sending/plan); approving queues it for the sender.
+  'outreach_email',
 ] as const
 export type ApprovalType = (typeof APPROVAL_TYPES)[number]
 
@@ -28,7 +31,7 @@ export const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
   report: 'Report', rule_change: 'Rule change', status_change: 'Status change',
   database_update: 'Creator Database', partner_link: 'Partner', opt_out: 'Opt-out',
   seo_proposal: 'SEO change', brief: 'Blog brief', task: 'Task for you', blog_draft: 'Blog draft',
-  post_draft: 'Post draft',
+  post_draft: 'Post draft', outreach_email: 'Email to send',
 }
 
 // Approving one of these applies the change, as the approving admin,
@@ -127,6 +130,10 @@ export interface ApprovalContext {
   // Drafted late: it waited in outreach_pending_drafts while the queue was full.
   late_reply?: boolean
   late_days?: number
+  // Emails to send (set by outreach_send_draft(), never by POST /approvals).
+  send_id?: string
+  kind?: string | null
+  mailbox_id?: string | null
   // Agent 1 post drafts (set by /api/admin/posts, never by POST /approvals).
   channel?: string | null
   slot?: string | null
@@ -335,6 +342,12 @@ export function checkApprovalPayload(
       const bad = Object.keys(errors)[0]
       if (bad) {return { ok: false, error: `partner.${bad}: ${errors[bad]}` }}
       return { ok: true, payload: { partner: values, lead_ids: leadIds } }
+    }
+    case 'outreach_email': {
+      // Only the email subject is editable here (the body is the draft); the rest stays as the planner wrote it.
+      const subject = typeof payload.email_subject === 'string' ? payload.email_subject.trim() : ''
+      if (!subject || subject.length > 200) {return { ok: false, error: 'The email subject is 1 to 200 characters' }}
+      return { ok: true, payload: { ...(item.payload ?? {}), email_subject: subject } }
     }
     default:
       return { ok: true, payload }

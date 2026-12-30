@@ -166,6 +166,10 @@ export async function POST(request: NextRequest) {
     if (input.type === 'post_draft' || input.type === 'post') {
       return NextResponse.json({ error: 'Add post drafts through /api/admin/posts/drafts' }, { status: 400 })
     }
+    // Emails come only from the sending planner (fixed templates, every check first).
+    if (input.type === 'outreach_email') {
+      return NextResponse.json({ error: 'Emails are drafted by /api/admin/outreach/sending/plan' }, { status: 400 })
+    }
     if (caller.agentName === 'posting' && input.type !== 'question') {
       return NextResponse.json({ error: 'The posting agent adds only questions here' }, { status: 403 })
     }

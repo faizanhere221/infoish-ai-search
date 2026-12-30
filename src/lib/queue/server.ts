@@ -48,7 +48,7 @@ export function countQueue(items: QueueItem[]): QueueCounts & { seo_tier1: numbe
   const c = { actionable: 0, creator_replies: 0, seo_tier1: 0, seo_briefs: 0, seed_pending: 0, post_drafts: 0 }
   for (const i of items) {
     const k = queueKind(i)
-    if (k !== 'report' && k !== 'post_draft') {c.actionable++}
+    if (k !== 'report' && k !== 'post_draft' && k !== 'email') {c.actionable++}
     if (k === 'creator_reply') {c.creator_replies++}
     if (k === 'seo_tier1') {c.seo_tier1++}
     if (k === 'seo_brief') {c.seo_briefs++}

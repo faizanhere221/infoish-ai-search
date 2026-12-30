@@ -26,7 +26,11 @@ export const AGENT_KEY_PREFIX = 'iak_'
 // it checked on the public page (sightings:write, schema 25), and a review
 // note + cover email on a pending shortlist (cuto:shortlist, schema 27; it
 // never changes the shortlist's rows, rates or creators).
-export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research', 'cuto'] as const
+// sender: the email sender on Faizan's PC (agents/sender, schema 29). It
+// plans drafts, claims what the server allows, sends and reports. It never
+// picks a recipient, a mailbox or words itself. brand_discovery also runs
+// the homepage fit check (fit:check) from the same PC.
+export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research', 'cuto', 'sender'] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
 export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
 
@@ -198,6 +202,23 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     label: 'Propose a new SEO seed (a rule_change item in Approvals; never activates it)',
     rules: [{ method: 'POST', path: new RegExp(`^${S}/seed/propose$`) }],
   },
+  // ── Sending (schema 29) ──
+  'outreach:send': {
+    label: 'Sender: plan email drafts, claim approved emails, report each result (never chooses who or what)',
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/sending/status$`) },
+      { method: 'POST', path: new RegExp(`^${O}/sending/plan$`) },
+      { method: 'POST', path: new RegExp(`^${O}/sending/claim$`) },
+      { method: 'POST', path: new RegExp(`^${O}/sending/sends/${ID}/result$`) },
+    ],
+  },
+  'fit:check': {
+    label: "Homepage fit check: the next brands' homepages and the results (40 pages a day)",
+    rules: [
+      { method: 'GET', path: new RegExp(`^${O}/sending/fit/next$`) },
+      { method: 'POST', path: new RegExp(`^${O}/sending/fit/results$`) },
+    ],
+  },
   // ── Agent 1 (posting) ──
   'posts:draft': {
     label: "Read the week's posting facts and redo requests, and save post drafts to Approvals (never posts anything)",
@@ -240,7 +261,7 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // writes CRM data or approvals.
   briefing: ['briefing:read', 'runs:write'],
   creator_discovery: ['match:read', 'runs:write', 'learnings:write'],
-  brand_discovery: ['match:read', 'runs:write', 'learnings:write'],
+  brand_discovery: ['match:read', 'fit:check', 'runs:write', 'learnings:write'],
   shortlists: ['database:read', 'leads:read', 'approvals:write', 'runs:write', 'learnings:write'],
   // Agent 1 drafts posts through /api/admin/posts (checked there) and adds
   // only questions to Approvals; it never posts (Faizan, 2026-12-29).
@@ -256,6 +277,8 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // lacks it: make a new one). cuto:shortlist: its review of a pending
   // shortlist (schema 27; older keys lack it).
   cuto: ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'runs:write'],
+  // The sender (agents/sender on Faizan's PC): no model, no lead write route.
+  sender: ['outreach:send', 'runs:write'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {

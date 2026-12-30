@@ -424,3 +424,98 @@ export const QUEUE_WAIT_LABELS: Record<string, string> = {
   no_mx: 'The email domain has no MX record',
   no_mailbox: 'No sending mailbox with room',
 }
+
+// ─── The gate before the first send ──────────────────────────────────────────
+
+export interface GateSign { by: string; at: string }
+export interface GateSetting { privacy_approved?: GateSign | null; opt_out_confirmed?: GateSign | null }
+export const GATE_MANUAL_ITEMS = ['privacy_approved', 'opt_out_confirmed'] as const
+export type GateManualItem = (typeof GATE_MANUAL_ITEMS)[number]
+export interface GateItem { key: string; label: string; ok: boolean; detail: string | null }
+
+export function parseGate(v: unknown): GateSetting {
+  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const sign = (x: unknown): GateSign | null => {
+    const r = x && typeof x === 'object' ? (x as Record<string, unknown>) : null
+    return r && typeof r.by === 'string' && typeof r.at === 'string' ? { by: r.by, at: r.at } : null
+  }
+  return { privacy_approved: sign(o.privacy_approved), opt_out_confirmed: sign(o.opt_out_confirmed) }
+}
+
+/**
+ * The checklist before any email goes: privacy wording approved and opt-out
+ * handling confirmed (a super admin ticks both), every sending mailbox has
+ * its name, title and signature (the STOP line and company line are in
+ * every template), DNC and fingerprint checks at claim (outreach_send_blocker(),
+ * there from schema 29).
+ */
+export function sendGate(g: GateSetting, sendingMailboxes: SendingMailbox[], schemaOk: boolean): { ok: boolean; items: GateItem[] } {
+  const missing = sendingMailboxes.map((m) => ({ m, miss: mailboxIdentityMissing(m) })).filter((x) => x.miss.length > 0)
+  const items: GateItem[] = [
+    { key: 'privacy_approved', label: 'Privacy policy wording on how we contact people approved', ok: Boolean(g.privacy_approved), detail: g.privacy_approved ? `Approved ${g.privacy_approved.at.slice(0, 10)}` : null },
+    { key: 'opt_out_confirmed', label: 'Opt-out handling checked live (a STOP reply reaches Approvals and the DNC list)', ok: Boolean(g.opt_out_confirmed), detail: g.opt_out_confirmed ? `Confirmed ${g.opt_out_confirmed.at.slice(0, 10)}` : null },
+    {
+      key: 'signatures', label: 'Every sending mailbox has a name, title and signature (company address and STOP line are in every template)',
+      ok: sendingMailboxes.length > 0 && missing.length === 0,
+      detail: sendingMailboxes.length === 0 ? 'No mailbox is turned on for sending.' : missing.length ? missing.map((x) => `${x.m.address}: ${x.miss.join(', ')}`).join('; ') : null,
+    },
+    { key: 'claim_checks', label: 'DNC and fingerprint checks run at every claim', ok: schemaOk, detail: schemaOk ? null : 'Run supabase/outreach_sending_migration.sql.' },
+  ]
+  return { ok: items.every((i) => i.ok), items }
+}
+
+// ─── Mailboxes ───────────────────────────────────────────────────────────────
+
+export interface SendMailboxRow extends SendingMailbox {
+  is_active: boolean
+  send_enabled: boolean
+  send_paused_at: string | null
+  send_cap_brands: number
+  send_cap_creators: number
+  send_warmup_started_on: string | null
+  send_warmup_held_days: number
+  dns_check: { ok?: boolean } | null
+}
+
+/** Why a mailbox can't be turned on for sending (empty = it can). */
+export function mailboxEnableProblems(m: SendMailboxRow): string[] {
+  const out: string[] = []
+  const p = mailboxSendProblem(m.address)
+  if (p) {out.push(p)}
+  if (!m.is_active) {out.push('The mailbox is not active.')}
+  if (!m.dns_check?.ok) {out.push('Run the DNS check first: MX, SPF, DKIM and DMARC must all pass.')}
+  const miss = mailboxIdentityMissing(m)
+  if (miss.length) {out.push(`Add the ${miss.join(', ')}.`)}
+  return out
+}
+
+export const isSendingMailbox = (m: SendMailboxRow): boolean => m.is_active && m.send_enabled && !m.send_paused_at
+
+export function mailboxCapToday(m: SendMailboxRow, stream: SendStream, today: string): number {
+  return mailboxSendCap(m.send_warmup_started_on, m.send_warmup_held_days, stream === 'brand' ? m.send_cap_brands : m.send_cap_creators, stream, today)
+}
+
+/** Today's capacity: the sum of every sending mailbox's cap per stream. */
+export function sendCapacity(mailboxes: SendMailboxRow[], today: string): { brand: number; creator: number; total: number } {
+  const live = mailboxes.filter(isSendingMailbox)
+  const brand = live.reduce((n, m) => n + mailboxCapToday(m, 'brand', today), 0)
+  const creator = live.reduce((n, m) => n + mailboxCapToday(m, 'creator', today), 0)
+  return { brand, creator, total: brand + creator }
+}
+
+/**
+ * The mailbox for a new company: the one with the most room (today's cap
+ * less what it sent today and what waits for it), ties by address. null =
+ * no mailbox has room. `load` counts per mailbox id; the pick adds one.
+ */
+export function pickMailbox(mailboxes: SendMailboxRow[], stream: SendStream, today: string, load: Map<string, number>): SendMailboxRow | null {
+  let best: SendMailboxRow | null = null
+  let bestRoom = 0
+  for (const m of [...mailboxes].sort((a, b) => a.address.localeCompare(b.address))) {
+    if (!isSendingMailbox(m)) {continue}
+    const room = mailboxCapToday(m, stream, today) - (load.get(m.id) ?? 0)
+    if (room > bestRoom) {best = m; bestRoom = room}
+  }
+  if (best) {load.set(best.id, (load.get(best.id) ?? 0) + 1)}
+  return best
+}

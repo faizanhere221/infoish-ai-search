@@ -11,10 +11,11 @@ import { ApplyError, applyApproval } from '@/lib/outreach/approvals-apply'
 import { isSeoAgentItem, isSeoItem } from '@/lib/seo/approval-rules'
 import { applySeoApproval, closeSeoItem, SeoApplyError } from '@/lib/seo/approvals'
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
-import { NEEDS_AGENTS_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
+import { NEEDS_AGENTS_MIGRATION, NEEDS_SENDING_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { checkShortlistVetting } from '@/lib/outreach/vetting-server'
 import { releaseBriefAfterReject } from '@/lib/outreach/briefs-server'
-import { adminOnly, getOutreachCaller, unauthorized } from '@/lib/outreach/server'
+import { adminOnly, getOutreachCaller, mapDbError, unauthorized } from '@/lib/outreach/server'
+import { emailProblems } from '@/lib/outreach/sending'
 import { checkPostText, isPostChannel, type PostTrack } from '@/lib/posts/rules'
 import { nameCheck } from '@/lib/posts/server'
 import { syncPostDecision } from '@/lib/posts/drafts-server'
@@ -130,6 +131,30 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
       }
     }
 
+    // An email to send (schema 29): checked again with the person's edits,
+    // and only while its send still waits for this decision. Redo has no
+    // agent to send it back to: edit it, or reject it.
+    const sendId = item.type === 'outreach_email' && typeof item.context?.send_id === 'string' ? item.context.send_id : null
+    if (item.type === 'outreach_email') {
+      if (!(await outreachFeatures(supabase)).sending) {return NextResponse.json(NEEDS_SENDING_MIGRATION, { status: 409 })}
+      if (decision === 'redo') {return NextResponse.json({ error: 'Emails are not redrafted. Edit it and approve, or reject it.' }, { status: 400 })}
+      if (!sendId) {return NextResponse.json({ error: 'This email item has no send.' }, { status: 409 })}
+      const { data: send, error: sendErr } = await supabase.from('outreach_sends').select('id, status, cancelled_reason').eq('id', sendId).maybeSingle()
+      if (sendErr) {throw sendErr}
+      if (!send || send.status !== 'pending_approval') {
+        await supabase.from('approvals').update({
+          status: 'rejected', closed_reason: 'superseded', decided_at: new Date().toISOString(),
+          decision_note: `The email is ${send ? String(send.status) : 'gone'}${send?.cancelled_reason ? ` (${String(send.cancelled_reason)})` : ''}.`, updated_at: new Date().toISOString(),
+        }).eq('id', item.id).eq('status', 'pending')
+        return NextResponse.json({ error: 'This email no longer waits for approval (the lead replied, opted out or was stopped). The item is closed.', code: 'outreach_send_closed' }, { status: 409 })
+      }
+      if (decision === 'approve' || decision === 'edit_approve') {
+        const payload = ((update.payload as Record<string, unknown> | undefined) ?? item.payload ?? {}) as Record<string, unknown>
+        const problems = emailProblems(String(payload.email_subject ?? ''), String((update.draft as string | null | undefined) ?? item.draft ?? ''))
+        if (problems.length) {return NextResponse.json({ error: `The email breaks the sending rules: ${problems.join(' ')}`, code: 'email_rules', problems }, { status: 400 })}
+      }
+    }
+
     // Claim it.
     const { data: claimed, error: claimError } = await supabase.from('approvals').update(update)
       .eq('id', item.id).eq('status', 'pending').select('*').maybeSingle()
@@ -158,6 +183,23 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
           status: 'pending', decided_by: null, decided_at: null, decision_note: null, apply_error: message, updated_at: new Date().toISOString(),
         }).eq('id', decided.id)
         return NextResponse.json({ error: message, code: 'approval_apply_failed' }, { status: known ? err.status : 500 })
+      }
+    }
+
+    // The send follows its item: approved (with the edits) for the next claim, or cancelled.
+    if (sendId) {
+      const payload = (decided.payload ?? {}) as Record<string, unknown>
+      const { error: decideErr } = await supabase.rpc('outreach_send_decide', {
+        p_send_id: sendId, p_decision: decision, p_subject: String(payload.email_subject ?? '') || null,
+        p_body: decided.draft ?? null, p_user_id: caller.userId,
+      })
+      if (decideErr) {
+        captureError(decideErr, { route: 'PATCH /api/admin/outreach/approvals/[id]', step: 'send_decide', id: decided.id })
+        await supabase.from('approvals').update({
+          status: 'pending', decided_by: null, decided_at: null, decision_note: null, apply_error: 'Could not update the email. Try again.', updated_at: new Date().toISOString(),
+        }).eq('id', decided.id)
+        const mapped = mapDbError(decideErr)
+        return NextResponse.json({ error: mapped?.message ?? 'Could not update the email.', code: 'approval_apply_failed' }, { status: mapped?.status ?? 500 })
       }
     }
 

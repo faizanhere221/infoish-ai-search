@@ -324,9 +324,11 @@ BEGIN
       v_skipped := v_skipped + 1;
       CONTINUE;
     END IF;
-    INSERT INTO approvals (type, agent, priority, lead_type, lead_id, subject, note, context, payload, dedupe_key)
+    -- The body is the item's draft (edited on the card like a reply); the
+    -- email subject sits in the payload.
+    INSERT INTO approvals (type, agent, priority, lead_type, lead_id, subject, note, draft, context, payload, dedupe_key)
     VALUES ('outreach_email', 'sender', 'normal', v_send.stream, coalesce(v_send.brand_lead_id, v_send.creator_lead_id),
-            left(coalesce(r #>> '{approval,subject}', v_send.subject), 300), r #>> '{approval,note}',
+            left(coalesce(r #>> '{approval,subject}', v_send.subject), 300), r #>> '{approval,note}', v_send.body,
             jsonb_build_object('send_id', v_send.id, 'kind', v_send.kind, 'mailbox_id', v_send.mailbox_id),
             coalesce(r #> '{approval,payload}', '{}'::jsonb) || jsonb_build_object('send_id', v_send.id),
             'send:' || v_send.id)
@@ -767,7 +769,19 @@ BEGIN
                                   OR (d.key_type = 'domain' AND d.key_value = split_part(c.email_norm, '@', 2)))
                   AND NOT EXISTS (SELECT 1 FROM outreach_sends s2 WHERE s2.contact_id = c.id AND s2.status <> 'cancelled')
                 ORDER BY CASE c.role_tag WHEN 'decision_maker' THEN 0 WHEN 'marketing' THEN 1 WHEN 'partnerships' THEN 2 ELSE 3 END,
-                         c.is_primary DESC, c.created_at, c.id LIMIT 1) AS contact
+                         c.is_primary DESC, c.created_at, c.id LIMIT 1) AS contact,
+               (SELECT jsonb_build_object('id', s.id, 'kind', s.kind, 'source_url', s.source_url, 'evidence', s.evidence,
+                                          'detail', s.detail, 'seen_on', s.seen_on, 'event_on', s.event_on,
+                                          'platform', bs.platform, 'sighting_seen_on', bs.seen_on)
+                FROM brand_signals s LEFT JOIN brand_sightings bs ON bs.id = s.sighting_id
+                WHERE s.lead_id = b.lead_id AND s.removed_at IS NULL AND s.kind <> 'competitor_of'
+                  AND (outreach_brand_signal_points(s.kind, coalesce(s.event_on, s.seen_on), v_today) > 0
+                       OR (s.kind = 'launch' AND coalesce(s.event_on, s.seen_on) > v_today - 180))
+                ORDER BY CASE s.kind WHEN 'sponsors_creators' THEN 0 WHEN 'funding' THEN 1 WHEN 'launch' THEN 2 WHEN 'ai_saas_fit' THEN 3 WHEN 'yc' THEN 4 ELSE 9 END,
+                         coalesce(s.event_on, s.seen_on) DESC, s.id
+                LIMIT 1) AS line,
+               (SELECT jsonb_build_object('outcome', f.outcome, 'category', f.category, 'decision', f.decision, 'checked_on', f.checked_on)
+                FROM brand_fit_checks f WHERE f.lead_id = b.lead_id ORDER BY f.created_at DESC LIMIT 1) AS fit
         FROM outreach_brands b
         WHERE b.deleted_at IS NULL AND b.status IN ('contacted', 'followed_up', 'no_reply')
           AND EXISTS (SELECT 1 FROM outreach_sends f WHERE f.brand_lead_id = b.lead_id AND f.kind = 'follow_up' AND f.status = 'sent')

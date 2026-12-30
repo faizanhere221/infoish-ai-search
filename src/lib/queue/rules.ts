@@ -32,7 +32,7 @@ export const CLOSED_REASONS = ['expired', 'stale_low_value', 'superseded'] as co
 export type ClosedReason = (typeof CLOSED_REASONS)[number]
 
 export type QueueKind =
-  | 'opt_out' | 'brand_reply' | 'creator_reply' | 'crm_change' | 'seo_tier1' | 'seo_brief' | 'seed' | 'report' | 'post_draft' | 'other'
+  | 'opt_out' | 'brand_reply' | 'creator_reply' | 'crm_change' | 'seo_tier1' | 'seo_brief' | 'seed' | 'report' | 'post_draft' | 'email' | 'other'
 
 export interface QueueItem {
   type: string
@@ -54,6 +54,9 @@ export function queueKind(i: QueueItem): QueueKind {
   if (i.type === 'report') {return 'report'}
   // Post drafts have their own cap of 6 and never count toward the 25.
   if (i.type === 'post_draft') {return 'post_draft'}
+  // Emails to send (approve-each mode): their own cap, today's sending
+  // capacity, checked by the planner (outreach_send_draft()); never in the 25.
+  if (i.type === 'outreach_email') {return 'email'}
   if (i.type === 'seo_proposal' && Number(i.payload?.tier) === 1) {return 'seo_tier1'}
   if (i.type === 'brief') {return 'seo_brief'}
   if (i.type === 'rule_change' && i.payload?.seed_id) {return 'seed'}
@@ -82,7 +85,7 @@ export type GenerationDecision = { ok: true } | { ok: false; code: 'queue_full';
 /** May an agent add this item now? (POST /api/admin/outreach/approvals). */
 export function generationAllowed(i: QueueItem, c: QueueCounts): GenerationDecision {
   const kind = queueKind(i)
-  if (isProtected(kind, i.priority) || kind === 'report' || kind === 'post_draft') {return { ok: true }}
+  if (isProtected(kind, i.priority) || kind === 'report' || kind === 'post_draft' || kind === 'email') {return { ok: true }}
   // A late reply (waited PENDING_DRAFT_LATE_DAYS in outreach_pending_drafts) is
   // drafted at any queue length instead of waiting again.
   if (kind === 'creator_reply' && i.context?.late_reply === true) {return { ok: true }}
