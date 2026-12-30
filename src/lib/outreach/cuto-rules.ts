@@ -5,7 +5,7 @@
 // [/report|/status] and /api/admin/outreach/briefing/handover. The contract
 // Cuto follows is docs/cuto-schema.md: change both together.
 
-export const CUTO_SCHEMA_VERSION = '1.3'
+export const CUTO_SCHEMA_VERSION = '1.4'
 export const CUTO_TIMEZONE = 'Asia/Karachi'
 /** Display contract: the top 5 decisions in detail, every other decision as a count by type. */
 export const CUTO_TOP_N = 5
@@ -463,12 +463,13 @@ function shiftDay(day: string, n: number): string {
 
 /** How the API behaves, sent with every briefing so Cuto never guesses. The full contract: docs/cuto-schema.md. */
 export const CUTO_DOCS = {
-  contract: 'docs/cuto-schema.md (schema 1.3)',
+  contract: 'docs/cuto-schema.md (schema 1.4)',
   auth: 'Authorization: Bearer iak_... (the cuto agent key). Checked on every request: the key, the account (role agent, active) and the scope.',
   scopes: {
     'cuto:fetch': 'GET /api/admin/outreach/briefing/cuto',
     'cuto:report': 'POST /api/admin/outreach/briefing/cuto/report',
     'sightings:write': 'POST /api/admin/outreach/sightings (brand sightings you checked on the public video or post itself; schema 1.3, a key made before it lacks this scope)',
+    'cuto:shortlist': 'POST /api/admin/outreach/briefing/cuto/shortlist-review (a review note and a cover-email draft for a pending shortlist; schema 1.4, a key made before it lacks this scope)',
     'runs:write': 'POST /api/admin/outreach/agent-runs, PATCH /api/admin/outreach/agent-runs/<id>, GET /api/admin/outreach/agent-runs/latest, GET /api/admin/outreach/agent-runs/usage (Cuto\'s own runs and cost; fetches and reports are logged by the backend itself)',
   },
   display: `Show the top ${CUTO_TOP_N} decisions in detail, in the backend order; every other decision as a count by type with its admin link. The backend owns the ranking: never reorder. A different order goes in the report's optional suggested_reorder, saved for review, never compared.`,
@@ -494,6 +495,7 @@ export const CUTO_DOCS = {
   logging: 'Every fetch is an agent_runs row (agent cuto, counts.kind briefing_fetch, status ok or error, the digest). Every report is a row with counts.kind briefing_report, the delivery status and the comparison; the 21:15 fallback reads both.',
   top_brands: 'top_brands (schema 1.3, information only, not in the report): brands still at Found with sourced signals and a work-email contact ready, best 5 with the reason, plus counts (ready, needs contacts). Show one line of counts and the 5 with their links. Never invent or add a reason; never name a brand to another brand or creator.',
   sightings: 'POST /api/admin/outreach/sightings { sightings: [{ brand_lead_id? | brand_name + brand_domain, creator_lead_id, content_url, seen_on, evidence_type, note? }] } (1..50): only sightings you checked on the public page itself (YouTube "Includes paid promotion" label, #ad / #sponsored, "sponsored by", sponsor link, creator code, "Paid partnership" label). Never from YouTube API fields. A new domain becomes a Found brand on the sponsor list. One result per row.',
+  shortlists: 'shortlists (schema 1.4, information only, not in the report): pending shortlists built from a brand brief, oldest first (5 at most), each with approval_id, shortlist_version, the brief, rows and totals. For each one not reviewed at this version (reviewed_version differs), POST /api/admin/outreach/briefing/cuto/shortlist-review { idempotency_key, run_id (this fetch), approval_id, shortlist_version, review_note, cover_email? }. The note says what to check (fit to the brief, budget, gaps); the cover email is a draft for Faizan to send with the shortlist. You never change creators, rates, fees or totals: say it in the note. No dashes, email addresses, phone numbers or links other than https://infoishai.com; never "escrow" or "no platform fees". A changed shortlist answers 409 cuto_shortlist_changed: fetch again.',
   posts: 'posts (schema 1.2, information only, not in the report): Agent 1 LinkedIn post drafts. Show to_post (approved, not posted yet, suggested for today or overdue) with the link, and the counts. Post drafts waiting in Approvals are ordinary decisions (type post_draft). null until the posting migration has run.',
   privacy: 'No message bodies, email addresses or phone numbers. Names that are only an email address come as null. Mailboxes appear by id and label, never by address.',
   times: `Every timestamp is ISO 8601 UTC; period from / to are ISO dates; briefing_date and the window are ${CUTO_TIMEZONE} (UTC+5, no DST). Money is in major units (550.00 USD).`,

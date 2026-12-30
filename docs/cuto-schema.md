@@ -1,4 +1,6 @@
-# Cuto daily briefing: API contract, schema 1.3
+# Cuto daily briefing: API contract, schema 1.4
+
+Schema 1.4 (additive): the packet adds `shortlists`, pending shortlists built from a brand brief, and Cuto may send a review note and a cover-email draft for each (`cuto:shortlist`). Information only: `shortlists` is not in the digest and the report does not cover it. A 1.3 report works unchanged.
 
 Schema 1.3 (additive): the packet adds `top_brands`, the brands to contact first, and Cuto may record brand sightings it checked (`sightings:write`). Information only: `top_brands` is not in the digest and the report does not cover it. A 1.2 report works unchanged.
 
@@ -17,9 +19,10 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 | `cuto:fetch` | `GET /api/admin/outreach/briefing/cuto?date=YYYY-MM-DD[&mode=test]` | Fetch the packet. Every fetch is logged by the backend. |
 | `cuto:report` | `POST /api/admin/outreach/briefing/cuto/report` | Confirm delivery and say what was shown. |
 | `sightings:write` | `POST /api/admin/outreach/sightings` | Record brand sightings you checked on the public video or post itself (schema 1.3; a key made before it lacks this scope). |
+| `cuto:shortlist` | `POST /api/admin/outreach/briefing/cuto/shortlist-review` | A review note and a cover-email draft on a pending shortlist (schema 1.4; a key made before it lacks this scope). Never changes the shortlist. |
 | `runs:write` | `POST /api/admin/outreach/agent-runs`, `PATCH /api/admin/outreach/agent-runs/<id>`, `GET /api/admin/outreach/agent-runs/latest`, `GET /api/admin/outreach/agent-runs/usage` | Cuto's own run log and model cost. Not needed for fetch or report: the backend logs those itself. |
 
-`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the four scopes above. Every other route answers 403.
+`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the five scopes above. Every other route answers 403.
 
 ## Daily timeline (PKT = Asia/Karachi, UTC+5, no DST)
 
@@ -68,6 +71,37 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 Answer 200: `{ message, results: [{ row, ok, brand_lead_id, brand_created, duplicate, sighting_id } | { row, ok: false, error, code? }] }`. One bad row never stops the others. The brand is found by lead id or domain; a new domain becomes a Found brand on the sponsor list, unassigned. A domain on the do-not-contact list, a removed brand's fingerprint or a deleted brand is skipped with the reason. The same brand and page again answers `duplicate: true`. Each sighting adds the brand's "Sponsors creators" signal. Cuto never removes a sighting (admins do on the brand).
 
 **Daily cap on new brands:** your key adds at most 20 new brands per day (Karachi day, midnight PKT) through sightings. Past it, a row that would create a brand answers `ok: false`, `code: "outreach_sighting_brand_cap"` (status 429 in the row); sightings of brands already in the CRM still go in. Send the rest the next day. Brands you add show "Added by Cuto" to the team. Before the backend's schema 26 a row for a domain the CRM does not have answers `code: "outreach_needs_migration"` (409): send only brands already in the CRM until then.
+
+## Shortlist reviews (`cuto:shortlist`, schema 1.4)
+
+The packet's `shortlists` (null before the backend's schema 27):
+
+```
+{ pending: number,                  // every pending brief shortlist
+  items: [{                         // oldest first, 5 at most
+    approval_id, shortlist_version: "v<16 hex>", brand, lead_id, created_at,
+    brief: { niches, countries, platforms, formats, creators_wanted, timeline_start, timeline_end, budget_max, budget_currency, deliverables } | null,
+    rows: [{ name, link, platform, format, price, fee, currency, why: [string], verified_on }],
+    totals: { currency, creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget },
+    left_out: number,               // creators the rules left out (the reasons are on the card)
+    reviewed_version: string | null, // the version your last review covered
+    admin_link }] }
+```
+
+For each item whose `reviewed_version` differs from `shortlist_version`:
+
+`POST /api/admin/outreach/briefing/cuto/shortlist-review`
+
+```
+{ idempotency_key: string,          // 8 to 100 of A-Z a-z 0-9 . _ : -
+  run_id: string,                   // the fetch whose packet you read (last 26 hours)
+  approval_id: string,
+  shortlist_version: "v<16 hex>",   // as the packet gave it
+  review_note: string,              // 1 to 2000: fit to the brief, budget, gaps, what Faizan should check
+  cover_email?: string }            // 1 to 3000: a draft Faizan sends with the shortlist
+```
+
+Answer 201 `{ message, review }`; the same key and body again: 200 `idempotent_replay`. Refused: 400 `cuto_review_rules` with `problems` (no em or en dashes, email addresses, phone numbers, links other than https://infoishai.com, "escrow" or "no platform fees"); 404 `cuto_unknown_shortlist` / `cuto_unknown_run`; 409 `cuto_shortlist_changed` (fetch again: the rows changed), `cuto_shortlist_reviewed` (this version has a review), `cuto_shortlist_closed` (decided), `cuto_idempotency_conflict`. The body has no other field: you never change creators, rates, fees or totals. If you think a creator should go, say so in the note. Nothing is sent to the brand: Faizan approves and sends.
 
 ## Freshness
 

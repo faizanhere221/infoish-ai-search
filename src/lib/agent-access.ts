@@ -23,7 +23,9 @@ export const AGENT_KEY_PREFIX = 'iak_'
 // and proposes a new one (a rule_change approval); it never activates a seed.
 // cuto: the assistant that takes over Agent 7's daily briefing. It reads one
 // briefing and reports what it delivered. Its one CRM write: brand sightings
-// it checked on the public page (sightings:write, schema 25).
+// it checked on the public page (sightings:write, schema 25), and a review
+// note + cover email on a pending shortlist (cuto:shortlist, schema 27; it
+// never changes the shortlist's rows, rates or creators).
 export const AGENT_NAMES = ['outreach', 'briefing', 'creator_discovery', 'brand_discovery', 'shortlists', 'posting', 'seo', 'writer', 'seo_research', 'cuto'] as const
 export type AgentName = (typeof AGENT_NAMES)[number]
 export const AGENT_EMAIL_DOMAIN = 'agents.invalid'
@@ -112,6 +114,10 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
   'cuto:report': {
     label: "Confirm delivery of Cuto's daily briefing",
     rules: [{ method: 'POST', path: new RegExp(`^${O}/briefing/cuto/report$`) }],
+  },
+  'cuto:shortlist': {
+    label: 'Cuto: a review note and a cover-email draft on a pending shortlist (never its rows)',
+    rules: [{ method: 'POST', path: new RegExp(`^${O}/briefing/cuto/shortlist-review$`) }],
   },
   // Schema 1.0 name for fetch + report together; kept so a key made before
   // 1.1 keeps working. New keys get cuto:fetch and cuto:report.
@@ -247,8 +253,9 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // Cuto: its briefing and the report on it; every fetch is logged by the
   // briefing route itself, runs:write is for its other runs. sightings:write:
   // brand sightings it verified (POST /sightings; a key made before schema 25
-  // lacks it: make a new one).
-  cuto: ['cuto:fetch', 'cuto:report', 'sightings:write', 'runs:write'],
+  // lacks it: make a new one). cuto:shortlist: its review of a pending
+  // shortlist (schema 27; older keys lack it).
+  cuto: ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'runs:write'],
 }
 
 export function scopeAllows(scopes: readonly string[], method: string, pathname: string): boolean {

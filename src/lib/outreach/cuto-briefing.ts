@@ -11,6 +11,8 @@ import { fetchAllRows } from '@/lib/outreach/server'
 import { cutoPostsSection, mondayOf, type CutoPostRow, type CutoPostsSection } from '@/lib/posts/rules'
 import { postingSchemaVersion, readPostingSettings } from '@/lib/posts/server'
 import { captureError } from '@/lib/error-tracking'
+import { outreachFeatures } from '@/lib/outreach/schema'
+import { shortlistVersion, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -63,6 +65,61 @@ async function loadPosts(supabase: Supabase, date: string, base: string): Promis
     return cutoPostsSection((rows.data ?? []) as CutoPostRow[], date, settings.launch_date, base)
   } catch (err) {
     captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_posts' })
+    return null
+  }
+}
+
+// Schema 1.4, information only: pending shortlists built from a brand
+// brief, with their content version, for Cuto's review note and cover email
+// (POST .../briefing/cuto/shortlist-review). null before schema 27.
+export const CUTO_SHORTLISTS_MAX = 5
+async function loadShortlists(supabase: Supabase, base: string) {
+  try {
+    if (!(await outreachFeatures(supabase)).briefs) {return null}
+    const { data, error, count } = await supabase.from('approvals').select('id, lead_id, created_at, context, payload', { count: 'exact' })
+      .eq('type', 'shortlist').eq('agent', 'shortlist').eq('status', 'pending').order('created_at', { ascending: true }).limit(CUTO_SHORTLISTS_MAX)
+    if (error) {throw error}
+    const items = data ?? []
+    const briefIds = items.map((i) => (i.context as Record<string, unknown> | null)?.brief_id).filter((x): x is string => typeof x === 'string')
+    const leadIds = items.map((i) => i.lead_id as string).filter(Boolean)
+    const [briefs, brands] = await Promise.all([
+      briefIds.length ? supabase.from('brand_briefs').select('id, niches, countries, platforms, formats, creators_wanted, timeline_start, timeline_end, budget_max, budget_currency, deliverables').in('id', briefIds) : Promise.resolve({ data: [], error: null }),
+      leadIds.length ? supabase.from('outreach_brands').select('lead_id, company').in('lead_id', leadIds) : Promise.resolve({ data: [], error: null }),
+    ])
+    if (briefs.error) {throw briefs.error}
+    if (brands.error) {throw brands.error}
+    const briefBy = new Map((briefs.data ?? []).map((b) => [b.id as string, b]))
+    const brandBy = new Map((brands.data ?? []).map((b) => [b.lead_id as string, b.company as string | null]))
+    return {
+      pending: count ?? items.length,
+      items: items.map((i) => {
+        const ctx = (i.context ?? {}) as Record<string, unknown>
+        const payload = (i.payload ?? {}) as Record<string, unknown>
+        const b = briefBy.get(String(ctx.brief_id)) as Record<string, unknown> | undefined
+        const rows = (Array.isArray(payload.rows) ? payload.rows : []) as ShortlistRow[]
+        const review = (ctx.cuto_review ?? null) as { shortlist_version?: string; at?: string } | null
+        return {
+          approval_id: i.id as string,
+          shortlist_version: shortlistVersion(payload),
+          brand: scrubPersonal(brandBy.get(i.lead_id as string) ?? null, 120),
+          lead_id: i.lead_id as string,
+          created_at: i.created_at as string,
+          brief: b ? {
+            niches: b.niches, countries: b.countries, platforms: b.platforms, formats: b.formats, creators_wanted: b.creators_wanted,
+            timeline_start: b.timeline_start, timeline_end: b.timeline_end,
+            budget_max: b.budget_max === null ? null : Number(b.budget_max), budget_currency: String(b.budget_currency ?? 'USD').trim(),
+            deliverables: scrubPersonal(b.deliverables as string | null, 300),
+          } : null,
+          rows: rows.map((r) => ({ name: scrubPersonal(r.name, 120), link: r.link, platform: r.platform, format: r.format, price: r.price, fee: r.fee, currency: r.currency, why: r.why, verified_on: r.verified_on })),
+          totals: (payload.totals ?? null) as ShortlistTotals | null,
+          left_out: Array.isArray(payload.left_out) ? payload.left_out.length : 0,
+          reviewed_version: review?.shortlist_version ?? null,
+          admin_link: `${base}/admin/outreach/approvals#approval-${i.id as string}`,
+        }
+      }),
+    }
+  } catch (err) {
+    captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_shortlists' })
     return null
   }
 }
@@ -328,11 +385,12 @@ function numbers(today: BriefingFacts, yesterday: BriefingFacts, pending: number
 }
 
 export async function buildCutoBriefing(supabase: Supabase, date: string, base: string, now = new Date()) {
-  const [facts, yesterday, decisions, posts] = await Promise.all([
+  const [facts, yesterday, decisions, posts, shortlists] = await Promise.all([
     loadBriefingFacts(supabase, date),
     loadBriefingFacts(supabase, addDays(date, -1)),
     loadDecisions(supabase, now, base),
     loadPosts(supabase, date, base),
+    loadShortlists(supabase, base),
   ])
   const problems = await loadProblems(supabase, facts, now, base)
   const dealValues = await brandValues(supabase, facts.deals.map((d) => d.lead_id))
@@ -454,6 +512,8 @@ export async function buildCutoBriefing(supabase: Supabase, date: string, base: 
           admin_link: `${base}/admin/outreach/brands/top`,
         }
       : null,
+    // Schema 1.4, information only: never in the digest or the report comparison.
+    shortlists,
     docs: CUTO_DOCS,
   }
 

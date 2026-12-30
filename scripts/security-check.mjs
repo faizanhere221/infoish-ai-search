@@ -124,7 +124,7 @@ const OUTREACH_TOKEN = getEnv('OUTREACH_TOKEN')
 const SEO_AGENT_KEY = getEnv('SEO_AGENT_KEY')
 const WRITER_AGENT_KEY = getEnv('WRITER_AGENT_KEY')
 const SEO_RESEARCH_AGENT_KEY = getEnv('SEO_RESEARCH_AGENT_KEY')
-// CUTO_AGENT_KEY: Cuto's key (cuto:fetch + cuto:report + sightings:write + runs:write). Read-only
+// CUTO_AGENT_KEY: Cuto's key (cuto:fetch + cuto:report + cuto:shortlist + sightings:write + runs:write). Read-only
 // checks: a bad date, a bad mode and an invalid report body answer 400, and a
 // well-formed report for an unknown run_id 404, before anything is logged.
 const CUTO_AGENT_KEY = getEnv('CUTO_AGENT_KEY')

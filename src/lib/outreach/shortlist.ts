@@ -365,3 +365,49 @@ export function syncShortlistPayload(payload: Record<string, unknown>): Record<s
   const currency = typeof t.currency === 'string' ? t.currency : 'USD'
   return { ...payload, rows, totals: shortlistTotals(rows, currency, typeof t.budget_max === 'number' ? t.budget_max : null) }
 }
+
+// ─── Cuto's review (schema 27, packet 1.4) ───────────────────────────────────
+// Cuto reads a pending shortlist in its packet and sends a review note and a
+// cover-email draft for Faizan. It never changes rows, rates or creators.
+
+export const CUTO_REVIEW_NOTE_MAX = 2000
+export const CUTO_COVER_EMAIL_MAX = 3000
+
+function fnv1a(s: string, seed: number): string {
+  let h = seed >>> 0
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/**
+ * The content version of a shortlist: changes when a creator, a rate or the
+ * total changes. A review names the version it read; a different one is
+ * refused (the rows changed since). Not a security hash.
+ */
+export function shortlistVersion(payload: Record<string, unknown>): string {
+  const ids = Array.isArray(payload.creator_lead_ids) ? payload.creator_lead_ids.map(String) : []
+  const rows = Array.isArray(payload.rows)
+    ? (payload.rows as Partial<ShortlistRow>[]).map((r) => [r.lead_id ?? '', r.platform ?? '', r.format ?? '', Number(r.price ?? 0), Number(r.fee ?? 0), r.currency ?? ''])
+    : []
+  const t = (payload.totals && typeof payload.totals === 'object' ? payload.totals : {}) as Partial<ShortlistTotals>
+  const s = JSON.stringify([ids, rows, Number(t.total ?? 0), t.currency ?? ''])
+  return `v${fnv1a(s, 0x811c9dc5)}${fnv1a(s, 0x01000193)}`
+}
+
+/** What blocks Cuto's text: dashes, contact details, links off infoishai.com, fee claims we never make. */
+export function cutoReviewProblems(note: string, cover: string | null): string[] {
+  const out: string[] = []
+  for (const [label, t] of [['review_note', note], ['cover_email', cover ?? '']] as const) {
+    if (!t) {continue}
+    if (/[\u2013\u2014]/.test(t)) {out.push(`${label}: no em or en dashes`)}
+    if (/[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(t)) {out.push(`${label}: no email addresses`)}
+    if (/\+\d[\d\s().-]{7,}\d|\b\d{3}[\s.-]\d{3}[\s.-]\d{4}\b/.test(t)) {out.push(`${label}: no phone numbers`)}
+    const links = t.match(/https?:\/\/[^\s)]+/gi) ?? []
+    if (links.some((l) => !/^https:\/\/(www\.)?infoishai\.com(\/|$)/i.test(l))) {out.push(`${label}: links only to https://infoishai.com`)}
+    if (/\bescrow\b/i.test(t) || /\bno platform fees?\b/i.test(t)) {out.push(`${label}: never "escrow" or "no platform fees"`)}
+  }
+  return out
+}

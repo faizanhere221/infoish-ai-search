@@ -3603,7 +3603,9 @@ async function cutoChecks() {
     for (const [m, p] of [['GET', O + '/briefing/cuto'], ['POST', O + '/briefing/cuto/report'], ['POST', O + '/agent-runs']]) {
       assert.ok(ak.scopeAllows(cuto, m, p), m + ' ' + p)
     }
-    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'sightings:write', 'runs:write'])
+    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'runs:write'])
+    assert.ok(ak.scopeAllows(cuto, 'POST', O + '/briefing/cuto/shortlist-review'), 'cuto reviews shortlists')
+    assert.ok(!ak.scopeAllows(cuto, 'POST', O + '/briefs/x/shortlist') && !ak.scopeAllows(cuto, 'PATCH', O + '/approvals/x'), 'cuto never builds or decides a shortlist')
     assert.ok(ak.scopeAllows(cuto, 'POST', O + '/sightings'), 'cuto records sightings')
     assert.ok(!ak.scopeAllows(cuto, 'DELETE', O + '/sightings/abc') && !ak.scopeAllows(cuto, 'POST', O + '/signals'), 'cuto never removes sightings or adds other signals')
     assert.ok(!ak.scopeAllows(['cuto:fetch'], 'POST', O + '/briefing/cuto/report'), 'fetch scope can not report')
@@ -3671,11 +3673,12 @@ async function cutoChecks() {
   }
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
 
-  await check('cuto 1.3: schema version, display contract and the named scopes', () => {
-    assert.equal(c.CUTO_SCHEMA_VERSION, '1.3')
+  await check('cuto 1.4: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.4')
     assert.equal(c.CUTO_TOP_N, 5)
     assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
-    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'runs:write'])
+    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'cuto:shortlist', 'runs:write'])
+    assert.ok(c.CUTO_DOCS.shortlists.includes('never change creators, rates, fees or totals'))
     assert.ok(c.CUTO_DOCS.failed_fetch.includes('do not send a report'))
     assert.ok(c.CUTO_DOCS.delivery.includes('not opened or read'))
   })
@@ -5100,6 +5103,20 @@ async function shortlistChecks() {
     const text = sl.shortlistPlainText(rows, totals)
     assert.ok(!/green|amber|C-1\b/i.test(text))
     assert.match(text, /Total: \$600/)
+  })
+
+  await check('shortlist: content version moves with creators, rates and total; Cuto text rules', () => {
+    const { ranked } = sl.rankCandidates([cand('C-1', 500), cand('C-2', 400)], brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const p = { creator_lead_ids: rows.map((r) => r.lead_id), rows, totals, left_out: [] }
+    const v = sl.shortlistVersion(p)
+    assert.match(v, /^v[0-9a-f]{16}$/)
+    assert.equal(sl.shortlistVersion({ ...p, left_out: [{ lead_id: 'C-9' }] }), v, 'left_out does not change the version')
+    assert.notEqual(sl.shortlistVersion(sl.syncShortlistPayload({ ...p, creator_lead_ids: ['C-1'] })), v, 'a creator taken off changes it')
+    assert.notEqual(sl.shortlistVersion({ ...p, rows: rows.map((r, i) => (i === 0 ? { ...r, price: r.price + 1 } : r)) }), v, 'a rate change changes it')
+    assert.deepEqual(sl.cutoReviewProblems('Fits the brief. Starts 2027-01-10, total $1,000.', 'Hi, here is the list: https://infoishai.com/pricing'), [])
+    const bad = sl.cutoReviewProblems('Good list \u2014 check C-2', 'Mail me at a@b.com or +44 20 7946 0958, see https://example.com. No platform fees, escrow.')
+    assert.equal(bad.length, 5, JSON.stringify(bad))
   })
 
   await check('shortlist: an edited item keeps rows and totals in step with the creators left', () => {

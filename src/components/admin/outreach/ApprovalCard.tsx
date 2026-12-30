@@ -15,7 +15,7 @@ import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_T
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { VettingBadge } from '@/components/admin/outreach/database/VettingPanel'
 import { ShortlistTable } from '@/components/admin/outreach/BriefPanel'
-import { shortlistCsv, shortlistPlainText, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
+import { shortlistCsv, shortlistPlainText, shortlistVersion, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
 import {
   VETTING_PERIOD_LABELS, VETTING_SOURCE_LABELS, vettingReasons, vettingVerdict, verifiedLine,
   type VettingCountry, type VettingPeriod, type VettingSource, type VettingSummary,
@@ -452,7 +452,8 @@ export function ApprovalCard({ item, onDecide }: {
           )}
 
           {item.type === 'shortlist' && Array.isArray(payload.rows) && typeof payload.totals === 'object' && payload.totals !== null && (
-            <BriefShortlist rows={payload.rows as ShortlistRow[]} totals={payload.totals as ShortlistTotals} approved={item.status === 'approved' || item.status === 'edited'} />
+            <BriefShortlist rows={payload.rows as ShortlistRow[]} totals={payload.totals as ShortlistTotals} approved={item.status === 'approved' || item.status === 'edited'}
+              review={((item.context ?? {}) as Record<string, unknown>).cuto_review as CutoReview | undefined} version={shortlistVersion(payload)} />
           )}
 
           {item.type === 'shortlist' && Array.isArray(payload.creator_lead_ids) && (
@@ -529,13 +530,16 @@ export function ApprovalCard({ item, onDecide }: {
 
 // A shortlist built from a brand brief (schema 27): rows, fees and total.
 // Copy and CSV are what the brand gets (no vetting verdict, notes or ids).
-function BriefShortlist({ rows, totals, approved }: { rows: ShortlistRow[]; totals: ShortlistTotals; approved: boolean }) {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    await navigator.clipboard.writeText(shortlistPlainText(rows, totals))
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+interface CutoReview { review_note: string; cover_email: string | null; shortlist_version: string; at: string }
+
+function BriefShortlist({ rows, totals, approved, review, version }: { rows: ShortlistRow[]; totals: ShortlistTotals; approved: boolean; review?: CutoReview; version: string }) {
+  const [copied, setCopied] = useState<string | null>(null)
+  const copyText = async (key: string, text: string) => {
+    await navigator.clipboard.writeText(text)
+    setCopied(key)
+    setTimeout(() => setCopied(null), 1500)
   }
+  const copy = () => copyText('list', shortlistPlainText(rows, totals))
   const download = () => {
     const url = URL.createObjectURL(new Blob([shortlistCsv(rows, totals)], { type: 'text/csv;charset=utf-8' }))
     const a = document.createElement('a')
@@ -548,10 +552,23 @@ function BriefShortlist({ rows, totals, approved }: { rows: ShortlistRow[]; tota
     <div className="space-y-2 rounded-lg border border-slate-800 p-3">
       <ShortlistTable rows={rows} totals={totals} />
       <div className="flex flex-wrap items-center gap-2">
-        <button onClick={() => void copy()} className={ghostButtonClass + ' px-2 py-1 text-xs'}>{copied ? 'Copied' : 'Copy text'}</button>
+        <button onClick={() => void copy()} className={ghostButtonClass + ' px-2 py-1 text-xs'}>{copied === 'list' ? 'Copied' : 'Copy text'}</button>
         <button onClick={download} className={ghostButtonClass + ' px-2 py-1 text-xs'}>Download CSV</button>
         {!approved && <span className="text-xs text-slate-500">Approve it before it goes to the brand. Taking a creator off (edit) updates the total.</span>}
       </div>
+      {review && (
+        <div className="space-y-1 rounded border border-violet-500/30 bg-violet-500/5 p-2 text-xs">
+          <p className="font-medium text-violet-300">Cuto&apos;s review{review.shortlist_version !== version ? ' (of an earlier version: the shortlist changed since)' : ''}</p>
+          <p className="whitespace-pre-wrap text-slate-300">{review.review_note}</p>
+          {review.cover_email && (
+            <>
+              <p className="pt-1 font-medium text-violet-300">Cover email draft</p>
+              <p className="whitespace-pre-wrap text-slate-300">{review.cover_email}</p>
+              <button onClick={() => void copyText('cover', review.cover_email ?? '')} className={ghostButtonClass + ' px-2 py-0.5 text-xs'}>{copied === 'cover' ? 'Copied' : 'Copy cover email'}</button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
