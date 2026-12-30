@@ -12,6 +12,7 @@ import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/compon
 import { ManagedBy } from '@/components/admin/outreach/ManagedBy'
 import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
 import { BlockPanel } from '@/components/admin/outreach/BlockPanel'
+import { BrandSignalsPanel } from '@/components/admin/outreach/BrandSignalsPanel'
 
 type FieldKind = 'text' | 'number' | 'bool' | 'textarea' | 'platform' | 'owner' | 'channel' | 'mailbox'
 interface Field { name: string; label: string; kind?: FieldKind; wide?: boolean }
@@ -266,6 +267,7 @@ export function LeadForm({ leadType, lead, extraKeys = [], onClose, onSaved }: L
           {leadType === 'creator' && lead && <BlockPanel leadId={lead.lead_id} block={lead.block} />}
           {leadType === 'creator' && lead && <ManagedBy leadId={lead.lead_id} />}
           {leadType === 'creator' && lead && <FromYouTube leadId={lead.lead_id} />}
+          {leadType === 'brand' && lead && <BrandSignalsPanel leadId={lead.lead_id} company={'company' in lead && typeof lead.company === 'string' ? lead.company : null} />}
           <DuplicateNotice duplicates={duplicates} />
           {dncHits.length > 0 && (
             <div className="flex items-start gap-2 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-sm text-red-200">
