@@ -13,6 +13,7 @@ import { applySeoApproval, closeSeoItem, SeoApplyError } from '@/lib/seo/approva
 import { PARTNER_LISTS } from '@/lib/outreach/partners-server'
 import { NEEDS_AGENTS_MIGRATION, NEEDS_VETTING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { checkShortlistVetting } from '@/lib/outreach/vetting-server'
+import { releaseBriefAfterReject } from '@/lib/outreach/briefs-server'
 import { adminOnly, getOutreachCaller, unauthorized } from '@/lib/outreach/server'
 import { checkPostText, isPostChannel, type PostTrack } from '@/lib/posts/rules'
 import { nameCheck } from '@/lib/posts/server'
@@ -162,6 +163,13 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
 
     // A post draft follows its item: approved (with the edit), rejected or redo.
     if (decided.type === 'post_draft') {await syncPostDecision(supabase, decided, caller.userId)}
+
+    // A rejected shortlist built from a brand brief frees the brief's slot (schema 27).
+    const briefRef = (decided.context as Record<string, unknown> | null)?.brief_id
+    const briefId = typeof briefRef === 'string' ? briefRef : null
+    if (decision === 'reject' && decided.type === 'shortlist' && briefId) {
+      await releaseBriefAfterReject(supabase, briefId).catch((err) => captureError(err, { route: 'PATCH /api/admin/outreach/approvals/[id]', step: 'release_brief', id: decided.id }))
+    }
 
     // A rejected or redone SEO item closes its proposal, brief or seed.
     if ((decision === 'reject' || decision === 'redo') && isSeoAgentItem(decided)) {

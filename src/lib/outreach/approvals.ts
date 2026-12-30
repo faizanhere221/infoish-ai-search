@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
 import { karachiToday, validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
+import { syncShortlistPayload } from '@/lib/outreach/shortlist'
 import { validateVetting } from '@/lib/outreach/vetting'
 import { checkSeoPayload, isSeoItem, seoApplies, seoSummary } from '@/lib/seo/approval-rules'
 
@@ -318,7 +319,7 @@ export function checkApprovalPayload(
       if (ids.length === 0 || ids.length > 50 || ids.some((l) => typeof l !== 'string' || !/^C-\d+$/.test(l))) {
         return { ok: false, error: 'creator_lead_ids: 1 to 50 creator leads (C-0123)' }
       }
-      return { ok: true, payload: { ...payload, creator_lead_ids: [...new Set(ids as string[])] } }
+      return { ok: true, payload: syncShortlistPayload({ ...payload, creator_lead_ids: [...new Set(ids as string[])] }) }
     }
     case 'partner_link': {
       const leadIds = Array.isArray(payload.lead_ids) ? payload.lead_ids : []

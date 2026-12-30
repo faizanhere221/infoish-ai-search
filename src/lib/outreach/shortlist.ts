@@ -1,0 +1,367 @@
+// Pure rules for brand briefs and the shortlist builder (schema 27,
+// supabase/outreach_briefs_migration.sql). Erasable TS, relative imports
+// only: scripts/outreach-check.mjs imports this file with Node's type
+// stripping.
+//
+// A shortlist starts only from a qualified brief recorded on the brand lead:
+// a budget, a market (countries), a niche and a timeline (a start date or a
+// deadline). briefMissing() mirrors outreach_brief_missing() in SQL: change
+// both. The builder ranks Creator Database entries with fixed rules on what
+// the team recorded (vetting, audience countries, niche, rates, availability).
+// It never uses YouTube API data: no subscribers, views or scores from them.
+
+import { cheapestAndTypical, countryCode, DB_PLATFORMS, formatMoney, RATE_FORMAT_LABELS, RATE_FORMATS, type RateFormat, type RateLike } from './database.ts'
+import { shortlistEligible, verifiedLine, type VettingSummary } from './vetting.ts'
+
+export const BRIEF_STATUSES = ['open', 'shortlisting', 'closed'] as const
+export type BriefStatus = (typeof BRIEF_STATUSES)[number]
+export const BRIEF_CLOSE_REASONS = ['won', 'lost', 'no_reply', 'not_a_fit', 'other'] as const
+export const BRIEF_CLOSE_LABELS: Record<(typeof BRIEF_CLOSE_REASONS)[number], string> = {
+  won: 'Won', lost: 'Lost', no_reply: 'No reply', not_a_fit: 'Not a fit', other: 'Other',
+}
+export const BRIEF_REQUIRED = ['budget', 'market', 'niche', 'timeline'] as const
+export type BriefRequirement = (typeof BRIEF_REQUIRED)[number]
+export const BRIEF_REQUIRED_LABELS: Record<BriefRequirement, string> = {
+  budget: 'Budget', market: 'Market (countries)', niche: 'Niche', timeline: 'Timeline (start date or deadline)',
+}
+
+// v4.1 section 3: at most 3 active shortlists; a brief older than 5 working
+// days needs reconfirming before a shortlist starts.
+export const MAX_ACTIVE_SHORTLISTS = 3
+export const BRIEF_STALE_WORKING_DAYS = 5
+export const SHORTLIST_DEFAULT_SIZE = 10
+export const SHORTLIST_MAX_SIZE = 50
+// Infoishai's fee on a managed deal (Terms, "Managed Deals"): 10% of each
+// creator fee, at least $100 per deal (once, on the total).
+export const MANAGED_FEE_RATE = 0.1
+export const MANAGED_FEE_MIN_USD = 100
+// Candidates read from the Creator Database per build.
+export const SHORTLIST_CANDIDATES = 300
+
+export interface BriefValues {
+  budget_min: number | null
+  budget_max: number | null
+  budget_currency: string
+  countries: string[]
+  niches: string[]
+  platforms: string[]
+  formats: string[]
+  creators_wanted: number | null
+  timeline_start: string | null
+  timeline_end: string | null
+  deliverables: string | null
+  source: string | null
+  notes: string | null
+}
+
+export interface BriefRow extends BriefValues {
+  id: string
+  lead_id: string
+  version: number
+  status: BriefStatus
+  confirmed_at: string
+  created_by: string | null
+  created_at: string
+  updated_at: string
+  closed_at: string | null
+  close_reason: string | null
+  shortlists_built: number
+}
+
+const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`))
+const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+function amount(v: unknown): number | null | 'bad' {
+  if (v === null || v === undefined || v === '') {return null}
+  const n = typeof v === 'number' ? v : Number(String(v).replace(/[,\s$]/g, ''))
+  return Number.isFinite(n) && n >= 0 && n < 1e10 ? Math.round(n * 100) / 100 : 'bad'
+}
+function list(v: unknown, max: number): string[] {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []
+  return [...new Set(raw.map((x) => text(x)).filter(Boolean).map((x) => x.slice(0, 100)))].slice(0, max)
+}
+
+/** What a brief still lacks before a shortlist can start. Mirrors outreach_brief_missing(). */
+export function briefMissing(b: Pick<BriefValues, 'budget_min' | 'budget_max' | 'countries' | 'niches' | 'timeline_start' | 'timeline_end'>): BriefRequirement[] {
+  const out: BriefRequirement[] = []
+  if (b.budget_max === null && b.budget_min === null) {out.push('budget')}
+  if (!b.countries?.length) {out.push('market')}
+  if (!b.niches?.length) {out.push('niche')}
+  if (!b.timeline_start && !b.timeline_end) {out.push('timeline')}
+  return out
+}
+
+/** Working days (Mon to Fri) after the day the brief was confirmed, up to today. Mirrors outreach_working_days_since(). */
+export function workingDaysSince(confirmedOn: string, today: string): number {
+  if (!isDate(confirmedOn) || !isDate(today) || today <= confirmedOn) {return 0}
+  let n = 0
+  const d = new Date(`${confirmedOn}T00:00:00Z`)
+  const end = new Date(`${today}T00:00:00Z`)
+  for (d.setUTCDate(d.getUTCDate() + 1); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    const wd = d.getUTCDay()
+    if (wd !== 0 && wd !== 6) {n += 1}
+  }
+  return n
+}
+
+export function briefStale(confirmedOn: string, today: string): boolean {
+  return workingDaysSince(confirmedOn, today) > BRIEF_STALE_WORKING_DAYS
+}
+
+/** Checks a brief from the form or the API. niches are checked against NICHES by the route. */
+export function validateBrief(input: unknown): { values: BriefValues | null; errors: Record<string, string> } {
+  const errors: Record<string, string> = {}
+  const p = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>
+  const min = amount(p.budget_min)
+  const max = amount(p.budget_max)
+  if (min === 'bad') {errors.budget_min = 'A number, 0 or more.'}
+  if (max === 'bad') {errors.budget_max = 'A number, 0 or more.'}
+  if (typeof min === 'number' && typeof max === 'number' && min > max) {errors.budget_max = 'The top of the budget is below the bottom.'}
+  const currency = (text(p.budget_currency) || 'USD').toUpperCase()
+  if (!/^[A-Z]{3}$/.test(currency)) {errors.budget_currency = 'A 3-letter currency code (USD).'}
+  const countries: string[] = []
+  for (const c of list(p.countries, 30)) {
+    const code = countryCode(c)
+    if (!code) {errors.countries = `Not a country: ${c}`; break}
+    if (!countries.includes(code)) {countries.push(code)}
+  }
+  const niches = list(p.niches, 10)
+  const platforms = list(p.platforms, 5)
+  if (platforms.some((x) => !(DB_PLATFORMS as readonly string[]).includes(x))) {errors.platforms = 'Unknown platform.'}
+  const formats = list(p.formats, 11)
+  if (formats.some((x) => !(RATE_FORMATS as readonly string[]).includes(x))) {errors.formats = 'Unknown format.'}
+  let wanted: number | null = null
+  if (p.creators_wanted !== null && p.creators_wanted !== undefined && p.creators_wanted !== '') {
+    const n = Number(p.creators_wanted)
+    if (!Number.isInteger(n) || n < 1 || n > SHORTLIST_MAX_SIZE) {errors.creators_wanted = `1 to ${SHORTLIST_MAX_SIZE}.`}
+    else {wanted = n}
+  }
+  const start = text(p.timeline_start) || null
+  const end = text(p.timeline_end) || null
+  if (start && !isDate(start)) {errors.timeline_start = 'Use YYYY-MM-DD.'}
+  if (end && !isDate(end)) {errors.timeline_end = 'Use YYYY-MM-DD.'}
+  if (start && end && isDate(start) && isDate(end) && end < start) {errors.timeline_end = 'The deadline is before the start.'}
+  const long = (k: 'deliverables' | 'source' | 'notes', maxLen: number) => {
+    const v = text(p[k])
+    if (v.length > maxLen) {errors[k] = `At most ${maxLen} characters.`}
+    return v || null
+  }
+  const values: BriefValues = {
+    budget_min: typeof min === 'number' ? min : null,
+    budget_max: typeof max === 'number' ? max : null,
+    budget_currency: currency,
+    countries, niches, platforms, formats,
+    creators_wanted: wanted,
+    timeline_start: start, timeline_end: end,
+    deliverables: long('deliverables', 1000), source: long('source', 500), notes: long('notes', 2000),
+  }
+  return Object.keys(errors).length ? { values: null, errors } : { values, errors }
+}
+
+/** The search outreach_db_creator_search() runs for a brief (blocked creators always left out). */
+export function briefSearchFilters(b: BriefValues): Record<string, unknown> {
+  return {
+    q: null, niches: b.niches, countries: b.countries, platforms: b.platforms, formats: b.formats,
+    availability: [], tags: [], max_price: null, currency: b.budget_currency,
+    min_rating: null, owner: null, sort: 'price', dir: 'asc', blocked: 'exclude',
+  }
+}
+
+// ─── Ranking ─────────────────────────────────────────────────────────────────
+
+export interface Candidate {
+  lead_id: string
+  name: string | null
+  profile_url: string | null
+  niche: string | null
+  availability: string | null
+  audience_countries: string[]
+  followers: Record<string, number> // typed in the Database entry, never from the API
+  rates: RateLike[]
+  vetting?: VettingSummary
+  blocked?: boolean
+}
+
+export interface ShortlistRow {
+  lead_id: string
+  name: string
+  link: string | null
+  platform: string
+  format: string
+  price: number
+  currency: string
+  fee: number // Infoishai's 10% of this creator fee
+  followers: number | null
+  verified_on: string | null
+  points: number
+  why: string[]
+}
+
+export interface LeftOut { lead_id: string; name: string | null; reason: string }
+
+export interface ShortlistTotals {
+  currency: string
+  creators_subtotal: number
+  fee_rows_sum: number // sum of the 10% row fees
+  infoishai_fee: number // max(10% of the subtotal, $100 minimum)
+  minimum_applied: boolean
+  total: number
+  budget_max: number | null
+  within_budget: boolean
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+// "US 42%" / "US" → "US".
+function audienceCodes(entries: string[]): string[] {
+  return entries.map((e) => countryCode(String(e).replace(/\s*\d+(\.\d+)?\s*%\s*$/, '').trim())).filter((x): x is string => !!x)
+}
+
+function nicheMatches(leadNiche: string | null, niches: string[]): boolean {
+  const n = (leadNiche ?? '').trim().toLowerCase()
+  if (!n) {return false}
+  return niches.some((x) => { const v = x.toLowerCase(); return n.includes(v) || v.includes(n) })
+}
+
+// The rate the brief asks for: the cheapest in the brief's formats and
+// platforms and currency (cheapestAndTypical, the same maths as the table).
+function pickRate(c: Candidate, b: BriefValues): { platform: string; format: string; price: number; currency: string } | null {
+  const usable = c.rates.filter((r) =>
+    r.currency.toUpperCase() === b.budget_currency
+    && (!b.formats.length || b.formats.includes(r.format))
+    && (!b.platforms.length || b.platforms.includes(r.platform)))
+  if (!usable.length) {return null}
+  const { cheapest } = cheapestAndTypical(usable, { currency: b.budget_currency })
+  const best = usable.find((r) => Number(r.price) === cheapest) ?? usable[0]
+  return { platform: best.platform, format: best.format, price: Number(best.price), currency: b.budget_currency }
+}
+
+/**
+ * Ranks the candidates for a brief. Left out (with the reason): blocked,
+ * no green or amber vetting check from the last 90 days, booked, no rate in
+ * the brief's currency / format / platform, a single rate above the budget.
+ * Points: green vetting 3 (amber 1), audience in a brief country 2, niche
+ * match 2, available 1. Ties: cheaper first, then the lead id.
+ */
+export function rankCandidates(cands: Candidate[], b: BriefValues): { ranked: ShortlistRow[]; leftOut: LeftOut[] } {
+  const ranked: ShortlistRow[] = []
+  const leftOut: LeftOut[] = []
+  const cap = b.budget_max
+  for (const c of cands) {
+    const out = (reason: string) => leftOut.push({ lead_id: c.lead_id, name: c.name, reason })
+    if (c.blocked) {out('blocked from campaigns'); continue}
+    const v = c.vetting
+    if (!v || !shortlistEligible(v.status)) {out(v ? `vetting ${v.status}` : 'not vetted'); continue}
+    if (c.availability === 'booked') {out('booked'); continue}
+    const rate = pickRate(c, b)
+    if (!rate) {out(`no ${b.budget_currency} rate${b.formats.length ? ` for ${b.formats.map((f) => RATE_FORMAT_LABELS[f as RateFormat] ?? f).join(' / ')}` : ''}`); continue}
+    if (cap !== null && rate.price > cap) {out(`rate ${formatMoney(rate.price, rate.currency)} above the budget`); continue}
+    const why: string[] = []
+    let points = 0
+    if (v.status === 'green') {points += 3; why.push('vetting green')} else {points += 1; why.push('vetting amber')}
+    const codes = audienceCodes(c.audience_countries ?? [])
+    const hit = b.countries.filter((x) => codes.includes(x))
+    if (hit.length) {points += 2; why.push(`audience in ${hit.join(', ')}`)}
+    if (nicheMatches(c.niche, b.niches)) {points += 2; why.push(`niche ${c.niche}`)}
+    if (c.availability === 'available') {points += 1; why.push('available')}
+    const followers = c.followers?.[rate.platform]
+    ranked.push({
+      lead_id: c.lead_id, name: c.name?.trim() || c.lead_id, link: c.profile_url, platform: rate.platform, format: rate.format,
+      price: rate.price, currency: rate.currency, fee: round2(rate.price * MANAGED_FEE_RATE),
+      followers: typeof followers === 'number' && followers > 0 ? followers : null,
+      verified_on: v.checked_at, points, why,
+    })
+  }
+  ranked.sort((x, y) => y.points - x.points || x.price - y.price || x.lead_id.localeCompare(y.lead_id))
+  return { ranked, leftOut }
+}
+
+/** Fees and total for rows: 10% per row, the deal fee max(10% of the subtotal, the minimum). */
+export function shortlistTotals(rows: Pick<ShortlistRow, 'price' | 'fee'>[], currency: string, budgetMax: number | null): ShortlistTotals {
+  const subtotal = round2(rows.reduce((s, r) => s + r.price, 0))
+  const feeRows = round2(rows.reduce((s, r) => s + r.fee, 0))
+  const pct = round2(subtotal * MANAGED_FEE_RATE)
+  // The $100 minimum is in USD; in another currency the minimum is not converted, so it is not applied.
+  const min = currency === 'USD' ? MANAGED_FEE_MIN_USD : 0
+  const fee = rows.length ? Math.max(pct, min) : 0
+  const total = round2(subtotal + fee)
+  return {
+    currency, creators_subtotal: subtotal, fee_rows_sum: feeRows, infoishai_fee: fee, minimum_applied: rows.length > 0 && fee > pct,
+    total, budget_max: budgetMax, within_budget: budgetMax === null || total <= budgetMax,
+  }
+}
+
+/**
+ * Takes the ranked rows in order while the deal total (creator fees plus
+ * Infoishai's fee) stays within the budget, up to the size wanted. A row
+ * that would pass the budget is skipped (a cheaper one further down may fit).
+ */
+export function pickShortlist(ranked: ShortlistRow[], b: BriefValues, size?: number | null): { rows: ShortlistRow[]; overBudget: LeftOut[]; totals: ShortlistTotals } {
+  const want = Math.min(Math.max(size ?? b.creators_wanted ?? SHORTLIST_DEFAULT_SIZE, 1), SHORTLIST_MAX_SIZE)
+  const rows: ShortlistRow[] = []
+  const overBudget: LeftOut[] = []
+  for (const r of ranked) {
+    if (rows.length >= want) {break}
+    const next = shortlistTotals([...rows, r], b.budget_currency, b.budget_max)
+    if (!next.within_budget) {overBudget.push({ lead_id: r.lead_id, name: r.name, reason: 'would take the total over the budget' }); continue}
+    rows.push(r)
+  }
+  return { rows, overBudget, totals: shortlistTotals(rows, b.budget_currency, b.budget_max) }
+}
+
+// ─── Output (what the brand sees: no vetting verdict, numbers or notes) ────
+
+const PLATFORM_LABEL: Record<string, string> = { youtube: 'YouTube', linkedin: 'LinkedIn', twitter: 'X', tiktok: 'TikTok', instagram: 'Instagram' }
+
+function csvCell(v: string | number | null): string {
+  const s = v === null ? '' : String(v)
+  // A leading = + - @ would run as a formula in a spreadsheet.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+}
+
+/** The CSV the team sends (opens in Excel / Sheets). One row per creator, then the totals. */
+export function shortlistCsv(rows: ShortlistRow[], totals: ShortlistTotals): string {
+  const head = ['#', 'Creator', 'Link', 'Platform', 'Format', 'Followers', `Creator fee (${totals.currency})`, `Infoishai fee 10% (${totals.currency})`, 'Verified']
+  const lines = [head.map(csvCell).join(',')]
+  rows.forEach((r, i) => {
+    lines.push([i + 1, r.name, r.link, PLATFORM_LABEL[r.platform] ?? r.platform, RATE_FORMAT_LABELS[r.format as RateFormat] ?? r.format,
+      r.followers, r.price.toFixed(2), r.fee.toFixed(2), r.verified_on ? verifiedLine(r.verified_on) : ''].map(csvCell).join(','))
+  })
+  lines.push('')
+  lines.push(['', 'Creator fees', '', '', '', '', totals.creators_subtotal.toFixed(2), '', ''].map(csvCell).join(','))
+  lines.push(['', totals.minimum_applied ? `Infoishai fee (minimum ${formatMoney(MANAGED_FEE_MIN_USD, 'USD')} per deal)` : 'Infoishai fee (10%)', '', '', '', '', '', totals.infoishai_fee.toFixed(2), ''].map(csvCell).join(','))
+  lines.push(['', 'Total', '', '', '', '', totals.total.toFixed(2), '', ''].map(csvCell).join(','))
+  return lines.join('\n') + '\n'
+}
+
+/** Plain text to paste into an email. */
+export function shortlistPlainText(rows: ShortlistRow[], totals: ShortlistTotals): string {
+  const blocks = rows.map((r, i) => {
+    const lines = [`${i + 1}. ${r.name}`]
+    if (r.link) {lines.push(`   ${r.link}`)}
+    lines.push(`   ${PLATFORM_LABEL[r.platform] ?? r.platform}, ${RATE_FORMAT_LABELS[r.format as RateFormat] ?? r.format}: ${formatMoney(r.price, r.currency)}`)
+    if (r.verified_on) {lines.push(`   ${verifiedLine(r.verified_on)}`)}
+    return lines.join('\n')
+  })
+  blocks.push([
+    `Creator fees: ${formatMoney(totals.creators_subtotal, totals.currency)}`,
+    `Infoishai fee: ${formatMoney(totals.infoishai_fee, totals.currency)}${totals.minimum_applied ? ` (minimum ${formatMoney(MANAGED_FEE_MIN_USD, 'USD')} per deal)` : ' (10%)'}`,
+    `Total: ${formatMoney(totals.total, totals.currency)}`,
+  ].join('\n'))
+  return blocks.join('\n\n')
+}
+
+/**
+ * A brief-built shortlist edited on Approvals (creators taken off): its rows
+ * and totals follow the creator_lead_ids left, in the same order. Creators
+ * added by hand have no row (no rate picked), so only removals change rows.
+ */
+export function syncShortlistPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(payload.rows) || typeof payload.totals !== 'object' || payload.totals === null) {return payload}
+  const ids = Array.isArray(payload.creator_lead_ids) ? (payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string') : []
+  const keep = new Set(ids)
+  const rows = (payload.rows as ShortlistRow[]).filter((r) => r && keep.has(r.lead_id))
+  const t = payload.totals as Partial<ShortlistTotals>
+  const currency = typeof t.currency === 'string' ? t.currency : 'USD'
+  return { ...payload, rows, totals: shortlistTotals(rows, currency, typeof t.budget_max === 'number' ? t.budget_max : null) }
+}

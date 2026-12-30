@@ -14,6 +14,8 @@ import { CURRENCIES, DB_PLATFORM_LABELS, DB_PLATFORMS, RATE_FORMAT_LABELS, RATE_
 import { approvalTagLabel, CONTACT_ROLE_TAG_LABELS, CONTACT_ROLE_TAGS, PARTNER_TYPE_LABELS, PARTNER_TYPES } from '@/lib/outreach/rules'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { VettingBadge } from '@/components/admin/outreach/database/VettingPanel'
+import { ShortlistTable } from '@/components/admin/outreach/BriefPanel'
+import { shortlistCsv, shortlistPlainText, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
 import {
   VETTING_PERIOD_LABELS, VETTING_SOURCE_LABELS, vettingReasons, vettingVerdict, verifiedLine,
   type VettingCountry, type VettingPeriod, type VettingSource, type VettingSummary,
@@ -449,6 +451,10 @@ export function ApprovalCard({ item, onDecide }: {
             </div>
           )}
 
+          {item.type === 'shortlist' && Array.isArray(payload.rows) && typeof payload.totals === 'object' && payload.totals !== null && (
+            <BriefShortlist rows={payload.rows as ShortlistRow[]} totals={payload.totals as ShortlistTotals} approved={item.status === 'approved' || item.status === 'edited'} />
+          )}
+
           {item.type === 'shortlist' && Array.isArray(payload.creator_lead_ids) && (
             <ShortlistVetting ids={(payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string')} vetting={item.shortlist_vetting} />
           )}
@@ -518,5 +524,34 @@ export function ApprovalCard({ item, onDecide }: {
         />
       )}
     </article>
+  )
+}
+
+// A shortlist built from a brand brief (schema 27): rows, fees and total.
+// Copy and CSV are what the brand gets (no vetting verdict, notes or ids).
+function BriefShortlist({ rows, totals, approved }: { rows: ShortlistRow[]; totals: ShortlistTotals; approved: boolean }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    await navigator.clipboard.writeText(shortlistPlainText(rows, totals))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([shortlistCsv(rows, totals)], { type: 'text/csv;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `shortlist_${new Date().toISOString().slice(0, 10)}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-800 p-3">
+      <ShortlistTable rows={rows} totals={totals} />
+      <div className="flex flex-wrap items-center gap-2">
+        <button onClick={() => void copy()} className={ghostButtonClass + ' px-2 py-1 text-xs'}>{copied ? 'Copied' : 'Copy text'}</button>
+        <button onClick={download} className={ghostButtonClass + ' px-2 py-1 text-xs'}>Download CSV</button>
+        {!approved && <span className="text-xs text-slate-500">Approve it before it goes to the brand. Taking a creator off (edit) updates the total.</span>}
+      </div>
+    </div>
   )
 }

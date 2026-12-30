@@ -13,6 +13,7 @@ import { ManagedBy } from '@/components/admin/outreach/ManagedBy'
 import { FromYouTube } from '@/components/admin/outreach/FromYouTube'
 import { BlockPanel } from '@/components/admin/outreach/BlockPanel'
 import { BrandSignalsPanel } from '@/components/admin/outreach/BrandSignalsPanel'
+import { BriefPanel } from '@/components/admin/outreach/BriefPanel'
 
 type FieldKind = 'text' | 'number' | 'bool' | 'textarea' | 'platform' | 'owner' | 'channel' | 'mailbox'
 interface Field { name: string; label: string; kind?: FieldKind; wide?: boolean }
@@ -267,6 +268,7 @@ export function LeadForm({ leadType, lead, extraKeys = [], onClose, onSaved }: L
           {leadType === 'creator' && lead && <BlockPanel leadId={lead.lead_id} block={lead.block} />}
           {leadType === 'creator' && lead && <ManagedBy leadId={lead.lead_id} />}
           {leadType === 'creator' && lead && <FromYouTube leadId={lead.lead_id} />}
+          {leadType === 'brand' && lead && <BriefPanel leadId={lead.lead_id} />}
           {leadType === 'brand' && lead && <BrandSignalsPanel leadId={lead.lead_id} company={'company' in lead && typeof lead.company === 'string' ? lead.company : null} />}
           <DuplicateNotice duplicates={duplicates} />
           {dncHits.length > 0 && (

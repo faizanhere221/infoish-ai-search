@@ -79,6 +79,12 @@ export interface OutreachFeatures {
   // source URL and date, brand sightings, the "top brands to contact" list.
   brandSignals: boolean
   sightingCap: boolean
+  briefs: boolean
+}
+
+export const NEEDS_BRIEFS_MIGRATION = {
+  error: 'Run supabase/outreach_briefs_migration.sql in the Supabase SQL Editor first.',
+  code: 'outreach_needs_migration',
 }
 
 export const NEEDS_SIGHTING_CAP_MIGRATION = {
@@ -124,7 +130,7 @@ export const NEEDS_YOUTUBE_REFRESH_MIGRATION = {
 export async function outreachFeatures(supabase: Supabase): Promise<OutreachFeatures> {
   const v = await outreachSchemaVersion(supabase)
   return {
-    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23, creatorBlock: v >= 24, brandSignals: v >= 25, sightingCap: v >= 26,
+    contacts: v >= 2, lists: v >= 2, mailboxWindow: v >= 2, contactRemoval: v >= 3, followUps: v >= 4, assignment: v >= 5, claim: v >= 6, retention: v >= 7, purge: v >= 8, importBatches: v >= 11, partners: v >= 12, agents: v >= 13, contactRoleTag: v >= 14, rateFormats: v >= 15, youtubeRefresh: v >= 17, hourlyRefresh: v >= 19, retentionCarryOver: v >= 20, brandContactsImport: v >= 21, partnerSharedEmail: v >= 22, vetting: v >= 23, creatorBlock: v >= 24, brandSignals: v >= 25, sightingCap: v >= 26, briefs: v >= 27,
   }
 }
 

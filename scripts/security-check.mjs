@@ -1425,6 +1425,9 @@ async function main() {
       ['DELETE', '/api/admin/outreach/sightings/x'],
       ['GET', '/api/admin/outreach/brands/top'],
       ['GET', '/api/admin/outreach/leads/brands/B-0001/signals'],
+      ['GET', '/api/admin/outreach/leads/brands/B-0001/briefs'],
+      ['PATCH', '/api/admin/outreach/briefs/x'],
+      ['POST', '/api/admin/outreach/briefs/x/shortlist'],
       ['GET', '/api/admin/seo/context'],
       ['GET', '/api/admin/users?limit=1'],
     ]

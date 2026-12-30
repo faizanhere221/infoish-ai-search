@@ -4996,7 +4996,125 @@ async function brandSignalsChecks() {
   })
 }
 
+
+async function shortlistChecks() {
+  const sl = await import(tsUrl('src/lib/outreach/shortlist.ts'))
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_briefs_migration.sql'), 'utf8')
+  const brief = (o = {}) => ({
+    budget_min: null, budget_max: 2000, budget_currency: 'USD', countries: ['US'], niches: ['AI & Machine Learning'], platforms: [], formats: [],
+    creators_wanted: 3, timeline_start: '2027-01-10', timeline_end: null, deliverables: null, source: null, notes: null, ...o,
+  })
+  const vet = (status, checked_at = '2026-12-01') => ({ status, verdict: status, checked_at, expires_on: null, reasons: [] })
+  const cand = (id, price, o = {}) => ({
+    lead_id: id, name: `Creator ${id.slice(2)}`, profile_url: `https://youtube.com/@creator${id.slice(2)}`, niche: 'AI', availability: 'available',
+    audience_countries: ['US 40%'], followers: { youtube: 12000 }, rates: [{ platform: 'youtube', format: 'integration', price, currency: 'USD' }],
+    vetting: vet('green'), blocked: false, ...o,
+  })
+
+  await check('briefs: qualified = budget + market + niche + timeline, mirrored in SQL', () => {
+    assert.deepEqual(sl.briefMissing(brief()), [])
+    assert.deepEqual(sl.briefMissing(brief({ budget_max: null, countries: [], niches: [], timeline_start: null })), ['budget', 'market', 'niche', 'timeline'])
+    assert.deepEqual(sl.briefMissing(brief({ budget_max: null, budget_min: 500, timeline_start: null, timeline_end: '2027-02-01' })), [], 'a minimum or a deadline is enough')
+    for (const k of sl.BRIEF_REQUIRED) {assert.ok(sql.includes(`THEN '${k}' END`), `SQL names ${k}`)}
+    assert.match(sql, /SELECT 27 \$fn\$/, 'schema version 27')
+    assert.match(sql, /outreach_schema_version\(\) < 26/, 'needs 26 first')
+    assert.ok(sql.includes('ALTER TABLE brand_briefs ENABLE ROW LEVEL SECURITY;'))
+    assert.ok(sql.includes('GRANT SELECT, INSERT, UPDATE, DELETE ON public.brand_briefs TO service_role;'))
+    assert.ok(!/GRANT[^;]*\b(anon|authenticated)\b/.test(sql), 'never granted to anon / authenticated')
+    assert.ok(!/\bUUID\b/.test(sql), 'ids are VARCHAR(255), no UUID columns')
+    assert.match(sql, /p_max_active/, 'active cap passed from the code')
+    assert.match(sql, /pg_advisory_xact_lock\(hashtext\('brief_shortlists_active'\)\)/, 'one lock for the active count')
+  })
+
+  await check('briefs: working days since confirmed (Mon to Fri), stale after 5', () => {
+    assert.equal(sl.workingDaysSince('2026-12-25', '2026-12-25'), 0)
+    assert.equal(sl.workingDaysSince('2026-12-25', '2026-12-28'), 1, 'Fri to Mon: the weekend does not count')
+    assert.equal(sl.workingDaysSince('2026-12-21', '2026-12-28'), 5)
+    assert.ok(!sl.briefStale('2026-12-21', '2026-12-28'))
+    assert.ok(sl.briefStale('2026-12-21', '2026-12-29'))
+    assert.match(sql, /extract\(isodow FROM d\) < 6/, 'SQL skips Saturday and Sunday')
+    assert.match(sql, /outreach_working_days_since\(.*v_today\) > 5/, 'SQL stale after 5')
+  })
+
+  await check('briefs: validation (countries to codes, dates, budget order, sizes)', () => {
+    const ok = sl.validateBrief({ budget_max: '2,000', countries: 'USA, uk', niches: ['AI & Machine Learning'], timeline_start: '2027-01-10', creators_wanted: '5' })
+    assert.deepEqual(ok.errors, {})
+    assert.equal(ok.values.budget_max, 2000)
+    assert.deepEqual(ok.values.countries, ['US', 'GB'])
+    assert.equal(ok.values.creators_wanted, 5)
+    const bad = sl.validateBrief({ budget_min: 900, budget_max: 100, countries: ['Atlantis'], timeline_start: '2027-02-01', timeline_end: '2027-01-01', creators_wanted: 99, platforms: ['myspace'] })
+    for (const k of ['budget_max', 'countries', 'timeline_end', 'creators_wanted', 'platforms']) {assert.ok(bad.errors[k], `error on ${k}`)}
+  })
+
+  await check('shortlist: ranking leaves out blocked, unvetted, booked, unpriced and over-budget creators, with the reason', () => {
+    const { ranked, leftOut } = sl.rankCandidates([
+      cand('C-1', 500),
+      cand('C-2', 400, { vetting: vet('amber') }),
+      cand('C-3', 300, { audience_countries: ['GB 70%'], niche: 'Gaming' }),
+      cand('C-4', 100, { blocked: true }),
+      cand('C-5', 100, { vetting: vet('red') }),
+      cand('C-6', 100, { vetting: undefined }),
+      cand('C-7', 100, { availability: 'booked' }),
+      cand('C-8', 100, { rates: [{ platform: 'youtube', format: 'integration', price: 100, currency: 'EUR' }] }),
+      cand('C-9', 5000),
+    ], brief())
+    assert.deepEqual(ranked.map((r) => r.lead_id), ['C-1', 'C-2', 'C-3'], 'green + US + niche first, then amber, then the rest')
+    assert.deepEqual(ranked[0].why, ['vetting green', 'audience in US', 'niche AI', 'available'])
+    assert.equal(ranked[0].fee, 50, '10% of the creator fee per row')
+    const reasons = Object.fromEntries(leftOut.map((l) => [l.lead_id, l.reason]))
+    assert.equal(reasons['C-4'], 'blocked from campaigns')
+    assert.equal(reasons['C-5'], 'vetting red')
+    assert.equal(reasons['C-6'], 'not vetted')
+    assert.equal(reasons['C-7'], 'booked')
+    assert.match(reasons['C-8'], /no USD rate/)
+    assert.match(reasons['C-9'], /above the budget/)
+  })
+
+  await check('shortlist: fees 10% per row, $100 minimum once per deal, picks stay within the budget', () => {
+    const t = sl.shortlistTotals([{ price: 300, fee: 30 }, { price: 200, fee: 20 }], 'USD', 1000)
+    assert.equal(t.creators_subtotal, 500)
+    assert.equal(t.infoishai_fee, 100, '10% is 50: the $100 minimum applies')
+    assert.ok(t.minimum_applied)
+    assert.equal(t.total, 600)
+    const big = sl.shortlistTotals([{ price: 3000, fee: 300 }], 'USD', null)
+    assert.equal(big.infoishai_fee, 300)
+    assert.ok(!big.minimum_applied)
+    assert.equal(sl.shortlistTotals([], 'USD', 100).infoishai_fee, 0, 'no creators, no fee')
+    const ranked = sl.rankCandidates([cand('C-1', 900), cand('C-2', 900), cand('C-3', 150)], brief({ budget_max: 1200 })).ranked
+    const pick = sl.pickShortlist(ranked, brief({ budget_max: 1200 }))
+    assert.deepEqual(pick.rows.map((r) => r.lead_id), ['C-3', 'C-1'], 'C-2 would pass 1,200; C-3 still fits')
+    assert.equal(pick.totals.total, 1155, '1,050 + 10% fee 105')
+    assert.ok(pick.totals.within_budget)
+    assert.deepEqual(pick.overBudget.map((o) => o.lead_id), ['C-2'])
+    assert.equal(sl.pickShortlist(ranked, brief({ budget_max: null, creators_wanted: 1 })).rows.length, 1, 'size wanted')
+  })
+
+  await check('shortlist: CSV and text carry no vetting verdict or ids, cells cannot run as formulas', () => {
+    const { ranked } = sl.rankCandidates([cand('C-1', 500, { name: '=HYPERLINK("x")' })], brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const csv = sl.shortlistCsv(rows, totals)
+    assert.ok(csv.includes(`"'=HYPERLINK(""x"")"`), 'formula escaped')
+    assert.ok(!/C-1\b/.test(csv) && !/green|amber/i.test(csv), 'no lead id or verdict')
+    assert.match(csv, /Audience and traffic verified on 1 Dec 2026/)
+    assert.match(csv, /Infoishai fee \(minimum \$100 per deal\),,,,,,100\.00/)
+    const text = sl.shortlistPlainText(rows, totals)
+    assert.ok(!/green|amber|C-1\b/i.test(text))
+    assert.match(text, /Total: \$600/)
+  })
+
+  await check('shortlist: an edited item keeps rows and totals in step with the creators left', () => {
+    const { ranked } = sl.rankCandidates([cand('C-1', 500), cand('C-2', 400)], brief())
+    const { rows, totals } = sl.pickShortlist(ranked, brief())
+    const out = sl.syncShortlistPayload({ creator_lead_ids: ['C-2'], rows, totals })
+    assert.deepEqual(out.rows.map((r) => r.lead_id), ['C-2'])
+    assert.equal(out.totals.creators_subtotal, 400)
+    assert.equal(out.totals.total, 500)
+    assert.deepEqual(sl.syncShortlistPayload({ creator_lead_ids: ['C-9'] }), { creator_lead_ids: ['C-9'] }, 'an agent shortlist without rows is untouched')
+  })
+}
+
 await brandSignalsChecks()
+await shortlistChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {

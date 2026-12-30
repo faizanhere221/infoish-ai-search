@@ -114,6 +114,20 @@ Cuto takes over Agent 7's daily briefing. **The full contract Cuto follows is do
 - **Streak and handover** (`/admin/outreach/cuto`, `GET /briefing/cuto/status`, admins): per day the fetch, delivery, the latest live report's checks, quiet days and suggested reorders. A day matches only when the checks pass, delivery is confirmed inside the window (fetch 20:50+, delivery 20:55 to 21:15) and the day is not quiet (fewer than 3 decisions, no notable reply, no high / critical problem); a quiet day that passed is skipped, any failed day ends the streak. 5 matching days in a row unlock the button. `POST /briefing/handover {on, reason, read_confirmed}` (super admin, logged with the streak dates): turning on needs `read_confirmed: true` (the person read Cuto's actual text for those days, 400 `cuto_read_not_confirmed` otherwise) and sets `outreach_settings.briefing_handover`; never automatic. After it Agent 7 sends alerts only, plus the fallback for good: at 21:15 PKT (Railway cron `0,15 16 * * *`, `agents/briefing/slot.ts`) the full briefing goes by email, subject "Fallback briefing", unless Cuto confirmed delivery; a fetch alone never counts, and an unreadable state sends too (a duplicate is fine, a silent failure is not). Before the handover the 21:15 run sends only when the 21:00 one did not.
 - `/briefing` facts carry `cuto`: `{handover_on, fetch_today: {at, ok} | null, delivery: {status, confirmed, in_window, delivered_at, channel, fetch_run_id, detail}, briefing_sent_today}`; Cuto's own rows are left out of `runs` and `last_run`; test rows never count.
 
+## Brand briefs and shortlists (schema 27)
+
+People only: no agent key reaches these routes (403). A shortlist is built by the app's fixed rules, never by a model.
+
+- **Brief** (`brand_briefs`): `lead_id`, `version`, `status` open / shortlisting / closed, `budget_min`, `budget_max`, `budget_currency`, `countries` (ISO codes), `niches` (NICHES), `platforms`, `formats`, `creators_wanted`, `timeline_start`, `timeline_end`, `deliverables`, `source`, `notes`, `confirmed_at`, `close_reason`. Qualified = budget + market + niche + timeline, confirmed within 5 working days.
+- **Shortlist item** (approvals `type: shortlist`, `agent: shortlist`): `context.brief_id`, `context.brief_version`; payload `creator_lead_ids`, `rows` (lead_id, name, link, platform, format, price, currency, fee, verified_on, why), `totals` (creators_subtotal, infoishai_fee, minimum_applied, total, budget_max, within_budget), `left_out`.
+
+| Who | Route | Body / answer |
+|---|---|---|
+| staff (members: own leads) | GET `/leads/brands/B-0123/briefs` | `{briefs (missing, qualified, stale), active_shortlists, max_active}` |
+| staff (members: own leads) | POST `/leads/brands/B-0123/briefs` | the brief fields; 409 `outreach_brief_open` when one is open |
+| staff (members: own leads) | PATCH `/briefs/<id>` | `{version, action: edit \| reconfirm \| close, brief?, close_reason?}` |
+| admins | POST `/briefs/<id>/shortlist` | `{version, commit, size?, exclude?, override? (super admins)}`; preview or one Approvals item |
+
 ## Brand signals, sightings and top brands (schema 25)
 
 Migration `supabase/outreach_brand_signals_migration.sql`; pure rules `src/lib/outreach/brand-signals.ts`, server `brand-signals-server.ts`. Before it every route below answers 409 `outreach_needs_migration`.
