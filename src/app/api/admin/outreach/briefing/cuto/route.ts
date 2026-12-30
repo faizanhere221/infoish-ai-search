@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
         })
       }
     }
-    const { briefing, digest } = await buildCutoBriefing(supabase, date, CUTO_BASE_URL)
+    const { briefing, digest } = await buildCutoBriefing(supabase, date, CUTO_BASE_URL, new Date(), caller.agentKeyId ?? null)
     if (!isCuto) {return NextResponse.json({ ...briefing, run_id: null, preview: true })}
     const runId = await recordCutoRun(supabase, {
       keyId: caller.agentKeyId, status: 'ok',

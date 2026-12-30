@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { deletedBacklogLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
+import { deletedBacklogLine, discoveryLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
 import { decideBriefing, fallbackSubject, slotFromClock } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
@@ -259,6 +259,14 @@ check('top brands: counts, the best 3 with their reasons and the link; no dashes
   assert.ok(line.endsWith('https://infoishai.com/admin/outreach/brands/top'))
   assert.ok(!/[\u2014\u2013]/.test(line))
   assert.equal(topBrandsLine({ ready: 0, needs_contacts: 4, top: [] }, 'https://x.com'), '- Top brands to contact: 0 ready, 4 need contacts. https://x.com/admin/outreach/brands/top')
+})
+
+check('discovery line: suggestions, the Check queue, checks and requests; no dashes', () => {
+  const line = discoveryLine({ pending_checks: 6, passed: 2, failed: 1, suggested: { creator: 12, brand: 1 }, open_requests: 2, backup_open: true }, 'https://infoishai.com')
+  assert.equal(line, '- Cuto found: 12 creators, 1 brand. 6 creators waiting in the Check queue. Checked today: 2 passed, 1 failed. 2 open creator requests. https://infoishai.com/admin/outreach/discovery')
+  const quiet = discoveryLine({ pending_checks: 0, passed: 0, failed: 0, suggested: { creator: 0, brand: 0 }, open_requests: 0, backup_open: true }, 'https://x.com')
+  assert.equal(quiet, '- Cuto found: 0 creators, 0 brands. 0 creators waiting in the Check queue. https://x.com/admin/outreach/discovery')
+  assert.ok(!/[\u2014\u2013]/.test(line))
 })
 
 console.log(`\n${passed} passed`)

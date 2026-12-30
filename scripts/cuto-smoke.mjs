@@ -74,7 +74,7 @@ if (fetched.status !== 200) {
   console.log(`\nStopped: ${p.error ?? 'no packet'}`)
   process.exit(1)
 }
-step(p.schema_version === '1.5', 'schema_version 1.5', p.schema_version)
+step(p.schema_version === '1.6', 'schema_version 1.6', p.schema_version)
 step(p.shortlists === null || (Array.isArray(p.shortlists?.items) && p.shortlists.items.length <= 5 && p.shortlists.items.every((i) => /^v[0-9a-f]{16}$/.test(i.shortlist_version))), 'shortlists: null or at most 5, each with its version', p.shortlists === null ? 'null' : `${p.shortlists.pending} pending`)
 step(p.sender === null || (Array.isArray(p.sender?.mailboxes) && !JSON.stringify(p.sender).includes('@')), 'sender: null or mailboxes by label, no addresses', p.sender === null ? 'null' : `${p.sender.queued.approved} approved, ${p.sender.today.sent} sent today`)
 step(p.top_brands === null || (Array.isArray(p.top_brands?.top) && p.top_brands.top.length <= 5), 'top_brands: null or at most 5', p.top_brands === null ? 'null' : `${p.top_brands.ready} ready, ${p.top_brands.top.length} listed`)

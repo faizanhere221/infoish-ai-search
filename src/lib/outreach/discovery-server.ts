@@ -3,11 +3,12 @@ import { captureError } from '@/lib/error-tracking'
 import { NICHES } from '@/utils/constants'
 import { countryCode } from '@/lib/outreach/database'
 import {
-  DISCOVERY_CAP_PER_DAY, SKIP_REASON_LABELS, validateBrandCandidate, validateCreatorCandidate, validateRequest,
-  type DiscoveryKind, type RequestValues, type SkipReason,
+  BACKUP_THRESHOLD, DISCOVERY_CAP_PER_DAY, FEEDBACK_DAYS, discoveryFeedback, SKIP_REASON_LABELS, validateBrandCandidate, validateCreatorCandidate, validateRequest,
+  type DiscoveryKind, type FeedbackCandidate, type LeadForOutcome, type RequestValues, type SkipReason,
 } from '@/lib/outreach/discovery'
 import { karachiToday } from '@/lib/outreach/rules'
 import { mapDbError, type OutreachCaller } from '@/lib/outreach/server'
+import { outreachFeatures } from '@/lib/outreach/schema'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -261,4 +262,104 @@ export async function queueContext(supabase: Supabase, items: CandidateRow[]) {
       request: r ? { id: r.id, needed: r.needed, found: r.found, niches: r.niches, countries: r.countries, platforms: r.platforms, status: r.status } : null,
     }
   })
+}
+
+
+// ─── Cuto's packet (schema 1.6) ──────────────────────────────────────────────
+
+const shiftDay = (day: string, n: number) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+
+/**
+ * The packet's discovery section: last week's suggestions with their
+ * outcome, the open creator requests, the Check queue and today's room for
+ * this key. Names and notes are scrubbed by the caller (cuto-briefing.ts).
+ */
+export async function loadDiscoverySection(supabase: Supabase, keyId: string | null, base: string) {
+  const today = karachiToday()
+  const [cands, requests, pending, room] = await Promise.all([
+    supabase.from('discovery_candidates')
+      .select('id, kind, status, skip_reason, fail_reason, niche, channel_url, domain, creator_lead_id, brand_lead_id, submitted_on')
+      .gte('submitted_on', shiftDay(today, -(FEEDBACK_DAYS - 1))).order('submitted_on', { ascending: false }).limit(1000),
+    loadRequests(supabase, { status: 'open', limit: 50 }),
+    pendingCheckCount(supabase),
+    discoveryRoom(supabase, keyId),
+  ])
+  if (cands.error) {throw cands.error}
+  const rows = (cands.data ?? []) as FeedbackCandidate[]
+  const creatorIds = [...new Set(rows.map((r) => r.creator_lead_id).filter((x): x is string => Boolean(x)))]
+  const brandIds = [...new Set(rows.map((r) => r.brand_lead_id).filter((x): x is string => Boolean(x)))]
+  const requestBrandIds = [...new Set(requests.map((r) => r.brand_lead_id))]
+  const allBrandIds = [...new Set([...brandIds, ...requestBrandIds])]
+  const [creators, brands, fits] = await Promise.all([
+    creatorIds.length ? supabase.from('outreach_creators').select('lead_id, status, deleted_at').in('lead_id', creatorIds) : Promise.resolve({ data: [], error: null }),
+    allBrandIds.length ? supabase.from('outreach_brands').select('lead_id, status, deleted_at, company').in('lead_id', allBrandIds) : Promise.resolve({ data: [], error: null }),
+    brandIds.length ? supabase.from('brand_fit_checks').select('lead_id, outcome, decision, created_at').in('lead_id', brandIds).order('created_at', { ascending: false }) : Promise.resolve({ data: [], error: null }),
+  ])
+  if (creators.error) {throw creators.error}
+  if (brands.error) {throw brands.error}
+  if (fits.error) {throw fits.error}
+  const leads = new Map<string, LeadForOutcome>()
+  for (const l of [...(creators.data ?? []), ...(brands.data ?? [])] as { lead_id: string; status: string; deleted_at: string | null }[]) {
+    leads.set(l.lead_id, { status: l.status, deleted_at: l.deleted_at })
+  }
+  const companies = new Map(((brands.data ?? []) as { lead_id: string; company: string | null }[]).map((b) => [b.lead_id, b.company]))
+  // The latest fit check per brand; a person's "marked fit" wins over the page read.
+  const fit = new Map<string, string>()
+  for (const f of (fits.data ?? []) as { lead_id: string; outcome: string; decision: string | null }[]) {
+    if (!fit.has(f.lead_id)) {fit.set(f.lead_id, f.decision === 'marked_fit' ? 'fit' : f.outcome)}
+  }
+  return {
+    feedback: discoveryFeedback(rows, leads, fit),
+    requests: requests.map((r) => ({
+      id: r.id,
+      brand_lead_id: r.brand_lead_id,
+      company: companies.get(r.brand_lead_id) ?? null,
+      brief_id: r.brief_id,
+      platforms: r.platforms,
+      niches: r.niches,
+      countries: r.countries,
+      sub_range: r.sub_range,
+      face_to_camera: r.face_to_camera,
+      needed: r.needed,
+      found: r.found,
+      remaining: Math.max(0, r.needed - r.found),
+      note: r.note,
+      created_at: r.created_at,
+    })),
+    check_queue: { pending, backup_threshold: BACKUP_THRESHOLD, admin_link: `${base}/admin/outreach/discovery` },
+    room,
+  }
+}
+
+
+/** The daily briefing's discovery line (Agent 7): the Check queue, today's checks and suggestions, open requests. */
+export interface BriefingDiscovery {
+  pending_checks: number
+  passed: number
+  failed: number
+  suggested: { creator: number; brand: number }
+  open_requests: number
+  backup_open: boolean
+}
+
+export async function briefingDiscovery(supabase: Supabase, date: string, dayStart: string, dayEnd: string): Promise<BriefingDiscovery | undefined> {
+  if (!(await outreachFeatures(supabase)).discovery) {return undefined}
+  const head = () => supabase.from('discovery_candidates').select('id', { count: 'exact', head: true })
+  const [pending, passed, failed, creators, brands, requests] = await Promise.all([
+    pendingCheckCount(supabase),
+    head().eq('status', 'passed').gte('checked_at', dayStart).lt('checked_at', dayEnd),
+    head().eq('status', 'failed').gte('checked_at', dayStart).lt('checked_at', dayEnd),
+    head().eq('kind', 'creator').eq('submitted_on', date).neq('status', 'skipped'),
+    head().eq('kind', 'brand').eq('submitted_on', date).neq('status', 'skipped'),
+    supabase.from('creator_requests').select('id', { count: 'exact', head: true }).eq('status', 'open'),
+  ])
+  for (const r of [passed, failed, creators, brands, requests]) {if (r.error) {throw r.error}}
+  return {
+    pending_checks: pending,
+    passed: passed.count ?? 0,
+    failed: failed.count ?? 0,
+    suggested: { creator: creators.count ?? 0, brand: brands.count ?? 0 },
+    open_requests: requests.count ?? 0,
+    backup_open: pending < BACKUP_THRESHOLD,
+  }
 }

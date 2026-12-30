@@ -14,6 +14,8 @@ import { captureError } from '@/lib/error-tracking'
 import { outreachFeatures } from '@/lib/outreach/schema'
 import { shortlistVersion, type ShortlistRow, type ShortlistTotals } from '@/lib/outreach/shortlist'
 import { sendingStatus } from '@/lib/outreach/sending-server'
+import { loadDiscoverySection } from '@/lib/outreach/discovery-server'
+import { NICHES } from '@/utils/constants'
 
 type Supabase = ReturnType<typeof createServerSupabase>
 
@@ -134,6 +136,25 @@ async function loadSender(supabase: Supabase, base: string, now: Date) {
     return cutoSenderSection(await sendingStatus(supabase, now), base, now)
   } catch (err) {
     captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_sender' })
+    return null
+  }
+}
+
+// Schema 1.6, information only: last week's suggestions with their outcome,
+// the open creator requests, the Check queue and today's room for this key.
+// null before schema 30 or when it fails to load (never fails the packet).
+async function loadDiscovery(supabase: Supabase, keyId: string | null, base: string) {
+  try {
+    if (!(await outreachFeatures(supabase)).discovery) {return null}
+    const d = await loadDiscoverySection(supabase, keyId, base)
+    return {
+      ...d,
+      requests: d.requests.map((r) => ({ ...r, company: scrubPersonal(r.company, 120), note: scrubPersonal(r.note, 300) })),
+      admin_link: `${base}/admin/outreach/discovery`,
+      niches: NICHES,
+    }
+  } catch (err) {
+    captureError(err instanceof Error ? err : new Error(String(err)), { context: 'cuto_discovery' })
     return null
   }
 }
@@ -398,14 +419,15 @@ function numbers(today: BriefingFacts, yesterday: BriefingFacts, pending: number
   return list
 }
 
-export async function buildCutoBriefing(supabase: Supabase, date: string, base: string, now = new Date()) {
-  const [facts, yesterday, decisions, posts, shortlists, sender] = await Promise.all([
+export async function buildCutoBriefing(supabase: Supabase, date: string, base: string, now = new Date(), keyId: string | null = null) {
+  const [facts, yesterday, decisions, posts, shortlists, sender, discovery] = await Promise.all([
     loadBriefingFacts(supabase, date),
     loadBriefingFacts(supabase, addDays(date, -1)),
     loadDecisions(supabase, now, base),
     loadPosts(supabase, date, base),
     loadShortlists(supabase, base),
     loadSender(supabase, base, now),
+    loadDiscovery(supabase, keyId, base),
   ])
   const problems = await loadProblems(supabase, facts, now, base)
   const dealValues = await brandValues(supabase, facts.deals.map((d) => d.lead_id))
@@ -531,6 +553,8 @@ export async function buildCutoBriefing(supabase: Supabase, date: string, base: 
     shortlists,
     // Schema 1.5, information only: never in the digest or the report comparison.
     sender,
+    // Schema 1.6, information only: never in the digest or the report comparison.
+    discovery,
     docs: CUTO_DOCS,
   }
 

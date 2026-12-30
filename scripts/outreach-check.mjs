@@ -3687,11 +3687,14 @@ async function cutoChecks() {
   }
   const failed = (r) => r.checks.filter((x) => !x.ok).map((x) => x.key)
 
-  await check('cuto 1.5: schema version, display contract and the named scopes', () => {
-    assert.equal(c.CUTO_SCHEMA_VERSION, '1.5')
+  await check('cuto 1.6: schema version, display contract and the named scopes', () => {
+    assert.equal(c.CUTO_SCHEMA_VERSION, '1.6')
     assert.equal(c.CUTO_TOP_N, 5)
     assert.ok(!JSON.stringify(c.CUTO_DOCS).toLowerCase().includes('every decision'), 'no "show every decision"')
-    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'cuto:shortlist', 'runs:write'])
+    assert.deepEqual(Object.keys(c.CUTO_DOCS.scopes), ['cuto:fetch', 'cuto:report', 'sightings:write', 'cuto:shortlist', 'discovery:candidates', 'runs:write'])
+    assert.ok(c.CUTO_DOCS.candidates.includes('never open YouTube'), 'candidates: never open platform pages')
+    assert.ok(c.CUTO_DOCS.candidates.includes('never a phone number'))
+    assert.ok(c.CUTO_DOCS.discovery.includes('request_id'))
     assert.ok(c.CUTO_DOCS.shortlists.includes('never change creators, rates, fees or totals'))
     assert.ok(c.CUTO_DOCS.failed_fetch.includes('do not send a report'))
     assert.ok(c.CUTO_DOCS.delivery.includes('not opened or read'))
@@ -5659,6 +5662,25 @@ async function discoveryChecks() {
     assert.equal(t.reasons.creator['skipped:in_crm'], 1)
     assert.deepEqual(t.niches, [{ niche: 'Developer Tools', checked: 2, passed: 1, pass_pct: 50 }], 'skipped and pending are not checked')
     assert.equal(t.by_kind.brand.added, 1)
+  })
+
+  await check('discovery 1.6 feedback: outcome per suggestion from the lead and the fit check, newest first, capped', () => {
+    const base = { skip_reason: null, fail_reason: null, niche: 'Developer Tools', channel_url: null, domain: null, creator_lead_id: null, brand_lead_id: null }
+    const f = dv.discoveryFeedback([
+      { ...base, id: 'a', kind: 'creator', status: 'passed', channel_url: 'https://www.youtube.com/@a', creator_lead_id: 'C-0001', submitted_on: '2026-12-20' },
+      { ...base, id: 'b', kind: 'brand', status: 'added', niche: null, domain: 'b.com', brand_lead_id: 'B-0001', submitted_on: '2026-12-22' },
+      { ...base, id: 'c', kind: 'creator', status: 'skipped', skip_reason: 'in_crm', submitted_on: '2026-12-21' },
+    ], new Map([['C-0001', { status: 'contacted', deleted_at: null }], ['B-0001', { status: 'found', deleted_at: null }]]), new Map([['B-0001', 'not_fit']]))
+    assert.equal(f.days, 7)
+    assert.deepEqual(f.items.map((i) => i.id), ['b', 'c', 'a'], 'newest first')
+    assert.deepEqual(f.items.map((i) => i.outcome), ['not_a_fit', 'skipped', 'contacted'])
+    assert.equal(f.items[0].ref, 'b.com')
+    assert.equal(f.items[2].ref, 'https://www.youtube.com/@a')
+    assert.equal(f.totals.by_kind.creator.contacted, 1)
+    const many = Array.from({ length: 120 }, (_, i) => ({ ...base, id: `x${i}`, kind: 'creator', status: 'pending_check', submitted_on: '2026-12-20' }))
+    const g = dv.discoveryFeedback(many, new Map(), new Map())
+    assert.equal(g.total, 120)
+    assert.equal(g.items.length, dv.FEEDBACK_ITEMS_MAX)
   })
 
   await check('discovery: creator requests (from a brief, niches or markets, 1 to 50)', () => {

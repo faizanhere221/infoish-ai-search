@@ -459,6 +459,45 @@ export function feedbackTotals(rows: FeedbackRow[]) {
   }
 }
 
+/** A suggestion as the packet reads it: what Cuto sent and where it stands. */
+export interface FeedbackCandidate extends CandidateForOutcome {
+  id: string
+  niche: string | null
+  channel_url: string | null
+  domain: string | null
+  creator_lead_id: string | null
+  brand_lead_id: string | null
+  submitted_on: string
+}
+
+export const FEEDBACK_ITEMS_MAX = 100
+
+/**
+ * The packet's feedback on the last FEEDBACK_DAYS days of suggestions: one
+ * line per suggestion (newest first, FEEDBACK_ITEMS_MAX at most) with its
+ * outcome, and the totals. leads maps a lead id to its status; fit maps a
+ * brand lead id to its latest fit check outcome.
+ */
+export function discoveryFeedback(
+  candidates: FeedbackCandidate[],
+  leads: Map<string, LeadForOutcome>,
+  fit: Map<string, string>,
+) {
+  const rows = candidates.map((c) => {
+    const leadId = c.kind === 'creator' ? c.creator_lead_id : c.brand_lead_id
+    const lead = leadId ? leads.get(leadId) ?? null : null
+    const withFit = lead && c.kind === 'brand' && leadId ? { ...lead, fit_outcome: fit.get(leadId) ?? null } : lead
+    const { outcome, reason } = candidateOutcome(c, withFit)
+    return { id: c.id, kind: c.kind, submitted_on: c.submitted_on, ref: c.kind === 'creator' ? c.channel_url : c.domain, niche: c.niche, outcome, reason, lead_id: leadId }
+  }).sort((a, b) => b.submitted_on.localeCompare(a.submitted_on) || a.id.localeCompare(b.id))
+  return {
+    days: FEEDBACK_DAYS,
+    total: rows.length,
+    totals: feedbackTotals(rows.map((r) => ({ kind: r.kind, niche: r.niche, outcome: r.outcome, reason: r.reason }))),
+    items: rows.slice(0, FEEDBACK_ITEMS_MAX),
+  }
+}
+
 // ─── Creator requests ────────────────────────────────────────────────────────
 
 export const REQUEST_STATUSES = ['open', 'filled', 'closed'] as const

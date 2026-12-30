@@ -1,4 +1,6 @@
-# Cuto daily briefing: API contract, schema 1.5
+# Cuto daily briefing: API contract, schema 1.6
+
+Schema 1.6 (additive): Cuto is the main source of new creators and brands. It sends suggestions (`discovery:candidates`, `POST /api/admin/outreach/discovery/candidates`), and the packet adds `discovery`: last week's suggestions with their outcome, the open creator requests, the Check queue and today's room. Information only: `discovery` is not in the digest and the report does not cover it. A 1.5 report works unchanged.
 
 Schema 1.5 (additive): the packet adds `sender`, the email sender's state (approve-each mode, the PC runner). Cuto watches it and tells Faizan what needs him; it never sends email, claims a send or changes a setting. Information only: `sender` is not in the digest and the report does not cover it. A 1.4 report works unchanged.
 
@@ -22,9 +24,10 @@ Every request: `Authorization: Bearer iak_...` (the `cuto` agent key). The backe
 | `cuto:report` | `POST /api/admin/outreach/briefing/cuto/report` | Confirm delivery and say what was shown. |
 | `sightings:write` | `POST /api/admin/outreach/sightings` | Record brand sightings you checked on the public video or post itself (schema 1.3; a key made before it lacks this scope). |
 | `cuto:shortlist` | `POST /api/admin/outreach/briefing/cuto/shortlist-review` | A review note and a cover-email draft on a pending shortlist (schema 1.4; a key made before it lacks this scope). Never changes the shortlist. |
+| `discovery:candidates` | `POST /api/admin/outreach/discovery/candidates` | Suggest creators and brands (schema 1.6; a key made before it lacks this scope). |
 | `runs:write` | `POST /api/admin/outreach/agent-runs`, `PATCH /api/admin/outreach/agent-runs/<id>`, `GET /api/admin/outreach/agent-runs/latest`, `GET /api/admin/outreach/agent-runs/usage` | Cuto's own run log and model cost. Not needed for fetch or report: the backend logs those itself. |
 
-`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the five scopes above. Every other route answers 403.
+`cuto:briefing` is the schema 1.0 name for fetch + report together; keys made before 1.1 keep working. New keys get the six scopes above. Every other route answers 403.
 
 ## Daily timeline (PKT = Asia/Karachi, UTC+5, no DST)
 
@@ -131,6 +134,65 @@ Read-only, no new scope. `null` before the sending migration (schema 29) or when
 - `runner.quiet`: approved emails wait and the PC runner has not run for 60 minutes (the PC is off, or Task Scheduler stopped).
 - `alerts`: plain lines for Faizan. Show them when there are any; say nothing about the sender on a day with none.
 - Mailboxes by id and label (the part before the @), never an address.
+
+## Discovery (`discovery:candidates` and `discovery`, schema 1.6)
+
+You never open YouTube, Instagram, TikTok, X or LinkedIn pages. You find creators and brands on public pages outside them (newsletters, blogs, lists, a creator's own site, a company's site or announcement) and send them here. A person opens the platform page for every creator before it becomes a lead.
+
+```
+POST /api/admin/outreach/discovery/candidates
+{ "creators": [{
+    "channel_url": "https://www.youtube.com/@example",    // the channel or profile, not a video
+    "niche": "Developer Tools",                            // one of discovery.niches
+    "why_fits": "Weekly reviews of AI coding tools, linked from the TLDR AI newsletter.",  // 1 to 500
+    "source_url": "https://example-newsletter.com/issue-42", // public https, never a platform page
+    "name"?: "Example Dev",
+    "brief_id"?: "...", "request_id"?: "...",              // from discovery.requests
+    "email"?: "hello@exampledev.com",                      // business address only
+    "email_found_on"?: "own_website" | "link_page" | "own_site_business_line",
+    "email_found_url"?: "https://exampledev.com/contact",  // required with email, never a platform page
+    "flags"?: "Comments look repetitive on two videos",    // up to 300 characters
+    "big_creator"?: false                                  // true: Faizan handles this one
+  }],
+  "brands": [{
+    "company": "Example AI", "domain": "example.ai",
+    "why_fits": "AI note taker, raised a seed round last week.",
+    "source_url": "https://news-site.com/example-ai-seed",
+    "signal"?: { "kind": "funding" | "launch" | "yc" | "ai_saas_fit", "source_url": "...", "seen_on": "YYYY-MM-DD", "evidence": "the page's words", ... }
+  }] }
+```
+
+- Up to 50 of each per call, 30 calls an hour per key. At most **50 creators and 50 brands a Karachi day** per key; a row past it answers code `outreach_discovery_cap` (429 on that row). Skipped rows do not count.
+- Never an email on a brand, never a phone number (in any field, `why_fits` included).
+- `ai_saas_fit` only from the brand's own site (the signal's `source_url` on its domain). Other signals need their own public source.
+- The backend runs every import check. A row already in the CRM (`in_crm`, `email_in_crm`), on the do-not-contact list (`do_not_contact`), contacted and removed before (`previously_removed`), deleted (`previously_deleted`), blocked (`blocked`), already waiting (`already_suggested`) or failed in the last 12 months (`failed_before`) comes back `status: "skipped"` with `skip_reason`.
+- Creators wait in the Check queue (`status: "pending_check"`). A person checks presenter, engagement, last upload (30 days), niche and one recent video, then passes it (a Found creator lead on the list `creators_cuto`; your email is written only then) or fails it with a reason.
+- Brands go in as Found on the list `cuto`: with the signal (`added`), or with no signal waiting for the homepage fit check. A brand already in the CRM with a new signal gets the signal (`signal_added`).
+- Answer: `{ summary, results: [{ kind, row, ok, id?, status?, skip_reason?, skip_label?, brand_lead_id?, signal_id?, error?, code?, fields? }], room }`, one result per row.
+
+The packet's `discovery` section (`null` before the discovery migration, schema 30, or when it fails to load):
+
+```json
+"discovery": {
+  "feedback": {
+    "days": 7, "total": 23,
+    "totals": { "by_kind": { "creator": { "passed": 4, "failed": 3, "pending": 6 }, "brand": { "added": 5 } },
+                "reasons": { "creator": { "failed:fake_engagement": 2 }, "brand": {} },
+                "niches": [{ "niche": "Developer Tools", "checked": 7, "passed": 4, "pass_pct": 57 }] },
+    "items": [{ "id": "...", "kind": "creator", "submitted_on": "2027-01-03", "ref": "https://www.youtube.com/@example", "niche": "Developer Tools", "outcome": "passed", "reason": null, "lead_id": "C-0412" }]
+  },
+  "requests": [{ "id": "...", "brand_lead_id": "B-0012", "company": "Example AI", "brief_id": "...", "platforms": ["youtube"], "niches": ["Developer Tools"], "countries": ["US", "GB"], "sub_range": "10K to 100K", "face_to_camera": true, "needed": 5, "found": 2, "remaining": 3, "note": null, "created_at": "..." }],
+  "check_queue": { "pending": 6, "backup_threshold": 20, "admin_link": "https://infoishai.com/admin/outreach/discovery" },
+  "room": { "creator": { "used": 12, "cap": 50, "left": 38 }, "brand": { "used": 5, "cap": 50, "left": 45 } },
+  "admin_link": "https://infoishai.com/admin/outreach/discovery",
+  "niches": ["AI & Machine Learning", "..."]
+}
+```
+
+- `outcome`: `pending`, `skipped`, `failed` (with the fail reason), `passed`, `added`, `contacted`, `replied`, `not_a_fit` (not interested, opted out, or the brand fit check said not tech), `removed` (the lead was deleted). Items: newest first, 100 at most.
+- Suggest for open `requests` first, with `request_id`. Learn from `reasons` and `pass_pct`: stop sending what fails.
+- `room` is for the key that fetched (the admin preview shows the people's room).
+- Show one line in the briefing: suggestions this week, passed, open requests.
 
 ## Freshness
 

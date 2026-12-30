@@ -80,6 +80,15 @@ export interface BriefingFacts {
     needs_contacts: number
     top: { lead_id: string; company: string | null; score: number; reason: string }[]
   }
+  // Cuto's discovery (schema 30); absent before it.
+  discovery?: {
+    pending_checks: number
+    passed: number
+    failed: number
+    suggested: { creator: number; brand: number }
+    open_requests: number
+    backup_open: boolean
+  }
   // Agent 2 (seo_agent_migration.sql); absent before it.
   seo?: {
     window_end: string

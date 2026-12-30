@@ -23,6 +23,13 @@ export function topBrandsLine(t: NonNullable<BriefingFacts['top_brands']>, base:
   return `- Top brands to contact: ${t.ready} ready, ${t.needs_contacts} need contacts.${best ? ` Best: ${best}.` : ''} ${base}/admin/outreach/brands/top`
 }
 
+/** Cuto's discovery: the Check queue, today's checks and suggestions, open creator requests. */
+export function discoveryLine(d: NonNullable<BriefingFacts['discovery']>, base: string): string {
+  const checked = d.passed + d.failed ? ` Checked today: ${d.passed} passed, ${d.failed} failed.` : ''
+  const requests = d.open_requests ? ` ${plural(d.open_requests, 'open creator request')}.` : ''
+  return `- Cuto found: ${plural(d.suggested.creator, 'creator')}, ${plural(d.suggested.brand, 'brand')}. ${plural(d.pending_checks, 'creator')} waiting in the Check queue.${checked}${requests} ${base}/admin/outreach/discovery`
+}
+
 export function seoLine(s: NonNullable<BriefingFacts['seo']>, base: string): string {
   const waiting = [s.waiting ? plural(s.waiting, 'SEO item') : '', s.drafts_waiting ? plural(s.drafts_waiting, 'blog draft') : ''].filter(Boolean).join(' and ')
   const research = s.seed?.stale ? ` SEO research due: the seed is ${s.seed.age_days} days old. ${base}/admin/seo/research` : s.seed ? '' : ` No research seed yet. ${base}/admin/seo/research`
@@ -170,6 +177,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
     `- Creator Database: ${t.database_creators_added} new, ${t.database_creators_with_rates} with rates`,
     ...(f.seo ? [seoLine(f.seo, base)] : []),
     ...(f.top_brands ? [topBrandsLine(f.top_brands, base)] : []),
+    ...(f.discovery ? [discoveryLine(f.discovery, base)] : []),
   ])
 
   // 4. Notable replies
