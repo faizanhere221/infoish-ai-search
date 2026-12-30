@@ -343,10 +343,32 @@ export function reasonLine(reasons: SignalReason[]): string {
 
 /** The YC directory slug from a CRM company name: "(YC W26)" dropped, lower case, runs of other characters as one dash. */
 export function ycSlug(company: string | null | undefined): string | null {
-  const s = String(company ?? '').replace(/\(\s*YC[^)]*\)/gi, '').trim().toLowerCase()
+  const s = String(company ?? '')
+    // "(YC W24)", "(Y Combinator P25)", "(W24)": the batch, not the name.
+    .replace(/\(\s*(?:YC|Y\s*Combinator)\b[^)]*\)/gi, '').replace(/\(\s*[WSFXP]\d{2}\s*\)/g, '').trim().toLowerCase()
     .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   return s || null
+}
+
+/**
+ * Slugs to try for a YC page: the company name's, then the brand domain's
+ * first label (bolna.ai -> bolna-ai is not tried; acme.com -> acme). Any
+ * page found still has to list the brand's own website (domainsMatch()).
+ */
+export function ycSlugCandidates(company: string | null | undefined, domain: string | null | undefined): string[] {
+  const out: string[] = []
+  const add = (v: string | null) => { if (v && !out.includes(v)) {out.push(v)} }
+  add(ycSlug(company))
+  const d = normDomain(domain)
+  if (d) {
+    const label = d.split('.')[0]
+    add(ycSlug(label))
+    // usebolna.com / getacme.com / tryacme.ai: the name without the prefix.
+    const bare = label.replace(/^(use|get|try|with|join|hey|go)-?(?=[a-z0-9]{3,})/, '')
+    if (bare !== label) {add(ycSlug(bare))}
+  }
+  return out.slice(0, 3)
 }
 
 const SHARED_SITE_HOSTS = ['vercel.app', 'netlify.app', 'github.io', 'herokuapp.com', 'notion.site', 'webflow.io', 'framer.website', 'framer.ai', 'carrd.co', 'super.site', 'wixsite.com', 'pages.dev', 'onrender.com', 'fly.dev', 'replit.app']

@@ -6,7 +6,9 @@
 // company name without its "(YC ...)" part, ycSlug() in brand-signals.ts) and
 // keeps it ONLY when the page loads and the website it lists is the brand's
 // own domain (domainsMatch()). Everything else is skipped and listed with the
-// reason. Nothing is guessed: no other slug is tried.
+// reason. Slugs tried (ycSlugCandidates()): the company name's, then the
+// brand domain's name; a page counts only when its website matches, so a
+// wrong slug is never saved.
 //
 // Read-only and gentle: one request at a time, PACE_MS apart (default 2 s),
 // robots.txt allows /companies/<slug>. From the page only company.website,
@@ -18,6 +20,8 @@
 //                                              last 24 h), or fetches first when there is none
 //   --results=<path>  results file (default: <os tmp>/infoishai-yc-backfill.json)
 //   --limit=<n>       only the first n brands (testing)
+//   --retry           re-check only the brands the results file skipped for
+//                     "no YC page" or a failed fetch, and merge the answers
 //
 // Writes (--commit, after supabase/outreach_brand_signals_migration.sql):
 // extra.yc_url on the brand (only when empty) and one yc signal through
@@ -39,6 +43,7 @@ const { createClient } = await import('@supabase/supabase-js')
 const args = process.argv.slice(2)
 const arg = (name) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3)
 const COMMIT = args.includes('--commit')
+const RETRY = args.includes('--retry')
 const RESULTS = arg('results') ?? path.join(os.tmpdir(), 'infoishai-yc-backfill.json')
 const LIMIT = Number(arg('limit')) || Infinity
 const PACE_MS = Math.max(Number(process.env.PACE_MS) || 2000, 1000)
@@ -113,12 +118,27 @@ function readCompany(html) {
   }
 }
 
+// Tries each candidate slug (one request each, paced): the first page that
+// lists the brand's website wins; otherwise the most telling reason.
 async function check(brand) {
-  const slug = bs.ycSlug(brand.company)
   const domain = brand.domain_norm ?? bs.normDomain(brand.domain ?? brand.website)
-  const base = { lead_id: brand.lead_id, company: brand.company, domain, slug }
-  if (!slug) {return { ...base, status: 'skipped', reason: 'no company name to build the slug from' }}
+  const slugs = bs.ycSlugCandidates(brand.company, domain)
+  const base = { lead_id: brand.lead_id, company: brand.company, domain, slug: slugs[0] ?? null }
+  if (!slugs.length) {return { ...base, status: 'skipped', reason: 'no company name to build the slug from' }}
   if (!domain) {return { ...base, status: 'skipped', reason: 'brand has no domain' }}
+  let best = null
+  for (const [i, slug] of slugs.entries()) {
+    if (i > 0) {await sleep(PACE_MS)}
+    const r = await checkSlug(base, slug, domain)
+    if (r.status === 'match' || r.status === 'rate_limited') {return r}
+    // A page that exists says more than a 404 or a failed fetch.
+    if (!best || (best.reason === 'no YC page at this slug' || best.reason.startsWith('fetch failed'))) {best = r}
+  }
+  return best
+}
+
+async function checkSlug(baseIn, slug, domain) {
+  const base = { ...baseIn, slug }
   const url = `${bs.YC_COMPANY_URL}${encodeURIComponent(slug)}`
   let res
   try {
@@ -141,7 +161,13 @@ async function check(brand) {
 async function fetchAll() {
   const brands = await allYcBrands()
   const { have, migrated } = await brandsWithYcSignal()
-  const open = brands.filter((b) => !b.extra?.yc_url && !have.has(b.lead_id))
+  let prior = null
+  if (RETRY) {
+    if (!existsSync(RESULTS)) {console.error(`--retry needs the results file ${RESULTS}`); process.exit(1)}
+    prior = JSON.parse(readFileSync(RESULTS, 'utf8'))
+  }
+  const retryIds = prior ? new Set(prior.results.filter((r) => r.status !== 'match' && (r.reason === 'no YC page at this slug' || r.reason.startsWith('fetch failed') || r.reason.startsWith('HTTP'))).map((r) => r.lead_id)) : null
+  const open = brands.filter((b) => !b.extra?.yc_url && !have.has(b.lead_id) && (!retryIds || retryIds.has(b.lead_id)))
   const todo = open.slice(0, LIMIT)
   console.log(`${brands.length} YC brands, ${brands.length - open.length} already have a YC page. Checking ${todo.length}${Number.isFinite(LIMIT) ? ` (limit ${LIMIT})` : ''}, one every ${PACE_MS / 1000} s.`)
   if (!migrated) {console.log('(brand_signals not there yet: run supabase/outreach_brand_signals_migration.sql before --commit)')}
@@ -165,7 +191,12 @@ async function fetchAll() {
     if ((i + 1) % 50 === 0) {console.log(`  ${i + 1} of ${todo.length}: ${results.filter((x) => x.status === 'match').length} matches`)}
     await sleep(PACE_MS)
   }
-  const out = { fetched_on: karachiToday(), fetched_at: new Date().toISOString(), total_yc: brands.length, checked: results.length, stopped_early: backoff > 0, results }
+  // --retry: the new answers replace the old ones for the brands re-checked.
+  // Matches keep the day they were fetched (seen_on), new or old.
+  const today = karachiToday()
+  for (const r of results) {r.fetched_on = today}
+  const merged = prior ? [...prior.results.filter((r) => !results.some((x) => x.lead_id === r.lead_id)).map((r) => ({ fetched_on: prior.fetched_on, ...r })), ...results] : results
+  const out = { fetched_on: today, fetched_at: new Date().toISOString(), total_yc: brands.length, checked: merged.length, stopped_early: backoff > 0, results: merged }
   writeFileSync(RESULTS, JSON.stringify(out, null, 2))
   return out
 }
@@ -200,7 +231,7 @@ async function commit(out) {
     }
     const batch = typeof m.batch === 'string' && /^[WSFXP]\d{2}$/.test(m.batch) ? m.batch : null
     const { data, error } = await supabase.rpc('outreach_brand_signal_add', {
-      p_lead_id: m.lead_id, p_kind: 'yc', p_source_url: m.url, p_seen_on: out.fetched_on, p_event_on: null,
+      p_lead_id: m.lead_id, p_kind: 'yc', p_source_url: m.url, p_seen_on: m.fetched_on ?? out.fetched_on, p_event_on: null,
       p_evidence: `Listed in the Y Combinator company directory, website ${bs.normDomain(m.yc_website)}`,
       p_detail: batch ? { batch } : {}, p_via: 'backfill', p_user_id: null,
     })
@@ -211,7 +242,7 @@ async function commit(out) {
 }
 
 let out = null
-if (COMMIT && existsSync(RESULTS) && Date.now() - statSync(RESULTS).mtimeMs < 24 * 3_600_000) {
+if (COMMIT && !RETRY && existsSync(RESULTS) && Date.now() - statSync(RESULTS).mtimeMs < 24 * 3_600_000) {
   out = JSON.parse(readFileSync(RESULTS, 'utf8'))
   console.log(`Using the results checked at ${out.fetched_at} (${RESULTS}).`)
 } else {
