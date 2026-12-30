@@ -1,0 +1,426 @@
+// Pure rules for email sending in approve-each mode (schema 29,
+// supabase/outreach_sending_migration.sql). Erasable TS, relative imports
+// only: scripts/outreach-check.mjs imports this file with Node's type
+// stripping, and agents/sender imports it.
+//
+// The app decides everything: what to draft, in which words, from which
+// mailbox and when. The sender on Faizan's PC only sends what
+// outreach_send_claim() hands it. First lines are fixed templates filled from
+// one stored signal (its source URL shows on the Approvals card); a model
+// never writes a claim. No signal, no send.
+//
+// Mirrored in SQL (change both): sendWindow() / sendWindowOk() and
+// outreach_send_window_ok(), businessDaysBetween() / addBusinessDays() and
+// outreach_business_days_between() / outreach_add_business_days(),
+// mailboxSendCap() and outreach_send_mailbox_cap(), bounceGate() and
+// outreach_send_bounce_gate().
+
+import { LEGAL_COMPANY_NAME, LEGAL_REGISTERED_OFFICE } from '../../config/legal.ts'
+
+export const SEND_STREAMS = ['brand', 'creator'] as const
+export type SendStream = (typeof SEND_STREAMS)[number]
+// 'auto' is not built: every email waits for a person (approve each).
+export const SEND_MODES = ['off', 'approve_each'] as const
+export type SendMode = (typeof SEND_MODES)[number]
+export const SEND_MODE_KEYS: Record<SendStream, string> = { brand: 'send_mode_brands', creator: 'send_mode_creators' }
+export const SEND_STATUSES = ['pending_approval', 'approved', 'claimed', 'sent', 'failed', 'unknown', 'cancelled'] as const
+export type SendStatus = (typeof SEND_STATUSES)[number]
+export const SEND_STATUS_LABELS: Record<SendStatus, string> = {
+  pending_approval: 'Waiting for approval', approved: 'Approved, waiting for its window', claimed: 'Sending',
+  sent: 'Sent', failed: 'Failed', unknown: 'Unknown (check the Sent folder)', cancelled: 'Cancelled',
+}
+
+// Per mailbox per day: ceiling 10 brands + 5 creators, start at 5 + 3 (Faizan).
+export const SEND_CAP_MAX = { brand: 10, creator: 5 } as const
+export const SEND_CAP_DEFAULT = { brand: 5, creator: 3 } as const
+// Warm-up of a new mailbox from its first agent send: week 1, 2, 3, then +1 a week.
+export const WARMUP_STEPS = { brand: [2, 3, 5], creator: [1, 2, 3] } as const
+export const FOLLOW_UP_BUSINESS_DAYS = 4
+export const NEXT_CONTACT_DAYS = 7
+export const MAX_CONTACTS_PER_30_DAYS = 2
+export const BOUNCE_GATE = { window: 50, minBounces: 3, maxPct: 5 } as const
+export const CLEAN_WEEKS_DAYS = 14 // "Approve all of today's" unlocks after 2 clean weeks
+export const CLAIM_LIMIT_MAX = 10
+export const FIT_PAGES_PER_DAY = 40
+
+// Settings keys (outreach_settings; a new key needs no migration).
+export const SEND_SETTING = {
+  paused: 'send_paused', // {at, reason, gate?, by?}: no claim while set
+  bounceResetAt: 'send_bounce_reset_at',
+  gate: 'send_gate', // the checklist before the first send
+  bulkApprove: 'send_bulk_approve',
+  fitCheck: 'fit_check_enabled',
+} as const
+
+// ─── Send windows ────────────────────────────────────────────────────────────
+
+const EU_ZONES: Record<string, string> = {
+  GB: 'Europe/London', IE: 'Europe/Dublin', DE: 'Europe/Berlin', NL: 'Europe/Amsterdam', FR: 'Europe/Paris', ES: 'Europe/Madrid',
+  IT: 'Europe/Rome', BE: 'Europe/Brussels', AT: 'Europe/Vienna', SE: 'Europe/Stockholm', DK: 'Europe/Copenhagen', FI: 'Europe/Helsinki',
+  PL: 'Europe/Warsaw', PT: 'Europe/Lisbon', CZ: 'Europe/Prague', CH: 'Europe/Zurich', NO: 'Europe/Oslo', GR: 'Europe/Athens',
+  RO: 'Europe/Bucharest', HU: 'Europe/Budapest', EE: 'Europe/Tallinn', LV: 'Europe/Riga', LT: 'Europe/Vilnius', LU: 'Europe/Luxembourg',
+  SK: 'Europe/Bratislava', SI: 'Europe/Ljubljana', HR: 'Europe/Zagreb', BG: 'Europe/Sofia', CY: 'Asia/Nicosia', MT: 'Europe/Malta',
+}
+
+export interface SendWindow { zone: string; start: number; end: number; label: string }
+
+/** US / Canada 08:00 to 12:00 Eastern (Faizan's evening), UK / EU 09:00 to 17:00 local, else 13:00 to 17:00 UTC. Mon to Fri. */
+export function sendWindow(country: string | null | undefined): SendWindow {
+  const c = String(country ?? '').trim().toUpperCase()
+  if (c === 'US' || c === 'CA') {return { zone: 'America/New_York', start: 8, end: 12, label: '08:00 to 12:00 Eastern' }}
+  if (EU_ZONES[c]) {return { zone: EU_ZONES[c], start: 9, end: 17, label: `09:00 to 17:00 ${EU_ZONES[c].split('/')[1].replace(/_/g, ' ')} time` }}
+  return { zone: 'UTC', start: 13, end: 17, label: '13:00 to 17:00 UTC' }
+}
+
+function zoned(at: Date, zone: string): { weekday: number; hour: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', hour: '2-digit', hourCycle: 'h23' }).formatToParts(at)
+  const wd = parts.find((p) => p.type === 'weekday')?.value ?? 'Mon'
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 0)
+  return { weekday: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(wd) + 1, hour }
+}
+
+/** Mirrors outreach_send_window_ok(): Mon to Fri, start <= hour < end, in the zone. */
+export function sendWindowOk(w: Pick<SendWindow, 'zone' | 'start' | 'end'>, at: Date): boolean {
+  const z = zoned(at, w.zone)
+  return z.weekday < 6 && z.hour >= w.start && z.hour < w.end
+}
+
+// ─── Working days (Karachi dates, YYYY-MM-DD) ────────────────────────────────
+
+const day = (s: string) => new Date(`${s}T00:00:00Z`)
+const iso = (d: Date) => d.toISOString().slice(0, 10)
+
+export function businessDaysBetween(from: string, to: string): number {
+  if (to <= from) {return 0}
+  let n = 0
+  const d = day(from)
+  const end = day(to)
+  for (d.setUTCDate(d.getUTCDate() + 1); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) {n++}
+  }
+  return n
+}
+
+export function addBusinessDays(from: string, n: number): string {
+  const d = day(from)
+  let added = 0
+  while (added < n) {
+    d.setUTCDate(d.getUTCDate() + 1)
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) {added++}
+  }
+  return iso(d)
+}
+
+// ─── Mailbox caps and the bounce gate ────────────────────────────────────────
+
+/** Today's cap for a stream on one mailbox after warm-up. Mirrors outreach_send_mailbox_cap(). */
+export function mailboxSendCap(startedOn: string | null, heldDays: number, cap: number, stream: SendStream, today: string): number {
+  const week = startedOn ? Math.max(0, Math.floor((Math.round((day(today).getTime() - day(startedOn).getTime()) / 86_400_000) - (heldDays || 0)) / 7)) : 0
+  const steps = WARMUP_STEPS[stream]
+  const warm = week < steps.length ? steps[week] : steps[steps.length - 1] + (week - (steps.length - 1))
+  return Math.min(Math.max(cap, 0), warm)
+}
+
+/** The week of warm-up a mailbox is in (1 = its first week), for the screens. */
+export function warmupWeek(startedOn: string | null, heldDays: number, today: string): number {
+  if (!startedOn) {return 1}
+  return Math.max(0, Math.floor((Math.round((day(today).getTime() - day(startedOn).getTime()) / 86_400_000) - (heldDays || 0)) / 7)) + 1
+}
+
+export interface GateSend { bounced: boolean; complaint: boolean }
+
+/** >= 3 bounces AND more than 5% of the last 50 sends, or any spam complaint. Mirrors outreach_send_bounce_gate(). */
+export function bounceGate(lastSends: GateSend[]): { sends: number; bounces: number; complaints: number; tripped: boolean } {
+  const s = lastSends.slice(0, BOUNCE_GATE.window)
+  const bounces = s.filter((x) => x.bounced).length
+  const complaints = s.filter((x) => x.complaint).length
+  return { sends: s.length, bounces, complaints, tripped: complaints > 0 || (bounces >= BOUNCE_GATE.minBounces && bounces * 100 > s.length * BOUNCE_GATE.maxPct) }
+}
+
+/** "Approve all of today's" unlocks after 14 days of sending with no pause or complaint in them. */
+export function bulkApproveUnlocked(firstSentOn: string | null, lastStopOn: string | null, today: string): { ok: boolean; reason: string | null } {
+  if (!firstSentOn) {return { ok: false, reason: 'Nothing sent yet.' }}
+  const since = lastStopOn && lastStopOn > firstSentOn ? lastStopOn : firstSentOn
+  const days = Math.round((day(today).getTime() - day(since).getTime()) / 86_400_000)
+  return days >= CLEAN_WEEKS_DAYS ? { ok: true, reason: null } : { ok: false, reason: `${CLEAN_WEEKS_DAYS - days} more clean day${CLEAN_WEEKS_DAYS - days === 1 ? '' : 's'} needed.` }
+}
+
+// ─── Which mailboxes may send ────────────────────────────────────────────────
+
+// Never from the product domain or a shared / alerts address.
+export const SEND_BLOCKED_DOMAINS = ['infoishai.com']
+export const SEND_BLOCKED_LOCALS = ['hello', 'alerts', 'alert', 'support', 'info', 'noreply', 'no-reply', 'admin', 'billing', 'team']
+
+export function mailboxSendProblem(address: string): string | null {
+  const [local, domain] = address.trim().toLowerCase().split('@')
+  if (!local || !domain) {return 'Not an email address.'}
+  if (SEND_BLOCKED_DOMAINS.includes(domain)) {return `Never send outreach from ${domain}: use a separate sending domain.`}
+  if (SEND_BLOCKED_LOCALS.includes(local)) {return `${local}@ is a shared address and never sends outreach.`}
+  return null
+}
+
+export interface DnsRecords {
+  mx: string[]
+  spf: string[] // TXT records starting v=spf1
+  dmarc: string[] // TXT at _dmarc
+  dkim: string[] // what the Hostinger DKIM names answer (CNAME or TXT)
+}
+
+export interface DnsCheck { domain: string; ok: boolean; mx: boolean; spf: boolean; dkim: boolean; dmarc: boolean; problems: string[] }
+
+// Hostinger mail: MX at mx1/mx2.hostinger.com, SPF include _spf.mail.hostinger.com,
+// DKIM CNAMEs hostingermail1/2/3._domainkey. docs/sending-domains.md has the setup.
+export const HOSTINGER_DKIM_SELECTORS = ['hostingermail1', 'hostingermail2', 'hostingermail3']
+export const HOSTINGER_SPF_INCLUDE = 'include:_spf.mail.hostinger.com'
+
+export function evaluateDns(domain: string, r: DnsRecords): DnsCheck {
+  const problems: string[] = []
+  const mx = r.mx.length > 0
+  if (!mx) {problems.push('No MX record: mail to this domain has nowhere to go.')}
+  const spfRecords = r.spf.filter((t) => /^v=spf1\b/i.test(t.trim()))
+  const spf = spfRecords.length === 1 && /include:_spf\.mail\.hostinger\.com/i.test(spfRecords[0])
+  if (spfRecords.length === 0) {problems.push(`No SPF record (TXT "v=spf1 ${HOSTINGER_SPF_INCLUDE} ~all").`)}
+  else if (spfRecords.length > 1) {problems.push('More than one SPF record: keep one.')}
+  else if (!spf) {problems.push(`The SPF record does not include Hostinger (${HOSTINGER_SPF_INCLUDE}).`)}
+  const dkim = r.dkim.length > 0
+  if (!dkim) {problems.push('No DKIM record (Hostinger hostingermail1._domainkey CNAME).')}
+  const dmarc = r.dmarc.some((t) => /^v=DMARC1\b/i.test(t.trim()))
+  if (!dmarc) {problems.push('No DMARC record (TXT at _dmarc, "v=DMARC1; p=none; ...").')}
+  return { domain, ok: problems.length === 0, mx, spf, dkim, dmarc, problems }
+}
+
+// ─── The email ───────────────────────────────────────────────────────────────
+
+export const STOP_LINE = "Not interested? Reply STOP and we won't email you again."
+// One version for every creator email (Faizan, step 3 decisions).
+export const CREATOR_FEE_LINE = "Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee."
+export const COMPANY_LINE = `${LEGAL_COMPANY_NAME}, ${LEGAL_REGISTERED_OFFICE}`
+
+export interface SendingMailbox {
+  id: string
+  address: string
+  sender_first_name: string | null
+  sender_title: string | null
+  signature: string | null
+}
+
+/** What a mailbox lacks before it can send: the sender's name and title and the signature line. */
+export function mailboxIdentityMissing(m: SendingMailbox): string[] {
+  const out: string[] = []
+  if (!m.sender_first_name?.trim()) {out.push('sender first name')}
+  if (!m.sender_title?.trim()) {out.push('sender title')}
+  if (!m.signature?.trim()) {out.push('signature line')}
+  return out
+}
+
+export function signatureBlock(m: SendingMailbox): string {
+  return `Best,\n${(m.signature ?? '').trim()}\n${COMPANY_LINE}`
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const monthYear = (d: string | null | undefined) => {
+  const m = /^(\d{4})-(\d{2})/.exec(String(d ?? ''))
+  return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : null
+}
+const PLATFORM_NAMES: Record<string, string> = { youtube: 'YouTube', linkedin: 'LinkedIn', twitter: 'X', x: 'X', tiktok: 'TikTok', instagram: 'Instagram' }
+
+/** A brand's own words for the first line: no dashes, one line, quotes out, at most 160 characters at a word. */
+export function cleanQuote(text: string): string {
+  let t = text.replace(/\s*[\u2013\u2014]\s*|\s+-{1,2}\s+/g, ', ').replace(/["\u201C\u201D]/g, '').replace(/\s+/g, ' ').trim()
+  t = t.replace(/\s*,\s*,/g, ',').replace(/^[,\s]+|[,\s]+$/g, '')
+  if (t.length > 160) {t = t.slice(0, 160).replace(/\s+\S*$/, '').replace(/[,;:]$/, '')}
+  return t
+}
+
+export interface LineSignal {
+  id: string
+  kind: string
+  source_url: string
+  evidence: string
+  detail: Record<string, unknown> | null
+  seen_on: string
+  event_on: string | null
+  platform?: string | null
+  sighting_seen_on?: string | null
+}
+
+/**
+ * The first line, from one stored signal only (no model). null = no line,
+ * so no send. competitor_of is never a line: the brand we work with stays
+ * internal.
+ */
+export function firstLine(company: string, s: LineSignal | null): string | null {
+  if (!s) {return null}
+  const name = company.trim()
+  const detail = s.detail ?? {}
+  const str = (k: string) => (typeof detail[k] === 'string' ? cleanQuote(detail[k] as string).slice(0, 60) : '')
+  switch (s.kind) {
+    case 'sponsors_creators': {
+      const platform = PLATFORM_NAMES[String(s.platform ?? '').toLowerCase()]
+      const when = monthYear(s.sighting_seen_on ?? s.seen_on)
+      return `I saw ${name} sponsor a creator${platform ? ` on ${platform}` : ''}${when ? ` in ${when}` : ''}.`
+    }
+    case 'funding': {
+      const round = str('round')
+      const when = monthYear(s.event_on ?? s.seen_on)
+      return round ? `Congrats on the ${round} for ${name}${when ? ` (${when})` : ''}.` : `Congrats on the ${name} funding news${when ? ` from ${when}` : ''}.`
+    }
+    case 'launch': {
+      const product = str('product')
+      const when = monthYear(s.event_on ?? s.seen_on)
+      return product ? `Congrats on launching ${product}${when ? ` in ${when}` : ''}.` : `Congrats on the ${name} launch${when ? ` in ${when}` : ''}.`
+    }
+    case 'ai_saas_fit': {
+      const q = cleanQuote(s.evidence)
+      if (!q) {return null}
+      return `I came across ${name}: "${q}${/[.!?]$/.test(q) ? '' : '.'}"`
+    }
+    case 'yc': {
+      const batch = str('batch')
+      return batch ? `I saw ${name} is in Y Combinator's ${batch} batch.` : `I saw ${name} in the Y Combinator directory.`
+    }
+    default:
+      return null
+  }
+}
+
+export const FIT_CATEGORIES = ['ai', 'saas', 'devtool', 'security', 'data', 'productivity', 'other_tech', 'not_tech', 'unclear'] as const
+export type FitCategory = (typeof FIT_CATEGORIES)[number]
+export const FIT_CATEGORY_LABELS: Record<FitCategory, string> = {
+  ai: 'AI', saas: 'SaaS', devtool: 'Developer tools', security: 'Security', data: 'Data', productivity: 'Productivity',
+  other_tech: 'Other tech', not_tech: 'Not tech', unclear: 'Not clear',
+}
+/** Categories that count as a fit (a fit check adds the ai_saas_fit signal). */
+export const FIT_OK: readonly FitCategory[] = ['ai', 'saas', 'devtool', 'security', 'data', 'productivity', 'other_tech']
+
+const CREATOR_TYPES: Partial<Record<FitCategory, string>> = {
+  ai: 'AI and tech creators on YouTube, X and LinkedIn',
+  devtool: 'developer and coding creators on YouTube and X',
+  security: 'cybersecurity and tech creators on YouTube and LinkedIn',
+  data: 'data and AI creators on YouTube and LinkedIn',
+  saas: 'SaaS and productivity creators on YouTube and LinkedIn',
+  productivity: 'productivity and tech creators on YouTube and LinkedIn',
+}
+const MARKET: Record<string, string> = { US: 'the US and Canada', CA: 'the US and Canada', GB: 'the UK', AU: 'Australia', IN: 'India', SG: 'Singapore' }
+
+/** {creator_types} from the fit category and the brand's country: fixed phrases, never written by a model. */
+export function creatorTypes(category: string | null | undefined, country: string | null | undefined): string {
+  const base = CREATOR_TYPES[category as FitCategory] ?? 'tech and AI creators on YouTube, X and LinkedIn'
+  const c = String(country ?? '').toUpperCase()
+  const market = MARKET[c] ?? (EU_ZONES[c] ? 'Europe' : null)
+  return market ? `${base}, with audiences in ${market}` : base
+}
+
+export type BrandTemplate = 'brand_dm_v1' | 'brand_mkt_v1' | 'brand_part_v1' | 'brand_followup_v1'
+
+/** Decision maker (and unknown roles) 4a, marketing 4b, partnerships 4c (docs/outreach-templates.md). */
+export function brandTemplate(roleTag: string | null | undefined): BrandTemplate {
+  if (roleTag === 'marketing') {return 'brand_mkt_v1'}
+  if (roleTag === 'partnerships') {return 'brand_part_v1'}
+  return 'brand_dm_v1'
+}
+
+export interface BrandFirstInput {
+  company: string
+  firstName: string
+  roleTag: string | null
+  line: string
+  creatorTypes: string
+  mailbox: SendingMailbox
+}
+
+const firstNameOf = (v: string) => v.trim().split(/\s+/)[0]
+
+/** Brand first email, word for word from docs/outreach-templates.md section 4. */
+export function renderBrandFirst(i: BrandFirstInput): { template: BrandTemplate; subject: string; body: string } {
+  const t = brandTemplate(i.roleTag)
+  const sender = (i.mailbox.sender_first_name ?? '').trim()
+  const hi = `Hi ${firstNameOf(i.firstName)},`
+  const middle: Record<Exclude<BrandTemplate, 'brand_followup_v1'>, { subject: string; lines: string[] }> = {
+    brand_dm_v1: {
+      subject: `Tech creators for ${i.company}`,
+      lines: [
+        'I run Infoishai. We match tech and AI brands with creators on YouTube, X, LinkedIn, TikTok and Instagram, and run paid deals for you from shortlist to payment.',
+        `For ${i.company}, the best fit looks like ${i.creatorTypes}.`,
+        'Want a free shortlist of 3 to 5 creators, with their rates, the median views the creator shared and audience countries? Reply "yes" and I\'ll put it together for you.',
+      ],
+    },
+    brand_mkt_v1: {
+      subject: `Creator shortlist for ${i.company}`,
+      lines: [
+        `I'm ${sender} from Infoishai. We find tech creators for brands like ${i.company} and handle the deal: outreach, rates, brief checks and payment to the creator.`,
+        `For ${i.company}, I'd start with ${i.creatorTypes}.`,
+        "I'd like to send you a free shortlist of 3 to 5 creators, with rates, the median views the creator shared and audience countries. Want me to put one together?",
+      ],
+    },
+    brand_part_v1: {
+      subject: `More tech creators for ${i.company}`,
+      lines: [
+        `I'm ${sender} from Infoishai. We work with tech and AI creators on YouTube, X, LinkedIn, TikTok and Instagram, and we collect their rates and audience countries up front.`,
+        `If you're adding creators for ${i.company}, ${i.creatorTypes} look like a good fit.`,
+        'Happy to send a free shortlist of 3 to 5, with rates and audience data in one sheet. Want one?',
+      ],
+    },
+  }
+  const m = middle[t as Exclude<BrandTemplate, 'brand_followup_v1'>]
+  const body = [hi, i.line, ...m.lines, STOP_LINE, signatureBlock(i.mailbox)].join('\n\n')
+  return { template: t, subject: m.subject, body }
+}
+
+/** Brand follow-up 1 (section 5), same thread. The fresh line is left out: no new fact is stored for it. */
+export function renderBrandFollowUp(i: { company: string; firstName: string; firstSubject: string; mailbox: SendingMailbox }): { template: BrandTemplate; subject: string; body: string } {
+  const subject = /^re:/i.test(i.firstSubject) ? i.firstSubject : `Re: ${i.firstSubject}`
+  const body = [
+    `Hi ${firstNameOf(i.firstName)},`,
+    `The offer stands: a free shortlist of 3 to 5 tech creators for ${i.company}, with rates and audience countries. Reply "yes" and I'll send it.`,
+    STOP_LINE,
+    signatureBlock(i.mailbox),
+  ].join('\n\n')
+  return { template: 'brand_followup_v1', subject, body }
+}
+
+/**
+ * Checks an email before it is drafted and again when a person edits it on
+ * Approvals: the STOP line and the company line are there, no em / en
+ * dashes, links only to infoishai.com, no "no platform fees" / escrow,
+ * no placeholders left.
+ */
+export function emailProblems(subject: string, body: string): string[] {
+  const out: string[] = []
+  if (!subject.trim()) {out.push('The subject is empty.')}
+  if (subject.length > 200) {out.push('The subject is over 200 characters.')}
+  if (!body.includes(STOP_LINE)) {out.push('The STOP line is missing.')}
+  if (!body.includes(COMPANY_LINE)) {out.push('The company line is missing.')}
+  if (/[\u2013\u2014]/.test(subject + body)) {out.push('No em or en dashes.')}
+  if (/\{[a-z_]+\}/i.test(subject + body)) {out.push('A placeholder is left in the email.')}
+  const links = (subject + ' ' + body).match(/https?:\/\/[^\s)]+/gi) ?? []
+  if (links.some((l) => !/^https:\/\/(www\.)?infoishai\.com(\/|$)/i.test(l))) {out.push('Links only to https://infoishai.com.')}
+  if (/\bescrow\b/i.test(body) || /\bno platform fees?\b/i.test(body)) {out.push('Never "escrow" or "no platform fees".')}
+  if (body.length > 8000) {out.push('The email is over 8,000 characters.')}
+  return out
+}
+
+/** The pause reasons people see. */
+export function pauseLabel(reason: string | null | undefined): string {
+  if (reason === 'bounce_gate') {return 'Paused by the bounce gate (3+ bounces and over 5% of the last 50 sends)'}
+  if (reason === 'complaint') {return 'Paused: a spam complaint was recorded'}
+  if (reason === 'manual') {return 'Paused by a super admin'}
+  return reason ? `Paused (${reason})` : 'Paused'
+}
+
+export const SEND_SKIP_LABELS: Record<string, string> = {
+  mode_off: 'sending is off for the stream', away: 'away mode holds first emails', window: 'outside the send window',
+  spacing: 'one email per mailbox every 3 minutes', cancelled: 'cancelled (stopped company, DNC or similar)',
+  lead_busy: 'a decision or another email is pending for the lead', not_due: 'the follow-up is not due',
+  company_wait: 'next person at the company waits (7 days after the follow-up, 2 people in 30 days)',
+  mailbox_off: 'the mailbox is off or paused', mailbox_paused: 'the mailbox bounce gate tripped',
+  mailbox_cap: "the mailbox's daily cap is used", mailbox_limit: "the mailbox's rolling limit is used",
+}
+
+export const QUEUE_WAIT_LABELS: Record<string, string> = {
+  no_line: 'No signal for a first line yet (the homepage fit check adds one)',
+  not_fit: 'Not a fit (homepage check)',
+  no_first_name: 'The contact has no first name',
+  no_mx: 'The email domain has no MX record',
+  no_mailbox: 'No sending mailbox with room',
+}

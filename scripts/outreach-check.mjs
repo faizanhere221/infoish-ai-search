@@ -5198,8 +5198,139 @@ async function shortlistChecks() {
   })
 }
 
+async function sendingChecks() {
+  const sd = await import(tsUrl('src/lib/outreach/sending.ts'))
+  const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_sending_migration.sql'), 'utf8')
+
+  await check('sending migration (schema 29): RLS, service_role only, needs 28 and the queue migration', () => {
+    assert.match(sql, /SELECT 29 \$fn\$/)
+    assert.match(sql, /outreach_schema_version\(\) < 28/)
+    assert.match(sql, /column_name = 'closed_reason'/)
+    for (const t of ['outreach_sends', 'brand_fit_checks', 'outreach_email_domains']) {
+      assert.ok(sql.includes(`ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`), `${t} RLS`)
+      assert.ok(sql.includes(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.${t} TO service_role;`), `${t} grant`)
+    }
+    assert.ok(!/GRANT[^;]*\b(anon|authenticated)\b/.test(sql), 'never granted to anon / authenticated')
+    assert.ok(!/\bUUID\b/.test(sql), 'ids are VARCHAR(255)')
+    assert.match(sql, /'post_draft', 'outreach_email'\)\)/, 'approvals type outreach_email added, post_draft kept')
+    assert.equal((sql.match(/FUNCTION outreach_send_bounce_gate\(p_mailbox_id/g) ?? []).length, 1, 'one gate definition')
+  })
+
+  await check('sending: windows US / CA 08-12 Eastern, UK / EU 09-17 local, else 13-17 UTC, Mon to Fri, mirrored in SQL', () => {
+    assert.deepEqual(sd.sendWindow('US'), { zone: 'America/New_York', start: 8, end: 12, label: '08:00 to 12:00 Eastern' })
+    assert.equal(sd.sendWindow('ca').zone, 'America/New_York')
+    assert.equal(sd.sendWindow('GB').zone, 'Europe/London')
+    assert.equal(sd.sendWindow('DE').start, 9)
+    assert.equal(sd.sendWindow(null).zone, 'UTC')
+    assert.equal(sd.sendWindow('PK').start, 13)
+    const w = sd.sendWindow('US')
+    assert.ok(sd.sendWindowOk(w, new Date('2027-01-05T14:30:00Z')), 'Tue 09:30 Eastern')
+    assert.ok(!sd.sendWindowOk(w, new Date('2027-01-05T17:00:00Z')), 'Tue 12:00 Eastern is the end')
+    assert.ok(!sd.sendWindowOk(w, new Date('2027-01-09T15:00:00Z')), 'Saturday')
+    assert.ok(sd.sendWindowOk(sd.sendWindow('GB'), new Date('2027-07-06T15:30:00Z')), 'UK summer time 16:30')
+    assert.ok(!sd.sendWindowOk(sd.sendWindow('GB'), new Date('2027-07-06T16:30:00Z')), 'UK summer time 17:30')
+    assert.match(sql, /extract\(isodow FROM \(p_at AT TIME ZONE p_zone\)\) < 6/)
+    assert.match(sql, /extract\(hour FROM \(p_at AT TIME ZONE p_zone\)\) < p_end/)
+  })
+
+  await check('sending: working days for the follow-up (4) and warm-up caps, mirrored in SQL', () => {
+    assert.equal(sd.businessDaysBetween('2027-01-08', '2027-01-14'), 4, 'Fri to Thu')
+    assert.equal(sd.addBusinessDays('2027-01-08', 4), '2027-01-14')
+    assert.equal(sd.addBusinessDays('2027-01-04', 4), '2027-01-08')
+    assert.equal(sd.mailboxSendCap(null, 0, 5, 'brand', '2027-01-04'), 2, 'not sending yet = week 1')
+    assert.equal(sd.mailboxSendCap('2027-01-04', 0, 5, 'brand', '2027-01-10'), 2)
+    assert.equal(sd.mailboxSendCap('2027-01-04', 0, 5, 'brand', '2027-01-11'), 3, 'week 2')
+    assert.equal(sd.mailboxSendCap('2027-01-04', 0, 5, 'creator', '2027-01-18'), 3, 'week 3 creators')
+    assert.equal(sd.mailboxSendCap('2027-01-04', 0, 10, 'brand', '2027-01-25'), 6, 'week 4 = +1')
+    assert.equal(sd.mailboxSendCap('2027-01-04', 0, 5, 'brand', '2027-03-01'), 5, 'never above the cap set')
+    assert.equal(sd.mailboxSendCap('2027-01-04', 7, 5, 'brand', '2027-01-11'), 2, 'a held week pushes it back')
+    assert.equal(sd.warmupWeek('2027-01-04', 0, '2027-01-18'), 3)
+    assert.match(sql, /WHEN 0 THEN 2 WHEN 1 THEN 3 WHEN 2 THEN 5 ELSE 5 \+ \(week - 2\)/)
+    assert.match(sql, /WHEN 0 THEN 1 WHEN 1 THEN 2 WHEN 2 THEN 3 ELSE 3 \+ \(week - 2\)/)
+    assert.match(sql, /outreach_business_days_between\(\(v_first\.sent_at AT TIME ZONE 'Asia\/Karachi'\)::date, v_today\) < 4/)
+  })
+
+  await check('sending: bounce gate at 3+ bounces and over 5% of the last 50, or any complaint; 2 clean weeks', () => {
+    const mk = (n, b, c = 0) => Array.from({ length: n }, (_, i) => ({ bounced: i < b, complaint: i < c }))
+    assert.ok(!sd.bounceGate(mk(50, 2)).tripped, '2 bounces never trip')
+    assert.ok(sd.bounceGate(mk(50, 3)).tripped, '3 of 50 = 6%')
+    assert.ok(!sd.bounceGate(mk(60, 3).slice(0, 50).map((x, i) => ({ ...x, bounced: i < 2 }))).tripped)
+    assert.ok(!sd.bounceGate([...mk(3, 3), ...mk(57, 0)].slice(0, 50)).tripped === false)
+    assert.ok(sd.bounceGate(mk(10, 0, 1)).tripped, 'one complaint pauses')
+    assert.match(sql, /v_bounces >= 3 AND v_bounces \* 100 > v_sends \* 5/)
+    assert.match(sql, /ORDER BY sent_at DESC LIMIT 50/)
+    assert.deepEqual(sd.bulkApproveUnlocked('2027-01-01', null, '2027-01-15'), { ok: true, reason: null })
+    assert.equal(sd.bulkApproveUnlocked('2027-01-01', '2027-01-10', '2027-01-15').ok, false, 'a pause restarts the 2 weeks')
+    assert.equal(sd.bulkApproveUnlocked(null, null, '2027-01-15').ok, false)
+  })
+
+  await check('sending: never from infoishai.com or a shared address; DNS checks for Hostinger mail', () => {
+    assert.match(sd.mailboxSendProblem('faizan@infoishai.com'), /separate sending domain/)
+    assert.match(sd.mailboxSendProblem('hello@getinfoishai.com'), /shared address/)
+    assert.match(sd.mailboxSendProblem('alerts@getinfoishai.com'), /shared address/)
+    assert.equal(sd.mailboxSendProblem('faizan@getinfoishai.com'), null)
+    const good = sd.evaluateDns('x.com', { mx: ['mx1.hostinger.com'], spf: ['v=spf1 include:_spf.mail.hostinger.com ~all'], dmarc: ['v=DMARC1; p=none'], dkim: ['hostingermail-a.dkim.mail.hostinger.com'] })
+    assert.ok(good.ok, JSON.stringify(good.problems))
+    const bad = sd.evaluateDns('x.com', { mx: [], spf: ['v=spf1 ~all', 'v=spf1 include:x ~all'], dmarc: [], dkim: [] })
+    assert.equal(bad.problems.length, 4)
+    assert.ok(!sd.evaluateDns('x.com', { mx: ['a'], spf: ['v=spf1 include:_spf.google.com ~all'], dmarc: ['v=DMARC1'], dkim: ['a'] }).spf)
+  })
+
+  await check('sending: first lines come only from a stored signal, fixed words, no competitor line', () => {
+    const sig = (kind, o = {}) => ({ id: 's1', kind, source_url: 'https://x.com', evidence: 'AI notes for sales teams \u2014 fast', detail: {}, seen_on: '2026-11-03', event_on: null, ...o })
+    assert.equal(sd.firstLine('Acme', null), null, 'no signal, no line')
+    assert.equal(sd.firstLine('Acme', sig('competitor_of')), null)
+    assert.equal(sd.firstLine('Acme', sig('sponsors_creators', { platform: 'youtube', sighting_seen_on: '2026-10-20' })), 'I saw Acme sponsor a creator on YouTube in October 2026.')
+    assert.equal(sd.firstLine('Acme', sig('funding', { detail: { round: 'Series A' }, event_on: '2026-09-01' })), 'Congrats on the Series A for Acme (September 2026).')
+    assert.equal(sd.firstLine('Acme', sig('yc', { detail: { batch: 'W24' } })), "I saw Acme is in Y Combinator's W24 batch.")
+    assert.equal(sd.firstLine('Acme', sig('ai_saas_fit')), 'I came across Acme: "AI notes for sales teams, fast."', 'the page line, dashes out')
+    assert.equal(sd.cleanQuote('a'.repeat(100) + ' ' + 'b'.repeat(100)).length, 100, 'cut at a word')
+    assert.equal(sd.creatorTypes('devtool', 'US'), 'developer and coding creators on YouTube and X, with audiences in the US and Canada')
+    assert.equal(sd.creatorTypes(null, 'DE'), 'tech and AI creators on YouTube, X and LinkedIn, with audiences in Europe')
+  })
+
+  await check('sending: brand emails follow the templates, with STOP, signature and company line', () => {
+    const mb = { id: 'm1', address: 'faizan@getinfoishai.com', sender_first_name: 'Faizan', sender_title: 'founder', signature: 'Faizan Islam, Founder, Infoishai' }
+    assert.deepEqual(sd.mailboxIdentityMissing({ ...mb, signature: ' ' }), ['signature line'])
+    const dm = sd.renderBrandFirst({ company: 'Acme', firstName: 'Sara Khan', roleTag: 'decision_maker', line: 'I saw Acme in the Y Combinator directory.', creatorTypes: sd.creatorTypes('ai', 'US'), mailbox: mb })
+    assert.equal(dm.template, 'brand_dm_v1')
+    assert.equal(dm.subject, 'Tech creators for Acme')
+    assert.match(dm.body, /^Hi Sara,\n\nI saw Acme in the Y Combinator directory\.\n\nI run Infoishai\./)
+    assert.ok(dm.body.endsWith(`${sd.STOP_LINE}\n\nBest,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}`))
+    assert.match(sd.COMPANY_LINE, /^Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverhampton, WV6 0SR/)
+    assert.deepEqual(sd.emailProblems(dm.subject, dm.body), [])
+    assert.equal(sd.renderBrandFirst({ company: 'Acme', firstName: 'Ann', roleTag: 'marketing', line: 'x', creatorTypes: 'y', mailbox: mb }).subject, 'Creator shortlist for Acme')
+    assert.equal(sd.brandTemplate('partnerships'), 'brand_part_v1')
+    assert.equal(sd.brandTemplate('unknown'), 'brand_dm_v1')
+    const fu = sd.renderBrandFollowUp({ company: 'Acme', firstName: 'Sara', firstSubject: dm.subject, mailbox: mb })
+    assert.equal(fu.subject, 'Re: Tech creators for Acme')
+    assert.deepEqual(sd.emailProblems(fu.subject, fu.body), [])
+    const bad = sd.emailProblems('Hi \u2014 {company}', 'See https://example.com, no platform fees')
+    assert.equal(bad.length, 6, JSON.stringify(bad))
+    assert.equal(sd.CREATOR_FEE_LINE, "Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee.")
+  })
+
+  await check('sending SQL: every gate sits in the claim, results never resend, stops cancel unsent email', () => {
+    for (const k of ["'send_paused'", 'outreach_send_bounce_gate(NULL)', 'outreach_send_window_ok(', 'p_first_touch_ok', 'outreach_send_blocker(v_s)',
+      'outreach_send_mailbox_cap(', 'outreach_mailbox_limit(', "interval '3 minutes'", "interval '30 days'", "interval '7 days'", 'FOR UPDATE SKIP LOCKED',
+      "status = 'unknown'", 'outreach_pending_drafts']) {
+      assert.ok(sql.includes(k), `claim uses ${k}`)
+    }
+    for (const k of ["key_type = 'email' AND d.key_value = p_send.to_email_norm", 'outreach_key_hash(p_send.to_email_norm)', 'outreach_personal_email_domain(v_dom)', 'outreach_creator_blocked(']) {
+      assert.ok(sql.includes(k), `blocker checks ${k}`)
+    }
+    assert.match(sql, /WHEN 'sponsors_creators' THEN 0 WHEN 'funding' THEN 1 WHEN 'launch' THEN 2 WHEN 'ai_saas_fit' THEN 3 WHEN 'yc' THEN 4/, 'line order')
+    assert.match(sql, /s\.kind <> 'competitor_of'/)
+    assert.match(sql, /NEW\.action IN \('replied', 'bounced', 'opted_out', 'not_interested', 'call_booked', 'won', 'signed_up'\)/)
+    assert.match(sql, /IF v_s\.status = 'sent' AND p_outcome = 'sent' THEN/, 'a repeated result is a no-op')
+    assert.match(sql, /outreach_fit_daily_cap/)
+    assert.equal(sd.FIT_PAGES_PER_DAY, 40)
+  })
+}
+
 await brandSignalsChecks()
 await shortlistChecks()
+await sendingChecks()
 const args = process.argv.slice(2)
 if (args.includes('--http')) {
   if (!args.includes('--confirm=outreach-check')) {
