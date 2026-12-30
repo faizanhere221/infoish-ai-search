@@ -708,6 +708,12 @@ async function databaseChecks() {
     }, { isAdmin: true })
     assert.deepEqual(Object.keys(bad.errors).sort(), ['availability', 'followers', 'min_lead_days', 'next_available_date', 'payment_methods', 'removed_at', 'upfront_pct'])
     assert.deepEqual(db.validateDbFields('creator', { tags: '' }, { isAdmin: false }).values.tags, [])
+    // No crypto: never offered; an older entry's 'crypto' is dropped on save, not refused.
+    assert.ok(!db.PAYMENT_METHODS.includes('crypto'))
+    assert.equal(db.PAYMENT_METHOD_LABELS.crypto, undefined)
+    const old = db.validateDbFields('creator', { payment_methods: ['wise', 'crypto'] }, { isAdmin: false })
+    assert.deepEqual(old.errors, {})
+    assert.deepEqual(old.values.payment_methods, ['wise'])
   })
 
   await check('quality rating: admins only, 1 to 5; members cannot filter or sort by it', () => {
@@ -4298,12 +4304,6 @@ async function youtubeRefreshChecks() {
     assert.ok(!sql.includes('$$'), 'function bodies use $fn$ quotes')
   })
 
-  await check('caps and thresholds match the safety rules', () => {
-    assert.equal(yt.RETENTION_MAX_CLEAR, 1000, 'clears never pause: oldest first, up to 1,000 a run')
-    assert.equal(yt.YT_QUOTA_PER_DAY, 2000, 'all runs of a day share 2,000 units')
-    assert.equal(yt.ytRunBudget(0), 2000)
-    assert.equal(yt.ytRunBudget(1800), 200, 'never past the daily cap')
-    assert.equal(yt.ytRunBudget(2500), 0)
   await check('retention at 24 months: both functions replaced, only the interval changed, DNC untouched', () => {
     const read = (f) => readFileSync(path.join(REPO_ROOT, 'supabase', f), 'utf8').replace(/\r\n/g, '\n')
     const sql = read('outreach_retention_24_months_migration.sql')
@@ -4317,6 +4317,12 @@ async function youtubeRefreshChecks() {
     assert.equal(norm(sql), norm(old), 'the rest of outreach_retention() is the latest copy')
   })
 
+  await check('caps and thresholds match the safety rules', () => {
+    assert.equal(yt.RETENTION_MAX_CLEAR, 1000, 'clears never pause: oldest first, up to 1,000 a run')
+    assert.equal(yt.YT_QUOTA_PER_DAY, 2000, 'all runs of a day share 2,000 units')
+    assert.equal(yt.ytRunBudget(0), 2000)
+    assert.equal(yt.ytRunBudget(1800), 200, 'never past the daily cap')
+    assert.equal(yt.ytRunBudget(2500), 0)
     assert.equal(yt.ytRunBudget(100, 500), 500, 'the per-run cap when lower')
     assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T18:59:00Z')).toISOString(), '2026-12-12T19:00:00.000Z', 'before Karachi midnight')
     assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T19:00:00Z')).toISOString(), '2026-12-13T19:00:00.000Z', 'Karachi midnight')
@@ -5254,16 +5260,18 @@ async function sendingChecks() {
     assert.equal((sql.match(/FUNCTION outreach_send_bounce_gate\(p_mailbox_id/g) ?? []).length, 1, 'one gate definition')
   })
 
-  await check('sending: windows US / CA 08-12 Eastern, UK / EU 09-17 local, else 13-17 UTC, Mon to Fri, mirrored in SQL', () => {
-    assert.deepEqual(sd.sendWindow('US'), { zone: 'America/New_York', start: 8, end: 12, label: '08:00 to 12:00 Eastern' })
+  await check('sending: windows US / CA 10-14 Eastern, UK / EU 09-17 local, else 13-17 UTC, Mon to Fri, mirrored in SQL', () => {
+    assert.deepEqual(sd.sendWindow('US'), { zone: 'America/New_York', start: 10, end: 14, label: '10:00 to 14:00 Eastern' })
     assert.equal(sd.sendWindow('ca').zone, 'America/New_York')
     assert.equal(sd.sendWindow('GB').zone, 'Europe/London')
     assert.equal(sd.sendWindow('DE').start, 9)
     assert.equal(sd.sendWindow(null).zone, 'UTC')
     assert.equal(sd.sendWindow('PK').start, 13)
     const w = sd.sendWindow('US')
-    assert.ok(sd.sendWindowOk(w, new Date('2027-01-05T14:30:00Z')), 'Tue 09:30 Eastern')
-    assert.ok(!sd.sendWindowOk(w, new Date('2027-01-05T17:00:00Z')), 'Tue 12:00 Eastern is the end')
+    assert.ok(!sd.sendWindowOk(w, new Date('2027-01-05T14:30:00Z')), 'Tue 09:30 Eastern is before the start')
+    assert.ok(sd.sendWindowOk(w, new Date('2027-01-05T15:00:00Z')), 'Tue 10:00 Eastern')
+    assert.ok(sd.sendWindowOk(w, new Date('2027-01-05T18:59:00Z')), 'Tue 13:59 Eastern')
+    assert.ok(!sd.sendWindowOk(w, new Date('2027-01-05T19:00:00Z')), 'Tue 14:00 Eastern is the end')
     assert.ok(!sd.sendWindowOk(w, new Date('2027-01-09T15:00:00Z')), 'Saturday')
     assert.ok(sd.sendWindowOk(sd.sendWindow('GB'), new Date('2027-07-06T15:30:00Z')), 'UK summer time 16:30')
     assert.ok(!sd.sendWindowOk(sd.sendWindow('GB'), new Date('2027-07-06T16:30:00Z')), 'UK summer time 17:30')
@@ -5345,7 +5353,56 @@ async function sendingChecks() {
     assert.deepEqual(sd.emailProblems(fu.subject, fu.body), [])
     const bad = sd.emailProblems('Hi \u2014 {company}', 'See https://example.com, no platform fees')
     assert.equal(bad.length, 6, JSON.stringify(bad))
+    // Brand first emails offer 3 to 5 creators.
+    for (const role of ['decision_maker', 'marketing', 'partnerships']) {
+      assert.match(sd.renderBrandFirst({ company: 'Acme', firstName: 'Ann', roleTag: role, line: 'x', creatorTypes: 'y', mailbox: mb }).body, /\b3 to 5\b/, role)
+    }
+    assert.match(fu.body, /\b3 to 5\b/)
+    // Only hype words are refused; everyday words pass.
+    const everyday = dm.body.replace('I run Infoishai.', 'I run Infoishai. You can just reply, and that could really help, maybe.')
+    assert.deepEqual(sd.emailProblems(dm.subject, everyday), [])
+    assert.deepEqual(sd.emailProblems(dm.subject, dm.body.replace('I run Infoishai.', 'An exciting, game-changer fit.')), ['Hype words: game-changer, exciting.'])
     assert.equal(sd.CREATOR_FEE_LINE, "Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee.")
+  })
+
+  await check('step 3 rules: hype words only, opt-outs at once with no reply, 3 to 5 creators, creator asks, privacy at 24 months', async () => {
+    const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8').replace(/\r\n/g, '\n')
+    const values = await import(tsUrl('src/lib/seo/values.ts'))
+    const playbook = read('docs/playbook.md')
+    const line = playbook.split('\n').find((l) => l.startsWith('- Hype words:'))
+    assert.ok(line, 'playbook has a Hype words line')
+    const words = line.replace('- Hype words:', '').trim().replace(/\.$/, '').split(',').map((w) => w.trim())
+    assert.deepEqual([...words].sort(), [...values.HYPE_WORDS].sort(), 'playbook hype words = HYPE_WORDS')
+    for (const w of ['can', 'may', 'just', 'that', 'very', 'really', 'could', 'maybe']) {assert.ok(!values.HYPE_WORDS.includes(w), w)}
+    assert.equal(values.HYPE_WORDS.length + values.EVERYDAY_WORDS.length, values.SITE_BANNED_WORDS.length, 'the two lists split the site list')
+    const route = read('src/app/api/admin/outreach/approvals/route.ts')
+    assert.match(route, /row\.type === 'opt_out' && caller\.agentName === 'outreach'[\s\S]*?applyApproval\(supabase, row, caller\.userId\)/, 'opt-outs apply on arrival')
+    const t = read('docs/outreach-templates.md')
+    assert.ok(!/Opt-out confirmation/i.test(t) && !/Done\. You won't get more emails/.test(t), 'no opt-out confirmation email')
+    assert.ok(!/availability/i.test(t.slice(t.indexOf('## 1. Creator first email'), t.indexOf('## 4. Brand first emails'))), 'creator emails ask for no availability')
+    assert.ok(!/screenshot/i.test(t), 'no screenshots asked')
+    assert.ok(t.includes('- Your top 3 audience countries'))
+    assert.ok(!/shortlist of 5\b/.test(t), 'brand emails offer 3 to 5')
+    const privacy = read('src/app/privacy/page.tsx').replace(/\s+/g, ' ')
+    assert.ok(privacy.includes('We keep outreach records for up to 24 months after the last contact, then delete them, except the do-not-contact entry'))
+    assert.ok(!/\b12 months\b/.test(privacy), 'no 12-month retention left on the privacy page')
+  })
+
+  await check('sending: personal email domains blocked for brands; a creator\'s only with the page it was found on', () => {
+    assert.equal(sd.brandEmailProblem('sara@gmail.com'), 'personal_email')
+    assert.equal(sd.brandEmailProblem('sara@acme.com'), null)
+    assert.equal(sd.creatorEmailProblem('kim@acme.tv', {}), null, 'own domain: fine')
+    assert.equal(sd.creatorEmailProblem('kim@gmail.com', {}), 'personal_email_no_source')
+    assert.equal(sd.creatorEmailProblem('kim@gmail.com', { email_found_on: 'about_page' }), 'personal_email_no_source', 'needs the page')
+    assert.equal(sd.creatorEmailProblem('kim@gmail.com', { email_found_on: 'youtube_api', email_found_url: 'https://kim.tv/about' }), 'personal_email_no_source')
+    assert.equal(sd.creatorEmailProblem('kim@gmail.com', { email_found_on: 'link_page', email_found_url: 'http://linktr.ee/kim' }), 'personal_email_no_source', 'https only')
+    for (const on of sd.CREATOR_EMAIL_SOURCES) {
+      assert.equal(sd.creatorEmailProblem('kim@gmail.com', { email_found_on: on, email_found_url: 'https://linktr.ee/kim' }), null, on)
+    }
+    assert.deepEqual([...sd.CREATOR_EMAIL_SOURCES], ['about_page', 'website', 'link_page'])
+    assert.ok(sql.includes("IF p_send.stream = 'brand' AND outreach_personal_email_domain(v_dom) THEN RETURN 'personal_email'; END IF;"), 'SQL: brand only')
+    assert.ok(sql.includes("coalesce(v_lead.extra ->> 'email_found_on', '') IN ('about_page', 'website', 'link_page')"), 'SQL: creator sources mirror')
+    assert.ok(sql.includes("RETURN 'personal_email_no_source'"))
   })
 
   await check('sending SQL: every gate sits in the claim, results never resend, stops cancel unsent email', () => {

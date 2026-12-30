@@ -144,7 +144,7 @@ export default function SendingPage() {
     <div className="space-y-5">
       <p className="text-sm text-slate-400">
         Every email waits for a person on Approvals. The runner on Faizan&apos;s PC sends approved emails inside the recipient&apos;s window
-        (US / Canada 08:00 to 12:00 Eastern, UK / EU 09:00 to 17:00 local, else 13:00 to 17:00 UTC) and reports each result. Every rule is checked again at the claim.
+        (US / Canada 10:00 to 14:00 Eastern, UK / EU 09:00 to 17:00 local, else 13:00 to 17:00 UTC) and reports each result. Every rule is checked again at the claim.
       </p>
 
       {status && (

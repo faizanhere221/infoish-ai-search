@@ -28,7 +28,7 @@
 --     AND > 5%, or any spam complaint; all mailboxes, then per mailbox);
 --   * first emails only while away mode allows first touches (the route
 --     passes p_first_touch_ok from awayStatus());
---   * the recipient's send window (stored with the send: US / CA 08-12
+--   * the recipient's send window (stored with the send: US / CA 10-14
 --     America/New_York, UK / EU 09-17 local, else 13-17 UTC; Mon to Fri
 --     local), outreach_send_window_ok();
 --   * the mailbox: active, sending on, not paused, today's cap for the stream
@@ -36,7 +36,9 @@
 --     (outreach_mailbox_limit(), claimed sends included), 3 minutes between
 --     sends;
 --   * the recipient: not on the DNC list (email or domain), no fingerprint
---     in outreach_key_hashes, not a personal email domain, the lead not
+--     in outreach_key_hashes, not a personal email domain (brand contacts;
+--     a creator's only when found on their own About page, website or link
+--     page, recorded in extra.email_found_on / email_found_url), the lead not
 --     deleted; nobody at the company replied, bounced, opted out or said not
 --     interested (cancels); no pending Approvals item or waiting draft for
 --     the lead (waits); one send in flight per company; a first email to a
@@ -251,7 +253,11 @@ BEGIN
   IF EXISTS (SELECT 1 FROM outreach_key_hashes h WHERE h.key_type = 'email' AND h.key_hash = outreach_key_hash(p_send.to_email_norm)) THEN
     RETURN 'previously_removed';
   END IF;
-  IF outreach_personal_email_domain(v_dom) THEN RETURN 'personal_email'; END IF;
+  -- Personal domains (gmail and the like): brand contacts never. A creator's
+  -- only when found on their own About page, website or link page, with the
+  -- page recorded (extra.email_found_on / email_found_url). Mirrors
+  -- creatorEmailProblem() in src/lib/outreach/sending.ts.
+  IF p_send.stream = 'brand' AND outreach_personal_email_domain(v_dom) THEN RETURN 'personal_email'; END IF;
 
   IF p_send.stream = 'brand' THEN
     SELECT lead_id, status, deleted_at, domain_norm INTO v_lead FROM outreach_brands WHERE lead_id = p_send.brand_lead_id;
@@ -267,8 +273,13 @@ BEGIN
     IF p_send.kind = 'first' AND v_contact.status <> 'found' THEN RETURN 'already_contacted'; END IF;
     IF p_send.kind = 'follow_up' AND v_contact.status <> 'contacted' THEN RETURN 'not_due'; END IF;
   ELSE
-    SELECT lead_id, status, deleted_at, profile_url_norm INTO v_lead FROM outreach_creators WHERE lead_id = p_send.creator_lead_id;
+    SELECT lead_id, status, deleted_at, profile_url_norm, extra INTO v_lead FROM outreach_creators WHERE lead_id = p_send.creator_lead_id;
     IF NOT FOUND OR v_lead.deleted_at IS NOT NULL THEN RETURN 'lead_deleted'; END IF;
+    IF outreach_personal_email_domain(v_dom)
+       AND NOT (coalesce(v_lead.extra ->> 'email_found_on', '') IN ('about_page', 'website', 'link_page')
+                AND coalesce(v_lead.extra ->> 'email_found_url', '') ~* '^https://[^[:space:]/]+\.[^[:space:]]+') THEN
+      RETURN 'personal_email_no_source';
+    END IF;
     IF outreach_creator_blocked(v_lead.lead_id, v_lead.profile_url_norm) THEN RETURN 'creator_blocked'; END IF;
     IF v_lead.status IN ('replied', 'signed_up', 'not_interested', 'opted_out', 'bounced') THEN RETURN 'creator_' || v_lead.status; END IF;
     IF p_send.kind = 'first' AND v_lead.status <> 'found' THEN RETURN 'already_contacted'; END IF;

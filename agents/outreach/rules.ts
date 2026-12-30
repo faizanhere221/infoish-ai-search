@@ -206,11 +206,15 @@ export function feeOnTopNote(rs: FeeOnTopRate[]): string {
 // Any version of the fee line, old or new (or the fee in other words).
 const FEE_RE = /10\s*%|free to join|joining is free|marketplace is free|free profile on infoishai/i
 
-// "Banned words: a, b, c." from docs/playbook.md.
+// The words a reply draft must not use: "Hype words: a, b, c." from
+// docs/playbook.md. Everyday words (can, may, just, that...) are style advice
+// in replies, never refused. An older playbook with only a "Banned words:"
+// line falls back to that line.
 export function bannedWords(playbook: string): string[] {
-  const line = playbook.split('\n').find((l) => /^\s*-?\s*banned words:/i.test(l))
+  const lines = playbook.split('\n')
+  const line = lines.find((l) => /^\s*-?\s*hype words:/i.test(l)) ?? lines.find((l) => /^\s*-?\s*banned words:/i.test(l))
   if (!line) {return []}
-  return line.replace(/^\s*-?\s*banned words:\s*/i, '').replace(/\.\s*$/, '')
+  return line.replace(/^\s*-?\s*(hype|banned) words:\s*/i, '').replace(/\.\s*$/, '')
     .split(',').map((w) => w.trim().toLowerCase()).filter(Boolean)
 }
 

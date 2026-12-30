@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { approvalCreatorIds, blockedApprovalMessage } from '@/lib/outreach/blocks'
 import { blockedLeadIds } from '@/lib/outreach/blocks-server'
 import { createServerSupabase } from '@/lib/db'
+import { ApplyError, applyApproval } from '@/lib/outreach/approvals-apply'
 import { captureError } from '@/lib/error-tracking'
 import {
   APPROVAL_PRIORITIES, APPROVAL_STATUSES, APPROVAL_TYPES, approvalCreateSchema, checkApprovalPayload, isSeoOnlyItem, type ApprovalRow,
@@ -242,13 +243,39 @@ export async function POST(request: NextRequest) {
       run_id: input.run_id ?? null,
       key_id: caller.agentKeyId,
       dedupe_key: input.dedupe_key ?? null,
-    }).select('id, status').single()
+    }).select('*').single()
     if (error) {
       if (error.code === '23505') {return NextResponse.json({ message: 'Already in the queue', duplicate: true })}
       if (error.code === '23503') {return NextResponse.json({ error: 'Unknown mailbox or run' }, { status: 400 })}
       throw error
     }
-    return NextResponse.json({ message: 'Added to the approval queue', approval: data }, { status: 201 })
+    const row = data as ApprovalRow
+
+    // STOP, "remove me", unsubscribe: on the do-not-contact list at once,
+    // nothing sent back (no confirmation email). The lead goes to opted_out,
+    // which cancels its unsent emails. The item stays on Approvals as done,
+    // and the instant alert still goes out. If it can't apply, it waits as a
+    // pending item with the reason, first in the queue.
+    if (row.type === 'opt_out' && caller.agentName === 'outreach') {
+      try {
+        const result = await applyApproval(supabase, row, caller.userId)
+        const now = new Date().toISOString()
+        const { data: done, error: doneErr } = await supabase.from('approvals').update({
+          status: 'approved', decided_by: caller.userId, decided_at: now, applied_at: now, apply_result: result,
+          decision_note: 'Applied when it arrived: opt-outs go on the do-not-contact list at once, with no reply.', updated_at: now,
+        }).eq('id', row.id).eq('status', 'pending').select('id, status').single()
+        if (doneErr) {throw doneErr}
+        return NextResponse.json({ message: 'Opt-out applied', approval: done, applied: true }, { status: 201 })
+      } catch (err) {
+        const known = err instanceof ApplyError
+        if (!known) {captureError(err, { route: 'POST /api/admin/outreach/approvals', step: 'opt_out apply', id: row.id })}
+        await supabase.from('approvals').update({
+          apply_error: known ? err.message : 'Could not apply the opt-out. Approve it to try again.', updated_at: new Date().toISOString(),
+        }).eq('id', row.id)
+        return NextResponse.json({ message: 'Added to the approval queue', approval: { id: row.id, status: row.status }, applied: false }, { status: 201 })
+      }
+    }
+    return NextResponse.json({ message: 'Added to the approval queue', approval: { id: row.id, status: row.status } }, { status: 201 })
   } catch (err) {
     captureError(err, { route: 'POST /api/admin/outreach/approvals' })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

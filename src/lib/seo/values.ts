@@ -20,6 +20,15 @@ export const SITE_BANNED_WORDS = [
   'ever-evolving',
 ]
 
+// Outreach emails and Agent 5's replies refuse only the hype words. The
+// everyday words below stay style advice there (docs/playbook.md "Writing
+// replies"); posts and site pages keep the full list.
+export const EVERYDAY_WORDS: readonly string[] = [
+  'can', 'may', 'just', 'that', 'very', 'really', 'literally', 'actually', 'certainly', 'probably', 'basically',
+  'could', 'maybe', 'hence', 'furthermore', 'however', 'moreover', 'in summary', 'inquiries',
+]
+export const HYPE_WORDS: readonly string[] = SITE_BANNED_WORDS.filter((w) => !EVERYDAY_WORDS.includes(w))
+
 // Pricing and fee claims are Tier 3: never applied from a Tier 1 proposal.
 const PRICING_RE = /\bfree\b|\bfees?\b|\bcommission|\bescrow|\bstripe\b|\bpric(e|es|ing)\b|\bcost(s)?\b|\$\s?\d|\d\s?%|\bpercent/i
 

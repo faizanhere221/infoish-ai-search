@@ -54,7 +54,7 @@ const fromListText = (s: string): string[] => s.split(',').map((x) => x.trim()).
 const DB_LIST_FIELDS = ['payment_methods', 'audience_countries', 'audience_languages', 'past_collabs', 'tags']
 const DB_FIELD_LABELS: Record<string, string> = {
   availability: 'Availability (available, limited, booked)', next_available_date: 'Next available (YYYY-MM-DD)',
-  min_lead_days: 'Days of notice', payment_methods: 'Payment methods (wise, payoneer, bank, paypal, crypto)',
+  min_lead_days: 'Days of notice', payment_methods: 'Payment methods (wise, payoneer, bank, paypal)',
   upfront_pct: 'Upfront %', audience_countries: 'Top audience countries', audience_languages: 'Audience languages',
   past_collabs: 'Past collaborations', followers: 'Followers (platform: count)', tags: 'Tags', notes: 'Notes (added with a date)',
 }

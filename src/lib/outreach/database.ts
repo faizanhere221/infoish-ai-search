@@ -52,10 +52,13 @@ export const AGENT_RATE_FORMATS = {
 export const AVAILABILITY = ['available', 'limited', 'booked'] as const
 export const AVAILABILITY_LABELS: Record<string, string> = { available: 'Available', limited: 'Limited', booked: 'Booked' }
 
-export const PAYMENT_METHODS = ['wise', 'payoneer', 'bank', 'paypal', 'crypto'] as const
+// No crypto: Infoishai never pays or takes payment in cryptocurrency (Terms).
+export const PAYMENT_METHODS = ['wise', 'payoneer', 'bank', 'paypal'] as const
 export const PAYMENT_METHOD_LABELS: Record<string, string> = {
-  wise: 'Wise', payoneer: 'Payoneer', bank: 'Bank transfer', paypal: 'PayPal', crypto: 'Crypto',
+  wise: 'Wise', payoneer: 'Payoneer', bank: 'Bank transfer', paypal: 'PayPal',
 }
+// Older entries saved 'crypto'; it is dropped on the next save, never refused.
+export const RETIRED_PAYMENT_METHODS: readonly string[] = ['crypto']
 
 export const BRAND_STAGES = ['prospect', 'active', 'paused', 'past'] as const
 export const BRAND_STAGE_LABELS: Record<string, string> = { prospect: 'Prospect', active: 'Active', paused: 'Paused', past: 'Past' }
@@ -338,8 +341,9 @@ export function validateDbValue(kind: DbFieldKind, raw: unknown): DbFieldResult 
       : { ok: false, error: `Pick one of: ${kind.oneOf.join(', ')}` }
   }
   if (typeof kind === 'object' && 'listOf' in kind) {
-    const list = toList(raw)
-    if (!list) {return { ok: false, error: 'Send a list' }}
+    const given = toList(raw)
+    if (!given) {return { ok: false, error: 'Send a list' }}
+    const list = kind.listOf === PAYMENT_METHODS ? given.filter((x) => !RETIRED_PAYMENT_METHODS.includes(x)) : given
     const bad = list.find((x) => !kind.listOf.includes(x))
     return bad ? { ok: false, error: `"${bad}" is not an option` } : { ok: true, value: list }
   }

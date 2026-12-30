@@ -1,6 +1,7 @@
 // Agent 5 pure checks: npm run outreach:check (no network, no model, no email).
 import assert from 'node:assert/strict'
-import { dropDomainBrandMatch, isBlockedCreator, routeAsBrand } from './rules.ts'
+import { readFileSync } from 'node:fs'
+import { bannedWords, dropDomainBrandMatch, isBlockedCreator, routeAsBrand } from './rules.ts'
 import { applyFeeOnTop, checkDraft, dbPayload, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
 import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
 
@@ -127,6 +128,17 @@ check('a creator blocked from campaigns gets no draft, Database update or partne
   assert.equal(isBlockedCreator({ status: 'replied' }), false)
   assert.equal(isBlockedCreator({ block: null }), false)
   assert.equal(isBlockedCreator(null), false)
+})
+
+check('writing: replies refuse only the hype words; everyday words pass; no crypto payment method', () => {
+  const playbook = readFileSync(new URL('../../docs/playbook.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const words = bannedWords(playbook)
+  assert.ok(words.includes('exciting') && words.includes('game-changer') && words.includes('unlock'))
+  for (const w of ['can', 'may', 'just', 'that', 'very', 'really', 'could', 'maybe']) {assert.ok(!words.includes(w), w)}
+  const opts: CheckOptions = { banned: words, feeSaid: true, creator: false, openBrief: false, askedPayment: false, askedBudget: false, playbook }
+  assert.deepEqual(checkDraft('Thanks. That works, and I can send the details. Just reply when ready.\n\nBest,', opts), [])
+  assert.ok(checkDraft('This is an exciting fit.\n\nBest,', opts).some((p) => p.startsWith('banned words')))
+  assert.deepEqual(bannedWords('- Banned words: a, b.'), ['a', 'b'], 'older playbook: the Banned words line')
 })
 
 console.log(`\n${passed} passed`)

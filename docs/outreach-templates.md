@@ -1,6 +1,6 @@
 # Infoishai Outreach Templates
 
-Approved templates for Agent 5. First emails and follow-ups from this file go out without review, inside mailbox limits. Everything else goes to the Approvals page.
+Approved templates. First emails and follow-ups from this file wait on the Approvals page, one by one (approve each), and go out inside mailbox limits and send windows.
 
 **Sending (schema 29, `src/lib/outreach/sending.ts`).** Emails the app sends through the PC runner (agents/sender) run in approve-each mode: every first email and follow-up waits on Approvals as an `outreach_email` item, and a person approves or edits it. For brands the first line is not written by a model: it comes from one stored brand signal through a fixed sentence (`firstLine()`), with the signal's source on the card; no signal, no email. Templates 4a, 4b, 4c and 5 are rendered word for word by `renderBrandFirst()` / `renderBrandFollowUp()`, then the STOP line, the mailbox signature and the company line (Infoishai Ltd and the registered office). Follow-up 1 leaves `{fresh_line}` out (no new stored fact for it). Creator first emails come with step 4 and use the creator fee line below.
 
@@ -10,8 +10,11 @@ Approved templates for Agent 5. First emails and follow-ups from this file go ou
 - `{personal_line}` is the only part the model writes. One sentence, about one real, recent video or post of theirs (or, for brands, one real product, launch or funding fact). Max 30 words. No praise words, no claims about results.
 - `{fresh_line}` (follow-ups) must add something new and real: a newer video of theirs, or an open brief in their niche described without the brand name. If nothing new and real exists, leave the line out. Never "just checking in".
 - The signature and company line are added by code from the mailbox. Don't write them in the body.
-- Every first email and follow-up ends with the STOP line before the signature.
-- The writing check runs on the filled email: no em dashes, no banned words from the playbook.
+- Every cold first email and follow-up ends with the STOP line before the signature, and the signature carries the company address. Replies in a thread don't need either.
+- The writing check runs on the filled email: no em dashes, no hype words (the "Hype words" line in docs/playbook.md). Everyday words (can, may, just, that, very, really, could, maybe and the like) are never refused by code.
+- Who gets an email: brand contacts only at a work email (no gmail and the like). A creator's email on a personal domain is fine when it was found on their own public About page, website or link page, and the lead records where (`extra.email_found_on`: `about_page`, `website` or `link_page`, and `extra.email_found_url`). Never an email from YouTube API data.
+- STOP, "remove me", unsubscribe: on the do-not-contact list at once, and nothing goes back. No confirmation email.
+- Payment wording for creators: "bank transfer through Wise". Never crypto.
 - Sender names: `{sender_first_name}` = Faizan, or Farhan for farhan@getinfoishai.com. `{sender_title}` = founder, or co-founder for Farhan.
 
 ## Shared lines
@@ -50,9 +53,8 @@ Hi {first_name},
 I'm {sender_first_name}, {sender_title} of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.
 
 We're building creator shortlists for tech and AI brands. To include you, please send:
-- Your rate card or packages, per platform and format
-- Your availability for the next two months
-- Your audience's top countries, with percentages (a screenshot of your analytics works)
+- Your rates or packages, per platform and format
+- Your top 3 audience countries
 
 {marketplace_fee_line}
 
@@ -72,7 +74,7 @@ Hi {first_name},
 
 {fresh_line}
 
-If paid deals with tech and AI brands interest you, reply with your rates per format, your availability and your top audience countries. A screenshot of your analytics works.
+If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.
 
 {marketplace_fee_line}
 
@@ -88,7 +90,7 @@ Hi {first_name},
 
 Last note from me on this. {fresh_line}
 
-If the timing is off, no problem. Reply any time with your rates and top countries, and we'll keep you in mind for future tech and AI deals.
+If the timing is off, no problem. Reply any time with your rates and top 3 audience countries, and we'll keep you in mind for future tech and AI deals.
 
 Not interested? Reply STOP and we won't email you again.
 ```
@@ -189,13 +191,7 @@ Thanks for letting me know, {first_name}. I won't follow up on this. If anything
 Thanks, noted. I'll reach out when a paid deal fits your channel.
 ```
 
-**6c. Opt-out confirmation (after STOP)**
-
-```
-Done. You won't get more emails from us.
-```
-
-Send at most once. The contact is on the do-not-contact list before this goes out.
+**After STOP, "remove me" or unsubscribe: no reply.** The address goes on the do-not-contact list at once, and we send nothing, not even a confirmation.
 
 No reply for: out of office, auto-replies, bounces, emoji reactions.
 
@@ -206,7 +202,7 @@ No reply for: out of office, auto-replies, bounces, emoji reactions.
 Only for creators with no email in their bio. Max 10 a day.
 
 ```
-Hi {first_name}, {personal_line} I'm {sender_first_name} from Infoishai. We connect tech and AI brands with creators for paid deals. Want in? Send your rates per format, availability and top audience countries. Free profile at infoishai.com/creators so brands find you directly; on paid deals we bring you, 10% comes out of your rate.
+Hi {first_name}, {personal_line} I'm {sender_first_name} from Infoishai. We connect tech and AI brands with creators for paid deals. Want in? Send your rates or packages and your top 3 audience countries. Free profile at infoishai.com/creators so brands find you directly; on paid deals we bring you, 10% comes out of your rate.
 ```
 
 Keep under 500 characters after filling.

@@ -13,9 +13,12 @@
 // outreach_send_window_ok(), businessDaysBetween() / addBusinessDays() and
 // outreach_business_days_between() / outreach_add_business_days(),
 // mailboxSendCap() and outreach_send_mailbox_cap(), bounceGate() and
-// outreach_send_bounce_gate().
+// outreach_send_bounce_gate(), creatorEmailProblem() and the creator branch
+// of outreach_send_blocker().
 
 import { LEGAL_COMPANY_NAME, LEGAL_REGISTERED_OFFICE } from '../../config/legal.ts'
+import { isPersonalEmailDomain } from './brand-signals.ts'
+import { bannedFound, HYPE_WORDS } from '../seo/values.ts'
 
 export const SEND_STREAMS = ['brand', 'creator'] as const
 export type SendStream = (typeof SEND_STREAMS)[number]
@@ -64,10 +67,10 @@ const EU_ZONES: Record<string, string> = {
 
 export interface SendWindow { zone: string; start: number; end: number; label: string }
 
-/** US / Canada 08:00 to 12:00 Eastern (Faizan's evening), UK / EU 09:00 to 17:00 local, else 13:00 to 17:00 UTC. Mon to Fri. */
+/** US / Canada 10:00 to 14:00 Eastern (Faizan's evening), UK / EU 09:00 to 17:00 local, else 13:00 to 17:00 UTC. Mon to Fri. */
 export function sendWindow(country: string | null | undefined): SendWindow {
   const c = String(country ?? '').trim().toUpperCase()
-  if (c === 'US' || c === 'CA') {return { zone: 'America/New_York', start: 8, end: 12, label: '08:00 to 12:00 Eastern' }}
+  if (c === 'US' || c === 'CA') {return { zone: 'America/New_York', start: 10, end: 14, label: '10:00 to 14:00 Eastern' }}
   if (EU_ZONES[c]) {return { zone: EU_ZONES[c], start: 9, end: 17, label: `09:00 to 17:00 ${EU_ZONES[c].split('/')[1].replace(/_/g, ' ')} time` }}
   return { zone: 'UTC', start: 13, end: 17, label: '13:00 to 17:00 UTC' }
 }
@@ -381,9 +384,11 @@ export function renderBrandFollowUp(i: { company: string; firstName: string; fir
 
 /**
  * Checks an email before it is drafted and again when a person edits it on
- * Approvals: the STOP line and the company line are there, no em / en
- * dashes, links only to infoishai.com, no "no platform fees" / escrow,
- * no placeholders left.
+ * Approvals. Cold first emails and follow-ups only (replies in a thread are
+ * Agent 5's and need neither line): the STOP line and the company line are
+ * there, no em / en dashes, no hype words (HYPE_WORDS; everyday words such as
+ * "can" or "just" are never refused), links only to infoishai.com, no
+ * "no platform fees" / escrow, no placeholders left.
  */
 export function emailProblems(subject: string, body: string): string[] {
   const out: string[] = []
@@ -396,6 +401,8 @@ export function emailProblems(subject: string, body: string): string[] {
   const links = (subject + ' ' + body).match(/https?:\/\/[^\s)]+/gi) ?? []
   if (links.some((l) => !/^https:\/\/(www\.)?infoishai\.com(\/|$)/i.test(l))) {out.push('Links only to https://infoishai.com.')}
   if (/\bescrow\b/i.test(body) || /\bno platform fees?\b/i.test(body)) {out.push('Never "escrow" or "no platform fees".')}
+  const hype = bannedFound(`${subject}\n${body}`, HYPE_WORDS)
+  if (hype.length) {out.push(`Hype words: ${hype.join(', ')}.`)}
   if (body.length > 8000) {out.push('The email is over 8,000 characters.')}
   return out
 }
@@ -406,6 +413,35 @@ export function pauseLabel(reason: string | null | undefined): string {
   if (reason === 'complaint') {return 'Paused: a spam complaint was recorded'}
   if (reason === 'manual') {return 'Paused by a super admin'}
   return reason ? `Paused (${reason})` : 'Paused'
+}
+
+// ─── Who an email goes to ────────────────────────────────────────────────────
+
+/**
+ * The personal-domain block (gmail and the like) is for brand contacts only.
+ * A creator's email on a personal domain is fine when it was found on the
+ * creator's own public About page, website or link page, and the lead
+ * records where: extra.email_found_on (one of these) and
+ * extra.email_found_url (the https page). Never from YouTube API data.
+ */
+export const CREATOR_EMAIL_SOURCES = ['about_page', 'website', 'link_page'] as const
+export type CreatorEmailSource = (typeof CREATOR_EMAIL_SOURCES)[number]
+export const CREATOR_EMAIL_SOURCE_LABELS: Record<CreatorEmailSource, string> = {
+  about_page: 'About page', website: 'Own website', link_page: 'Link page',
+}
+
+/** Why a brand contact's email can't get an outreach email, or null. */
+export function brandEmailProblem(email: string): string | null {
+  return isPersonalEmailDomain(email) ? 'personal_email' : null
+}
+
+/** Why a creator's email can't get an outreach email, or null. Mirrors outreach_send_blocker(). */
+export function creatorEmailProblem(email: string, extra: Record<string, unknown> | null | undefined): string | null {
+  if (!isPersonalEmailDomain(email)) {return null}
+  const on = String(extra?.email_found_on ?? '')
+  const url = String(extra?.email_found_url ?? '')
+  const known = (CREATOR_EMAIL_SOURCES as readonly string[]).includes(on)
+  return known && /^https:\/\/[^\s/]+\.[^\s]+/i.test(url) ? null : 'personal_email_no_source'
 }
 
 export const SEND_SKIP_LABELS: Record<string, string> = {

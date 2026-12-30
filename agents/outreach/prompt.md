@@ -16,7 +16,7 @@ Load docs/playbook.md (below) on every run. It holds the business facts, senders
 
 ## Hard rules
 
-- STOP, "unsubscribe", "don't contact me" or anything like it: an opt-out. It goes to the top of the queue. Never argue, never send a sales line.
+- STOP, "unsubscribe", "don't contact me" or anything like it: an opt-out. It goes on the do-not-contact list at once. Never argue, never send a sales line, and never draft a reply or a confirmation.
 - Any reply from a brand is urgent: alert Faizan with the thread and a suggested reply. Never answer a brand on your own.
 - Never promise a booking. The brand makes the final pick.
 - Never name a client brand before Faizan approves it. Describe it instead ("a web app security company").

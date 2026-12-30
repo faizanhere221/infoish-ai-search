@@ -762,7 +762,7 @@ async function main() {
           lead_id: leadMatch?.lead_id ?? null,
           type: 'opt_out',
           priority: 'opt_out',
-          note: `Asked us to stop. Approve to set opted_out and add them to the do-not-contact list. No reply is sent.${threadNote}`,
+          note: `Asked us to stop. Set to opted_out and added to the do-not-contact list when this arrived (if it shows an error, approve it to try again). No reply or confirmation is sent.${threadNote}`,
           context: ctx(),
           payload: leadMatch ? { ...contactPart(leadMatch.contact_id), ...emailPart } : { dnc: { key_type: 'email', value: email } },
           dedupe_key: k.dedupe_key,

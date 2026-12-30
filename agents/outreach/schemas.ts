@@ -54,7 +54,7 @@ export const extractSchema = z.object({
   availability: z.enum(['available', 'limited', 'booked']).nullable(),
   next_available_date: z.string().nullable().describe('YYYY-MM-DD or null'),
   min_lead_days: z.number().int().nullable(),
-  payment_methods: z.array(z.enum(['wise', 'payoneer', 'bank', 'paypal', 'crypto'])),
+  payment_methods: z.array(z.enum(['wise', 'payoneer', 'bank', 'paypal'])),
   upfront_pct: z.number().nullable(),
   fee_on_top: z.boolean().describe('True only when they ask for Infoishai\'s 10% to be added on top of their rate instead of coming out of it, so the prices they gave are what they want to receive (net)'),
   audience_countries: z.array(z.string()).describe('Top audience countries, largest share first, with % when shown, e.g. "United States 42%"'),
