@@ -3609,7 +3609,15 @@ async function cutoChecks() {
     for (const [m, p] of [['GET', O + '/briefing/cuto'], ['POST', O + '/briefing/cuto/report'], ['POST', O + '/agent-runs']]) {
       assert.ok(ak.scopeAllows(cuto, m, p), m + ' ' + p)
     }
-    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'runs:write'])
+    assert.deepEqual(cuto, ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'discovery:candidates', 'runs:write'])
+    assert.ok(ak.scopeAllows(cuto, 'POST', O + '/discovery/candidates'), 'cuto sends discovery candidates')
+    for (const [m, p] of [['GET', O + '/discovery/candidates'], ['GET', O + '/discovery/queue'], ['POST', O + '/discovery/candidates/x/pass'],
+      ['POST', O + '/discovery/candidates/x/claim'], ['POST', O + '/discovery/requests'], ['GET', O + '/discovery/backup']]) {
+      assert.ok(!ak.scopeAllows(cuto, m, p), 'cuto never checks or decides: ' + m + ' ' + p)
+    }
+    const cd = ak.DEFAULT_AGENT_SCOPES.creator_discovery
+    assert.ok(ak.scopeAllows(cd, 'GET', O + '/discovery/backup'), 'the YouTube job reads the backup gate')
+    assert.ok(!ak.scopeAllows(cd, 'POST', O + '/discovery/candidates'), 'the YouTube job sends no candidates')
     assert.ok(ak.scopeAllows(cuto, 'POST', O + '/briefing/cuto/shortlist-review'), 'cuto reviews shortlists')
     assert.ok(!ak.scopeAllows(cuto, 'POST', O + '/briefs/x/shortlist') && !ak.scopeAllows(cuto, 'PATCH', O + '/approvals/x'), 'cuto never builds or decides a shortlist')
     assert.ok(ak.scopeAllows(cuto, 'POST', O + '/sightings'), 'cuto records sightings')

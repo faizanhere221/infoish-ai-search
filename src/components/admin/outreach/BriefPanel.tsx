@@ -13,6 +13,7 @@ import {
 import { readJson, useOutreach } from '@/components/admin/outreach/OutreachContext'
 import { buttonClass, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
 import { ChipToggle, Field, ListInput } from '@/components/admin/outreach/database/shared'
+import { CreatorRequestControl } from '@/components/admin/outreach/CreatorRequestControl'
 
 interface BriefView extends BriefRow {
   missing: string[]
@@ -152,6 +153,7 @@ export function BriefPanel({ leadId }: { leadId: string }) {
             </span>
           </div>
           <p className="text-xs text-slate-500">Active shortlists: {data.active_shortlists} of {data.max_active}.</p>
+          <CreatorRequestControl leadId={leadId} briefId={open.id} />
         </>
       )}
 
@@ -294,6 +296,12 @@ function ShortlistBuilder({ brief, onClose, onQueued }: { brief: BriefView; onCl
             <p className="text-xs text-slate-400">{preview.candidates} Database entr{preview.candidates === 1 ? 'y' : 'ies'} match the niche and market. Ranked by vetting, audience in the market, niche, availability; cheaper first on a tie. {preview.brief.budget_basis === 'total' ? 'Taken in order while the total stays within the budget.' : 'Each creator\'s rate plus our 10% is within the per creator budget; no cut across rows.'}</p>
             {preview.fee_minimum === null && <p className="rounded bg-amber-500/10 px-2 py-1 text-xs text-amber-300">No Infoishai fee minimum is set for {preview.brief.budget_currency}. A super admin sets it on the Team page before this shortlist goes to Approvals.</p>}
             <ShortlistTable rows={preview.rows} totals={preview.totals} onRemove={(id) => setExclude((x) => [...x, id])} />
+            {preview.rows.length < (Number(size) || brief.creators_wanted || SHORTLIST_DEFAULT_SIZE) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-amber-300">
+                <span>{preview.rows.length} of {Number(size) || brief.creators_wanted || SHORTLIST_DEFAULT_SIZE} creators fit.</span>
+                <CreatorRequestControl leadId={brief.lead_id} briefId={brief.id} missing={(Number(size) || brief.creators_wanted || SHORTLIST_DEFAULT_SIZE) - preview.rows.length} compact />
+              </div>
+            )}
             {preview.more.length > 0 && (
               <details className="text-xs text-slate-400">
                 <summary className="cursor-pointer">Next {preview.more.length} that fit (not taken)</summary>

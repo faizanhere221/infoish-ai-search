@@ -25,7 +25,8 @@ export const AGENT_KEY_PREFIX = 'iak_'
 // briefing and reports what it delivered. Its one CRM write: brand sightings
 // it checked on the public page (sightings:write, schema 25), and a review
 // note + cover email on a pending shortlist (cuto:shortlist, schema 27; it
-// never changes the shortlist's rows, rates or creators).
+// never changes the shortlist's rows, rates or creators), and creator and
+// brand candidates it found on public pages (discovery:candidates, schema 30).
 // sender: the email sender on Faizan's PC (agents/sender, schema 29). It
 // plans drafts, claims what the server allows, sends and reports. It never
 // picks a recipient, a mailbox or words itself. brand_discovery also runs
@@ -138,6 +139,19 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
   'sightings:write': {
     label: 'Record brand sightings checked on the public page (Cuto)',
     rules: [{ method: 'POST', path: new RegExp(`^${O}/sightings$`) }],
+  },
+  // Cuto's creator and brand suggestions (schema 30): checked like an
+  // import; creators wait for a person's platform check, brands go in as
+  // Found. 50 + 50 a Karachi day. Never a lead edit or delete.
+  'discovery:candidates': {
+    label: 'Send creator and brand candidates found on public pages (Cuto, 50 + 50 a day)',
+    rules: [{ method: 'POST', path: new RegExp(`^${O}/discovery/candidates$`) }],
+  },
+  // The YouTube API finder asks first whether it should run (fewer than 20
+  // creator candidates waiting in the Check queue).
+  'discovery:backup': {
+    label: 'Ask whether the YouTube API backup job should run (Check queue below 20)',
+    rules: [{ method: 'GET', path: new RegExp(`^${O}/discovery/backup$`) }],
   },
   'approvals:write': {
     label: 'Add items to the approval queue',
@@ -260,7 +274,7 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // Agent 7 reads one purpose-built summary and records its runs; it never
   // writes CRM data or approvals.
   briefing: ['briefing:read', 'runs:write'],
-  creator_discovery: ['match:read', 'runs:write', 'learnings:write'],
+  creator_discovery: ['match:read', 'discovery:backup', 'runs:write', 'learnings:write'],
   brand_discovery: ['match:read', 'fit:check', 'runs:write', 'learnings:write'],
   shortlists: ['database:read', 'leads:read', 'approvals:write', 'runs:write', 'learnings:write'],
   // Agent 1 drafts posts through /api/admin/posts (checked there) and adds
@@ -275,8 +289,9 @@ export const DEFAULT_AGENT_SCOPES: Record<AgentName, AgentScope[]> = {
   // briefing route itself, runs:write is for its other runs. sightings:write:
   // brand sightings it verified (POST /sightings; a key made before schema 25
   // lacks it: make a new one). cuto:shortlist: its review of a pending
-  // shortlist (schema 27; older keys lack it).
-  cuto: ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'runs:write'],
+  // shortlist (schema 27; older keys lack it). discovery:candidates: its
+  // creator and brand suggestions (schema 30; older keys lack it).
+  cuto: ['cuto:fetch', 'cuto:report', 'cuto:shortlist', 'sightings:write', 'discovery:candidates', 'runs:write'],
   // The sender (agents/sender on Faizan's PC): no model, no lead write route.
   sender: ['outreach:send', 'runs:write'],
 }

@@ -215,6 +215,12 @@ const RPC_ERRORS: Record<string, [number, string]> = {
   outreach_bad_owner: [400, 'Pick an active team member.'],
   outreach_claim_too_many: [400, 'Claim 1 to 25 leads at a time.'],
   outreach_claim_cap: [409, "You reached today's claim limit. Ask an admin for more leads or claim again tomorrow."],
+  // outreach_discovery_migration.sql (schema 30): Cuto's candidates and the Check queue.
+  outreach_discovery_cap: [429, "Daily limit reached: this key has added 50 candidates of this kind today (Karachi day). The rest wait until tomorrow."],
+  outreach_discovery_taken: [409, 'Someone else is checking this candidate. Pick another one.'],
+  outreach_discovery_closed: [409, 'This candidate was already checked. Reload the queue.'],
+  outreach_discovery_not_claimed: [409, 'Your 30 minutes on this candidate ran out. Open it again to check it.'],
+  outreach_blocked: [409, 'This creator is blocked from campaigns.'],
   // outreach_retention_v2_migration.sql: a key the retention job removed
   // (kept as a hash for 12 months) is added again.
   outreach_previously_removed: [409, 'Previously contacted and removed from the CRM. This email, URL or domain is not added again.'],
