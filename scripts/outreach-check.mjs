@@ -5407,6 +5407,41 @@ async function sendingChecks() {
     assert.ok(srv.includes("settings.modes.creator === 'approve_each'"), 'creator emails only in approve-each mode')
   })
 
+  await check('sending: creator follow-up (C2) once, 4 business days, same thread, fresh line by open request (niche only)', () => {
+    const mb = { id: 'm1', address: 'faizan@getinfoishai.com', sender_first_name: 'Faizan', sender_title: 'founder', signature: 'Faizan Islam, Founder, Infoishai' }
+    assert.equal(sd.creatorFreshLine('Developer Tools', true), 'Brands on Infoishai are looking for creators in Developer Tools right now.')
+    assert.equal(sd.creatorFreshLine('Developer Tools', false), sd.CREATOR_FRESH_LINES.default)
+    assert.equal(sd.creatorFreshLine('', true), sd.CREATOR_FRESH_LINES.default, 'no niche: the default line')
+    assert.ok(!/brand ?name|\{company\}/i.test(sd.CREATOR_FRESH_LINES.open_request), 'the niche only, never the brand')
+    const fu = sd.renderCreatorFollowUp({ firstName: 'Sam Lee', firstSubject: 'Paid collabs for Dev With Sam (Developer Tools brands)', freshLine: sd.creatorFreshLine('Developer Tools', true), mailbox: mb })
+    assert.equal(fu.template, 'creator_followup_v1')
+    assert.equal(fu.subject, 'Re: Paid collabs for Dev With Sam (Developer Tools brands)')
+    assert.equal(fu.body, [
+      'Hi Sam,',
+      'Brands on Infoishai are looking for creators in Developer Tools right now.',
+      'If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.',
+      sd.CREATOR_FEE_LINE, sd.STOP_LINE, `Best,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}`,
+    ].join('\n\n'))
+    assert.deepEqual(sd.emailProblems(fu.subject, fu.body), [])
+    assert.deepEqual(sd.emailProblems(fu.subject, fu.body.replace(sd.CREATOR_FRESH_LINES.open_request.replace('{niche}', 'Developer Tools'), sd.CREATOR_FRESH_LINES.default)), [])
+    assert.equal(sd.renderCreatorFollowUp({ firstName: 'Sam', firstSubject: 'Re: x', freshLine: 'y', mailbox: mb }).subject, 'Re: x')
+    const tpl = readFileSync(path.join(REPO_ROOT, 'docs/outreach-templates.md'), 'utf8')
+    assert.ok(tpl.includes('If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.'))
+    const sql = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_creator_followup_migration.sql'), 'utf8').replace(/\r\n/g, '\n')
+    assert.match(sql, /outreach_schema_version\(\) < 30/)
+    assert.ok(!/SELECT 3\d \$fn\$/.test(sql), 'schema stays 30')
+    assert.ok(sql.includes("o.stream = 'creator' AND o.kind = 'first' AND o.status = 'sent' AND o.bounced_at IS NULL"), 'sent, not bounced')
+    assert.ok(sql.includes("c.status = 'contacted'"), 'stops on reply, opt-out, not interested, bounce')
+    assert.ok(sql.includes('NOT outreach_creator_blocked(c.lead_id, c.profile_url_norm)'), 'stops on a block')
+    assert.ok(sql.includes(">= 4"), '4 business days')
+    assert.ok(sql.includes("f.first_send_id = o.id AND f.status <> 'cancelled'"), 'once only')
+    assert.ok(sql.includes("r.status = 'open' AND c.niche = ANY (r.niches)"), 'open request by niche')
+    assert.ok(/REVOKE ALL ON FUNCTION outreach_send_creator_due\(INTEGER\) FROM PUBLIC, anon, authenticated/.test(sql) && /TO service_role/.test(sql))
+    const srv = readFileSync(path.join(REPO_ROOT, 'src/lib/outreach/sending-server.ts'), 'utf8')
+    assert.ok(srv.includes("kind: 'follow_up', first_send_id: f.first_send_id") && srv.includes("stream: 'creator', creator_lead_id: f.creator_lead_id"), 'same thread, creator stream')
+    assert.ok(srv.includes('const mb = byId.get(f.mailbox_id)'), 'same mailbox')
+  })
+
   await check('step 3 rules: hype words only, opt-outs at once with no reply, 3 to 5 creators, creator asks, privacy at 24 months', async () => {
     const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8').replace(/\r\n/g, '\n')
     const values = await import(tsUrl('src/lib/seo/values.ts'))

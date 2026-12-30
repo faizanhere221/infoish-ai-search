@@ -384,7 +384,7 @@ export function renderBrandFollowUp(i: { company: string; firstName: string; fir
 
 // ─── Creator first email (C1) ────────────────────────────────────────────────
 
-export type CreatorTemplate = 'creator_first_v1'
+export type CreatorTemplate = 'creator_first_v1' | 'creator_followup_v1'
 
 /**
  * The creator first line, from the video or post a person noted at the
@@ -430,6 +430,36 @@ export function renderCreatorFirst(i: CreatorFirstInput): { template: CreatorTem
     signatureBlock(i.mailbox),
   ].join('\n\n')
   return { template: 'creator_first_v1', subject: `Paid collabs for ${i.channelName.trim()} (${i.niche.trim()} brands)`, body }
+}
+
+/**
+ * The creator follow-up's fresh line (template C2 `{fresh_line}`). Edit the
+ * wording here. open_request: an open creator request lists the creator's
+ * niche; it names the niche only, never the brand. default: every other
+ * follow-up.
+ */
+export const CREATOR_FRESH_LINES = {
+  open_request: 'Brands on Infoishai are looking for creators in {niche} right now.',
+  default: "We're building creator shortlists for AI and SaaS brands this month.",
+} as const
+
+export function creatorFreshLine(niche: string | null | undefined, openRequest: boolean): string {
+  const n = String(niche ?? '').trim()
+  return openRequest && n ? CREATOR_FRESH_LINES.open_request.replace('{niche}', n) : CREATOR_FRESH_LINES.default
+}
+
+/** Creator follow-up 1 (section 2), same thread, with the fresh line and CREATOR_FEE_LINE. */
+export function renderCreatorFollowUp(i: { firstName: string; firstSubject: string; freshLine: string; mailbox: SendingMailbox }): { template: CreatorTemplate; subject: string; body: string } {
+  const subject = /^re:/i.test(i.firstSubject) ? i.firstSubject : `Re: ${i.firstSubject}`
+  const body = [
+    `Hi ${firstNameOf(i.firstName)},`,
+    i.freshLine,
+    'If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.',
+    CREATOR_FEE_LINE,
+    STOP_LINE,
+    signatureBlock(i.mailbox),
+  ].join('\n\n')
+  return { template: 'creator_followup_v1', subject, body }
 }
 
 /**

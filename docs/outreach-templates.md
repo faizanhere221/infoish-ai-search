@@ -65,6 +65,8 @@ Not interested? Reply STOP and we won't email you again.
 
 Emails the sender sends (`creator_first_v1`, `renderCreatorFirst()` in src/lib/outreach/sending.ts): `{personal_line}` is a fixed sentence, `I watched your video "<title>".` (`post` off YouTube and TikTok), from the video a person noted at the Check queue, never written by a model. `{marketplace_fee_line}` is the sender's creator fee line (Shared lines). `{sender_title}` is written mid-sentence ("co-founder").
 
+Follow-up 1 from the sender (`creator_followup_v1`, section 2): `{fresh_line}` is one of the two lines in `CREATOR_FRESH_LINES` (src/lib/outreach/sending.ts, edit them there): "Brands on Infoishai are looking for creators in {niche} right now." when an open creator request lists the creator's niche (the niche only, never the brand), else "We're building creator shortlists for AI and SaaS brands this month." Sent once, 4 business days after the first email, same thread and mailbox. No follow-up 2 from the sender.
+
 ## 2. Creator follow-up 1
 
 Same thread. Sent after `followup_after_days`, only if no reply.

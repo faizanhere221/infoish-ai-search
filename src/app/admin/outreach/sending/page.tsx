@@ -41,6 +41,13 @@ interface QueueItem {
 }
 interface Queue { total: number; ready: number; waiting: Record<string, number>; items: QueueItem[] }
 
+interface CreatorQueueItem { lead_id: string; name: string | null; niche: string | null; country: string | null; list: string | null; first_name: string | null; noted_video_url: string | null; noted_video_title: string | null }
+interface CreatorSection {
+  mode: string
+  queue: { total: number; ready: number; waiting: Record<string, number>; items: CreatorQueueItem[] }
+  follow_ups_due: { lead_id: string; name: string | null; niche: string | null; to_name: string | null; subject: string; open_request: boolean }[]
+}
+
 interface FitRow {
   id: string
   lead_id: string
@@ -87,6 +94,7 @@ export default function SendingPage() {
   const [status, setStatus] = useState<SendStatus | null>(null)
   const [mailboxes, setMailboxes] = useState<MailboxRow[]>([])
   const [queue, setQueue] = useState<Queue | null>(null)
+  const [creatorQueue, setCreatorQueue] = useState<CreatorSection | null>(null)
   const [fits, setFits] = useState<FitRow[]>([])
   const [sends, setSends] = useState<SendRow[]>([])
   const [sendFilter, setSendFilter] = useState('')
@@ -102,11 +110,12 @@ export default function SendingPage() {
     setStatus(body.status)
     setMailboxes(body.mailboxes)
     const [q, f, s] = await Promise.all([
-      fetch('/api/admin/outreach/sending/queue?limit=50').then((r) => readJson<{ queue: Queue }>(r)),
+      fetch('/api/admin/outreach/sending/queue?limit=50').then((r) => readJson<{ queue: Queue; creator?: CreatorSection | null }>(r)),
       fetch('/api/admin/outreach/sending/fit').then((r) => readJson<{ checks: FitRow[] }>(r)),
       fetch(`/api/admin/outreach/sending/sends?limit=50${sendFilter ? `&status=${sendFilter}` : ''}`).then((r) => readJson<{ sends: SendRow[] }>(r)),
     ])
     setQueue(q.queue ?? null)
+    setCreatorQueue(q.creator ?? null)
     setFits(f.checks ?? [])
     setSends(s.sends ?? [])
   }, [toast, sendFilter])
@@ -289,6 +298,51 @@ export default function SendingPage() {
               </tbody>
             </table>
           </div>
+        </Card>
+      )}
+
+      {creatorQueue && (
+        <Card title={`Creator queue: ${creatorQueue.queue.ready} ready of ${creatorQueue.queue.total}`}>
+          {creatorQueue.mode !== 'approve_each' && (
+            <p className="mb-3 text-sm text-amber-300">Creator sending is off. Nothing here is drafted until a super admin sets creators to approve each.</p>
+          )}
+          <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
+            {Object.entries(creatorQueue.queue.waiting).map(([k, n]) => <span key={k}>{QUEUE_WAIT_LABELS[k] ?? k}: {n}</span>)}
+            <span>Follow-ups due: {creatorQueue.follow_ups_due.length}</span>
+          </div>
+          {creatorQueue.follow_ups_due.length > 0 && (
+            <div className="mb-4">
+              <p className="mb-1 text-xs uppercase text-slate-500">Follow-ups due (same thread, once)</p>
+              <ul className="space-y-1 text-sm text-slate-300">
+                {creatorQueue.follow_ups_due.map((f) => (
+                  <li key={f.lead_id}>
+                    {f.name ?? f.lead_id} <span className="text-xs text-slate-500">{f.lead_id}{f.niche ? ` · ${f.niche}` : ''}</span>
+                    <span className="text-xs text-slate-400"> · {f.open_request ? 'open request line' : 'shortlists line'}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {creatorQueue.queue.items.length === 0 ? <p className="text-sm text-slate-400">No creator ready for a first email.</p> : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500">
+                  <tr><th className="py-1 pr-3">Creator</th><th className="pr-3">Niche</th><th className="pr-3">First name</th><th className="pr-3">Noted video</th><th>List</th></tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {creatorQueue.queue.items.map((c) => (
+                    <tr key={c.lead_id}>
+                      <td className="py-1.5 pr-3 text-white">{c.name ?? c.lead_id} <span className="text-xs text-slate-500">{c.lead_id}{c.country ? ` · ${c.country}` : ''}</span></td>
+                      <td className="pr-3 text-slate-300">{c.niche ?? 'none'}</td>
+                      <td className="pr-3 text-slate-300">{c.first_name ?? 'none'}</td>
+                      <td className="pr-3 text-slate-300">{c.noted_video_url ? <ExternalLink href={c.noted_video_url}>{c.noted_video_title ?? 'video'}</ExternalLink> : 'none'}</td>
+                      <td className="text-xs text-slate-400">{c.list ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Card>
       )}
 

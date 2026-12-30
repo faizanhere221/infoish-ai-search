@@ -3,8 +3,8 @@ import { createServerSupabase } from '@/lib/db'
 import { karachiDayStart, karachiToday } from '@/lib/outreach/rules'
 import {
   CLAIM_LIMIT_MAX, FIT_PAGES_PER_DAY, GATE_MANUAL_ITEMS, HOSTINGER_DKIM_SELECTORS, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS,
-  bulkApproveUnlocked, creatorFirstLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
-  renderBrandFirst, renderBrandFollowUp, renderCreatorFirst, sendCapacity, sendGate, sendWindow,
+  bulkApproveUnlocked, creatorFirstLine, creatorFreshLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
+  renderBrandFirst, renderBrandFollowUp, renderCreatorFirst, renderCreatorFollowUp, sendCapacity, sendGate, sendWindow,
   type DnsCheck, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
 } from '@/lib/outreach/sending'
 
@@ -161,6 +161,22 @@ interface CreatorQueueItem {
   lead_id: string; name: string | null; niche: string | null; country: string | null; email: string | null; email_norm: string
   list: string | null; first_name: string | null; noted_video_url: string | null; noted_video_title: string | null
 }
+interface CreatorDue {
+  first_send_id: string; creator_lead_id: string; mailbox_id: string; to_email: string; to_email_norm: string; to_name: string | null
+  subject: string; country: string | null; window_zone: string; window_start: number; window_end: number
+  name: string | null; niche: string | null; first_name: string | null; open_request: boolean
+}
+
+/** Creator follow-ups due (outreach_creator_followup_migration.sql); [] before it. */
+export async function creatorFollowUpsDue(supabase: Supabase, limit = 50): Promise<CreatorDue[]> {
+  const { data, error } = await supabase.rpc('outreach_send_creator_due', { p_limit: limit })
+  if (error) {
+    if (error.code === 'PGRST202' || error.code === '42883') {return []}
+    throw error
+  }
+  return (data ?? []) as CreatorDue[]
+}
+
 interface DueNext { brand_lead_id: string; company: string | null; country: string | null; mailbox_id: string; contact: QueueContact | null; line: LineSignal | null; fit: QueueFit | null }
 
 export interface PlanResult {
@@ -368,7 +384,35 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     }
   }
 
-  // 4. Creators (schema 30): first emails, oldest Found creator first.
+  // 4. Creator follow-up 1 (template C2): once, 4 business days after the
+  // first email, same mailbox and thread. Never capped by the first-touch room.
+  if (creatorOn) {
+    for (const f of await creatorFollowUpsDue(supabase)) {
+      const mb = byId.get(f.mailbox_id)
+      if (!mb) {wait('no_mailbox'); continue}
+      const first = (f.first_name ?? f.to_name ?? '').trim()
+      if (!first) {wait('no_first_name'); continue}
+      const fresh = creatorFreshLine(f.niche, f.open_request)
+      const email = renderCreatorFollowUp({ firstName: first, firstSubject: f.subject, freshLine: fresh, mailbox: mb })
+      if (emailProblems(email.subject, email.body).length) {wait('template_problem'); continue}
+      rows.push({
+        stream: 'creator', creator_lead_id: f.creator_lead_id, mailbox_id: mb.id, kind: 'follow_up', first_send_id: f.first_send_id,
+        to_email: f.to_email, to_email_norm: f.to_email_norm, to_name: f.to_name, subject: email.subject, body: email.body, template: email.template,
+        line_kind: f.open_request ? 'open_request' : 'shortlists', line_text: fresh,
+        country: f.country, window_zone: f.window_zone, window_start: f.window_start, window_end: f.window_end,
+        approval: {
+          subject: `Creator follow-up to ${f.name ?? f.to_email} (${f.creator_lead_id})`,
+          note: `Creator follow-up 1, same thread, from ${mb.address}. The first email went 4+ working days ago with no reply. Fresh line: ${f.open_request ? 'an open creator request in their niche' : 'the shortlists line'}.`,
+          payload: {
+            kind: 'follow_up', stream: 'creator', channel: f.name, niche: f.niche, to: f.to_email, to_name: f.to_name,
+            mailbox_id: mb.id, mailbox_address: mb.address, email_subject: email.subject, template: email.template,
+          },
+        },
+      })
+    }
+  }
+
+  // 5. Creators (schema 30): first emails, oldest Found creator first.
   let creatorLeft = creatorRoom
   if (creatorLeft > 0) {
     const { data: cData, error: cErr } = await supabase.rpc('outreach_send_creator_queue', { p_limit: Math.min(PLAN_QUEUE_MAX, creatorLeft * 3) })
