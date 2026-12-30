@@ -42,7 +42,7 @@ export const YT_HOURLY_TIME_MS = 40_000 // hourly refresh: inside the route's 60
 export const YT_MAX_LEADS_PER_RUN = 300
 export const RETENTION_MAX_CLEAR = 1000 // YouTube API field clears per run: oldest first, never a pause (they refill on the next refresh)
 export const RETENTION_MAX_DELETE = 100
-export const RETENTION_DUE_SOON_DAYS = 30 // briefing + retention_due=1: leads reaching 12 months within this many days
+export const RETENTION_DUE_SOON_DAYS = 30 // briefing + retention_due=1: leads reaching 24 months within this many days
 
 const DAY_MS = 24 * 60 * 60 * 1000
 

@@ -26,9 +26,9 @@ type Supabase = ReturnType<typeof createServerSupabase>
 // - Manual data (email, notes, status, tags, owner, contact history,
 //   Database, rates, partners, brand contacts, anything typed) is never
 //   changed.
-// - 12 months without contact: soft delete. Hard delete only for rows
+// - 24 months without contact: soft delete. Hard delete only for rows
 //   soft-deleted 30+ days ago.
-// - 12 months without contact: partners too (except active / paused).
+// - 24 months without contact: partners too (except active / paused).
 // - Caps: up to 1,000 YouTube field clears per run, oldest first, never a
 //   pause (clears only empty API fields, which refill). Hard deletes: the
 //   oldest 100 per run, the rest the next day, never a pause (schema 20,
@@ -44,7 +44,7 @@ type Supabase = ReturnType<typeof createServerSupabase>
 //   until a super admin has done the first manual run.
 // The SQL is the source of truth; these mirror its constants. Change both.
 
-export const RETENTION_NO_CONTACT_MONTHS = 12 // lead soft-deleted after this long with no contact
+export const RETENTION_NO_CONTACT_MONTHS = 24 // lead soft-deleted after this long with no contact
 export const RETENTION_SOFT_DELETED_DAYS = 30 // soft-deleted lead / removed contact deleted for good
 export const RETENTION_MANUAL_MAX_ROUNDS = 40 // manual run: up to 40 steps (1,000 clears, 100 soft, 100 hard deletes each)
 export const RETENTION_BACKUP_MAX_AGE_HOURS = 24

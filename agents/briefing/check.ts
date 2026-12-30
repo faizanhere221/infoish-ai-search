@@ -174,9 +174,9 @@ check('deleted leads backlog: one line with waiting and removed today; a pause h
   const { text } = renderBriefing({ ...facts, retention: carry }, cfg, { headline: 'x', notable: [] }, new Date('2026-12-21T16:00:00Z'))
   assert.ok(text.includes('Deleted leads backlog: 105 waiting, 100 removed today.'))
   assert.ok(!text.includes('Retention paused'), 'a hard-delete backlog never pauses')
-  const paused = { ...carry, last_run: { ...run, paused: true, pause_reasons: ['130 soft deletes at 12 months (limit 100)'] } }
+  const paused = { ...carry, last_run: { ...run, paused: true, pause_reasons: ['130 soft deletes at 24 months (limit 100)'] } }
   const t2 = renderBriefing({ ...facts, retention: paused }, cfg, { headline: 'x', notable: [] }, new Date('2026-12-21T16:00:00Z')).text
-  assert.ok(t2.includes('Retention paused, needs review: 130 soft deletes at 12 months (limit 100). The 12-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual.'))
+  assert.ok(t2.includes('Retention paused, needs review: 130 soft deletes at 24 months (limit 100). The 24-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual.'))
   assert.ok(!/[—–]/.test(t2), 'no dashes')
 })
 

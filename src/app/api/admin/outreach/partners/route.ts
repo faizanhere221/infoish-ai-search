@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
     if (type) {query = query.eq('type', type)}
     if (statuses.length > 0) {query = query.in('status', statuses)}
     query = deleted ? query.not('deleted_at', 'is', null) : query.is('deleted_at', null)
-    // retention_due=1: reaching 12 months without contact within 30 days (schema 17).
+    // retention_due=1: reaching 24 months without contact within 30 days (schema 17).
     if (sp.get('retention_due') === '1') {
       if (!(await outreachFeatures(supabase)).youtubeRefresh) {return NextResponse.json({ partners: [], total: 0 })}
       const { data: due, error: dueErr } = await supabase.rpc('outreach_retention_due_soon', { p_days: RETENTION_DUE_SOON_DAYS })

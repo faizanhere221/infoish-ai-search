@@ -172,7 +172,7 @@ export interface RetentionFacts {
     refresh_failing: number // last check was an API error
     unresolvable: number // URL / example video the refresh can't check
   }
-  due_soon: { days: number; creators: number; brands: number; partners: number } // reach 12 months without contact
+  due_soon: { days: number; creators: number; brands: number; partners: number } // reach 24 months without contact
   // Schema 20: hard deletes carry over (oldest 100 a run) and a pause holds
   // back the 12-month soft deletes only.
   carry_over: boolean

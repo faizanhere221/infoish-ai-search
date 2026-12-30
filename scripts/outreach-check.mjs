@@ -3140,7 +3140,7 @@ async function partnerChecks() {
     assert.match(rules.managedByNote([{ owned_by_me: false, owner_name: null }]), /Check with an admin/)
   })
 
-  await check('partner statuses and retention: Active partner and Paused are kept past 12 months', () => {
+  await check('partner statuses and retention: Active partner and Paused are kept past 24 months', () => {
     assert.deepEqual([...rules.PARTNER_STATUSES], ['new', 'in_contact', 'active', 'paused', 'not_a_fit'])
     assert.deepEqual([...rules.PARTNER_RETENTION_EXEMPT], ['active', 'paused'])
     assert.deepEqual([...rules.PARTNER_TYPES], ['agency', 'talent_manager', 'connector'])
@@ -4304,6 +4304,19 @@ async function youtubeRefreshChecks() {
     assert.equal(yt.ytRunBudget(0), 2000)
     assert.equal(yt.ytRunBudget(1800), 200, 'never past the daily cap')
     assert.equal(yt.ytRunBudget(2500), 0)
+  await check('retention at 24 months: both functions replaced, only the interval changed, DNC untouched', () => {
+    const read = (f) => readFileSync(path.join(REPO_ROOT, 'supabase', f), 'utf8').replace(/\r\n/g, '\n')
+    const sql = read('outreach_retention_24_months_migration.sql')
+    const old = read('outreach_retention_backlog_migration.sql')
+    assert.ok(!sql.includes("interval '12 months'"), 'no 12-month cutoff left')
+    assert.equal((sql.match(/interval '24 months'/g) || []).length, 7, 'retention + six due-soon bounds')
+    assert.ok(!/outreach_schema_version\(\) RETURNS/.test(sql), 'schema version unchanged')
+    assert.ok(!/(DELETE FROM|UPDATE|INSERT INTO) outreach_dnc/.test(sql), 'do-not-contact entries are never touched')
+    const body = (t) => t.slice(t.indexOf('CREATE OR REPLACE FUNCTION outreach_retention('), t.indexOf('$fn$;', t.indexOf('CREATE OR REPLACE FUNCTION outreach_retention(')))
+    const norm = (t) => body(t).replace(/24 months|12 months|24_months|12_months/g, 'N')
+    assert.equal(norm(sql), norm(old), 'the rest of outreach_retention() is the latest copy')
+  })
+
     assert.equal(yt.ytRunBudget(100, 500), 500, 'the per-run cap when lower')
     assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T18:59:00Z')).toISOString(), '2026-12-12T19:00:00.000Z', 'before Karachi midnight')
     assert.equal(yt.karachiDayStartUtc(new Date('2026-12-13T19:00:00Z')).toISOString(), '2026-12-13T19:00:00.000Z', 'Karachi midnight')
@@ -4509,8 +4522,11 @@ async function retentionSafetyHttpChecks() {
       assert.deepEqual(cleared(again), { creators: 0, brands: 0 }, 'nothing left to clear')
     })
 
-    await check('12 months without contact: soft delete only (restorable); manual data still unchanged', async () => {
-      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], now_offset_days: 400 })
+    await check('24 months without contact: soft delete only (restorable); manual data still unchanged', async () => {
+      const early = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], now_offset_days: 400 })
+      assert.equal(early.status, 200, JSON.stringify(early.json))
+      assert.deepEqual(soft(early), { creators: 0, brands: 0 }, 'kept at 13 months')
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [creator, brand], now_offset_days: 760 })
       assert.equal(r.status, 200, JSON.stringify(r.json))
       assert.deepEqual(soft(r), { creators: 1, brands: 1 })
       assert.equal(r.json.retention.soft_deleted.partners, 0, 'partners are only in a run that names them')
@@ -4541,13 +4557,13 @@ async function retentionSafetyHttpChecks() {
       assert.deepEqual((await sup('GET', `${DB}/${creator}`)).json.rates, before.rates, 'rates kept')
     })
 
-    await check('partners: 12 months without contact = soft delete, except active or paused', async () => {
+    await check('partners: 24 months without contact = soft delete, except active or paused', async () => {
       const a = await sup('POST', P, { name: `${tag} Active`, type: 'connector', email: `${tag}@active-partner.example`, source: 'outreach-check' })
       assert.equal(a.status, 201, JSON.stringify(a.json))
       activePartner = a.json.partner.partner_id
       const st = await sup('POST', `${P}/${activePartner}/actions`, { action: 'status', status: 'active' })
       assert.equal(st.status, 200, JSON.stringify(st.json))
-      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [partner, activePartner], now_offset_days: 400 })
+      const r = await sup('POST', '/api/admin/outreach/retention', { action: 'test', lead_ids: [partner, activePartner], now_offset_days: 760 })
       assert.equal(r.status, 200, JSON.stringify(r.json))
       assert.equal(r.json.retention.soft_deleted.partners, 1)
       assert.equal(r.json.retention.hard_deleted.partners, 0, 'nothing hard-deleted in the same run')

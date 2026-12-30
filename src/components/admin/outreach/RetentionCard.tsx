@@ -167,7 +167,7 @@ export function RetentionCard() {
             </li>
             <li>
               YouTube API fields cleared: {c.cleared.creators + c.cleared.brands} leads ({c.cleared.not_found} after 3 not-found days,
-              {' '}{c.cleared.stale_30_days} fetched 30+ days ago; typed and web values are kept). Soft-deleted at 12 months: {sum(c.soft_deleted)}.
+              {' '}{c.cleared.stale_30_days} fetched 30+ days ago; typed and web values are kept). Soft-deleted at 24 months: {sum(c.soft_deleted)}.
             </li>
             <li>
               Hard-deleted (soft-deleted 30+ days): {sum(c.hard_deleted)} ({c.hard_deleted.creators} creators, {c.hard_deleted.brands} brands,

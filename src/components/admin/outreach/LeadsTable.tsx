@@ -124,7 +124,7 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
   // YouTube API data reaching 28 days within 2 days (the daily briefing links here).
   const [ytDue, setYtDue] = useState(sp.get('yt_due') === '1')
   // Briefing links (schema 17): YouTube refresh failing (no good refresh for
-  // 25+ days); leads reaching 12 months without contact within 30 days.
+  // 25+ days); leads reaching 24 months without contact within 30 days.
   const [ytFailing, setYtFailing] = useState(sp.get('yt_failing') === '1')
   const [retentionDue, setRetentionDue] = useState(sp.get('retention_due') === '1')
   const [splitOpen, setSplitOpen] = useState(false)
@@ -532,12 +532,12 @@ export function LeadsTable({ leadType }: { leadType: LeadType }) {
             <button
               onClick={() => setRetentionDue(!retentionDue)}
               aria-pressed={retentionDue}
-              title="Leads reaching 12 months without contact within 30 days: retention soft-deletes them then"
+              title="Leads reaching 24 months without contact within 30 days: retention soft-deletes them then"
               className={retentionDue
                 ? 'inline-flex items-center gap-1.5 rounded-lg border border-amber-600 bg-amber-950/50 px-3 py-1.5 text-sm text-amber-200'
                 : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800'}
             >
-              12 months soon
+              24 months soon
             </button>
           </>
         )}

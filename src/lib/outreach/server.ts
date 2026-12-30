@@ -373,7 +373,7 @@ export interface LeadFilters {
   ytFailing: boolean // YouTube refresh failing: no good refresh for 25+ days (schema 17; routes clear it before then)
   ytFailingBefore: string | null // set by the route (applyRetentionFilters): the 25-day cutoff, null = nothing failing yet
   ytFailingExclude?: string[] // set by the route: brands with nothing to look up (ytNothingToLookUpBrandIds), never "failing"
-  retentionDue: boolean // reaching 12 months without contact within 30 days (schema 17)
+  retentionDue: boolean // reaching 24 months without contact within 30 days (schema 17)
   onlyIds: string[] | null // set by the route for retentionDue (outreach_retention_due_soon ids)
   list: string | null // needs the contacts/lists migration; routes clear it before then
   q: string | null

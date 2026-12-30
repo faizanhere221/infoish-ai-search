@@ -178,14 +178,28 @@ export default function PrivacyPolicy() {
               a campaign. This section applies to you if we contacted you and you have no Infoishai
               account.
             </p>
+            <p className="text-gray-700 leading-relaxed mb-4">
+              <strong>How we contact businesses and creators.</strong> We email people at companies, and
+              creators, whose business contact details are public or come from business data providers
+              (such as Apollo), about working with Infoishai. We use your name, business email, job title,
+              company or channel, and public facts about your company or content (for example a product
+              launch, a funding announcement or a recent video) to send one short email and at most one
+              follow-up. We do this based on our legitimate interest in offering relevant business
+              services. Every email says how to stop: reply STOP and we add your address to our
+              do-not-contact list and never email you again. We keep outreach records for up to 24 months
+              after the last contact, then delete them, except the do-not-contact entry, which we keep so
+              we never contact you again. Infoishai Ltd (company no. 17604110, Office 2431, 85 Dunstall
+              Hill, Wolverhampton, WV6 0SR, UK) is the data controller. To ask what we hold or to have it
+              deleted, reply to any of our emails or write to us through the contact page.
+            </p>
             <ul className="list-disc pl-6 text-gray-700 space-y-2">
               <li><strong>Source:</strong> contact details creators and companies publish themselves, such as on their website, link pages, and business profiles, and B2B contact databases such as Apollo. We collect these separately from YouTube API Services. Before November 2026, some contact details came from public YouTube channel descriptions. We keep these only for people we have already contacted.</li>
               <li><strong>What we keep:</strong> your name, business email, role, company, public profile links, and notes on our conversation with you.</li>
               <li><strong>Purpose:</strong> B2B outreach about creator partnerships and the Infoishai marketplace. Under UK and EU data protection law, our legal basis is our legitimate interest in business outreach.</li>
               <li><strong>Sharing:</strong> we never sell your details or share them with other companies for their own marketing.</li>
-              <li><strong>Opt out:</strong> reply to our email and ask us to stop. We stop contacting you.</li>
+              <li><strong>Opt out:</strong> reply STOP to any of our emails, or ask us to stop in your own words. We add you to our do-not-contact list at once and send nothing more, not even a confirmation.</li>
               <li><strong>Deletion:</strong> email hello@infoishai.com and we delete your details.</li>
-              <li><strong>How long we keep it:</strong> we remove your details 12 months after our last contact with you, and delete them permanently 30 days after that. If we are in an active conversation with your company, we keep the details of the people we talk to there for as long as the conversation continues. If you are an agency, talent manager or connector we work with, we keep your details, including your phone or WhatsApp number, the countries and creators you cover and our agreed terms, for as long as our partnership is active. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you.</li>
+              <li><strong>How long we keep it:</strong> we remove your details 24 months after our last contact with you, and delete them permanently 30 days after that. If we are in an active conversation with your company, we keep the details of the people we talk to there for as long as the conversation continues. If you are an agency, talent manager or connector we work with, we keep your details, including your phone or WhatsApp number, the countries and creators you cover and our agreed terms, for as long as our partnership is active. Any YouTube data in these records follows the 30-day rule in &quot;YouTube API Services&quot; above. If you opt out, you stay on our do-not-contact list so we never email you again. For this list we keep your email address, and the profile link or company domain we used to contact you.</li>
             </ul>
           </section>
 
@@ -207,7 +221,7 @@ export default function PrivacyPolicy() {
               <li><strong>Account and deal data:</strong> as long as your account is active, plus a reasonable period afterward for legal, accounting, and dispute needs. You are free to request deletion of your account and personal data at any time (see &quot;Your Rights&quot; below).</li>
               <li><strong>Payment records on managed deals:</strong> as long as accounting and tax law requires.</li>
               <li><strong>YouTube API data:</strong> refreshed or deleted within 30 days (see &quot;YouTube API Services&quot;).</li>
-              <li><strong>Outreach contacts:</strong> removed 12 months after our last contact and deleted permanently 30 days later. We keep them while a conversation or partnership is active (see &quot;Outreach Contacts&quot;).</li>
+              <li><strong>Outreach contacts:</strong> removed 24 months after our last contact and deleted permanently 30 days later. We keep them while a conversation or partnership is active (see &quot;Outreach Contacts&quot;).</li>
             </ul>
           </section>
 

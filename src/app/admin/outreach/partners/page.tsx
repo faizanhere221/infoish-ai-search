@@ -37,7 +37,7 @@ function PartnersContent() {
   const [status, setStatus] = useState('')
   const [owner, setOwner] = useState('')
   const [deleted, setDeleted] = useState(false)
-  // Briefing link: partners reaching 12 months without contact within 30 days.
+  // Briefing link: partners reaching 24 months without contact within 30 days.
   const [retentionDue, setRetentionDue] = useState(sp.get('retention_due') === '1')
   const [offset, setOffset] = useState(0)
   const [rows, setRows] = useState<OutreachPartnerRow[] | null>(null)
@@ -136,8 +136,8 @@ function PartnersContent() {
             {team.map((t) => <option key={t.user_id} value={t.user_id}>{t.display_name}</option>)}
           </select>
         )}
-        <label className="flex items-center gap-1.5 text-sm text-slate-400" title="No contact for almost 12 months: retention removes them in 30 days unless active or paused">
-          <input type="checkbox" checked={retentionDue} onChange={(e) => { setRetentionDue(e.target.checked); setOffset(0) }} /> 12 months soon
+        <label className="flex items-center gap-1.5 text-sm text-slate-400" title="No contact for almost 24 months: retention removes them in 30 days unless active or paused">
+          <input type="checkbox" checked={retentionDue} onChange={(e) => { setRetentionDue(e.target.checked); setOffset(0) }} /> 24 months soon
         </label>
         {me?.is_super_admin && (
           <label className="flex items-center gap-1.5 text-sm text-slate-400">

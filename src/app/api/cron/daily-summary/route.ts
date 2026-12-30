@@ -135,7 +135,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Outreach data retention (privacy policy): the YouTube refresh, YouTube
-    // clears after 3 not-found days, soft delete at 12 months without
+    // clears after 3 not-found days, soft delete at 24 months without
     // contact, hard delete of rows soft-deleted 30+ days ago, with per-run
     // caps (over a cap: paused, nothing written). Counting only unless
     // OUTREACH_RETENTION_LIVE=1 AND the Team page switch is on AND the first

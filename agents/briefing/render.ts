@@ -126,7 +126,7 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   const ret = f.retention
   if (ret?.last_run?.paused) {
     need.push(ret.carry_over
-      ? `- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. The 12-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual. ${base}/admin/outreach/team`
+      ? `- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. The 24-month soft deletes are on hold; YouTube clears and the deleted leads backlog ran as usual. ${base}/admin/outreach/team`
       : `- Retention paused, needs review: ${ret.last_run.pause_reasons.join('; ')}. Nothing was changed. ${base}/admin/outreach/team`)
   }
   if (ret && ret.youtube.failing_creators + ret.youtube.failing_brands > 0) {
@@ -135,11 +135,11 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   }
   if (ret && ret.due_soon.creators + ret.due_soon.brands > 0) {
     const ds = ret.due_soon
-    need.push(`- ${plural(ds.creators + ds.brands, 'lead')} reach 12 months without contact in ${ds.days} days (${plural(ds.creators, 'creator')}, ${plural(ds.brands, 'brand')}); contact the ones to keep. ${base}/admin/outreach/creators?owner=&retention_due=1${ds.brands ? ` and ${base}/admin/outreach/brands?owner=&retention_due=1` : ''}`)
+    need.push(`- ${plural(ds.creators + ds.brands, 'lead')} reach 24 months without contact in ${ds.days} days (${plural(ds.creators, 'creator')}, ${plural(ds.brands, 'brand')}); contact the ones to keep. ${base}/admin/outreach/creators?owner=&retention_due=1${ds.brands ? ` and ${base}/admin/outreach/brands?owner=&retention_due=1` : ''}`)
   }
   if (ret && (ret.due_soon.partners ?? 0) > 0) {
     const n = ret.due_soon.partners ?? 0
-    need.push(`- ${plural(n, 'partner')} reach 12 months without contact in ${ret.due_soon.days} days (removed then unless active or paused); contact the ones to keep or mark them active. ${base}/admin/outreach/partners?retention_due=1`)
+    need.push(`- ${plural(n, 'partner')} reach 24 months without contact in ${ret.due_soon.days} days (removed then unless active or paused); contact the ones to keep or mark them active. ${base}/admin/outreach/partners?retention_due=1`)
   }
   const y = f.youtube_due
   if (!ret && y.creators + y.brands > 0) {
@@ -419,19 +419,19 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
   }
   if (ret) {
     out.push(`Refresh failing (no good refresh in ${ret.youtube.failing_days}+ days, fields cleared at 30): ${ret.youtube.failing_creators} creators, ${ret.youtube.failing_brands} brands.`)
-    out.push(`Reaching 12 months without contact within ${ret.due_soon.days} days: ${ret.due_soon.creators} creators, ${ret.due_soon.brands} brands, ${ret.due_soon.partners ?? 0} partners.`)
+    out.push(`Reaching 24 months without contact within ${ret.due_soon.days} days: ${ret.due_soon.creators} creators, ${ret.due_soon.brands} brands, ${ret.due_soon.partners ?? 0} partners.`)
   }
   out.push(
     ret?.carry_over
-      ? `If the job ran now (up to ${c.caps.clear} YouTube field clears and ${c.caps.delete} hard deletes per run, oldest first, the rest the next day, never paused; over ${c.caps.delete} 12-month soft deletes the cron holds those back for review):`
+      ? `If the job ran now (up to ${c.caps.clear} YouTube field clears and ${c.caps.delete} hard deletes per run, oldest first, the rest the next day, never paused; over ${c.caps.delete} 24-month soft deletes the cron holds those back for review):`
       : `If the job ran now (up to ${c.caps.clear} YouTube field clears per run, oldest first, never paused; ${c.caps.delete} soft deletes and ${c.caps.delete} hard deletes per run, over either the cron pauses):`,
     `  YouTube API fields cleared: ${c.cleared.creators} creators, ${c.cleared.brands} brands (3 not-found days ${c.cleared.not_found ?? 0}, fetched 30+ days ago ${c.cleared.stale_30_days ?? 0})`,
-    `  Soft-deleted at 12 months without contact: ${c.soft_deleted.creators} creators, ${c.soft_deleted.brands} brands, ${c.soft_deleted.partners ?? 0} partners (not active / paused)`,
+    `  Soft-deleted at 24 months without contact: ${c.soft_deleted.creators} creators, ${c.soft_deleted.brands} brands, ${c.soft_deleted.partners ?? 0} partners (not active / paused)`,
     `  Hard-deleted (soft-deleted 30+ days ago): ${c.hard_deleted.creators} creators, ${c.hard_deleted.brands} brands, ${c.hard_deleted.contacts} removed contacts, ${c.hard_deleted.partners} partners (total ${c.hard_delete_total})`,
     `  Kept for review (soft-deleted 30+ days, but has manual data): ${c.kept_needs_review.creators_in_database} creators in the Creator Database, ${c.kept_needs_review.creators_partner_linked} creators linked to a partner, ${c.kept_needs_review.brands_in_database} brands in the Client Database`,
     ...(ret?.carry_over && c.hard_delete_total > sumValues(c.hard_deleted) ? [`  Deleted leads backlog: ${c.hard_delete_total - sumValues(c.hard_deleted)} more wait for the next runs (${c.caps.delete} a day).`] : []),
     `  ${!c.paused ? 'Within the caps: the daily cron would apply it.' : ret?.carry_over
-      ? `The daily cron would hold back the 12-month soft deletes for review: ${c.pause_reasons.join('; ')}. YouTube clears and hard deletes still apply.`
+      ? `The daily cron would hold back the 24-month soft deletes for review: ${c.pause_reasons.join('; ')}. YouTube clears and hard deletes still apply.`
       : `The daily cron would PAUSE and change nothing: ${c.pause_reasons.join('; ')}.`}`,
     `  Key hashes expired: ${c.key_hashes_expired}. Do-not-contact entries kept: ${c.dnc_entries_kept}.`,
   )
