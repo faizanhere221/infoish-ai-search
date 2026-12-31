@@ -272,6 +272,11 @@ export function signatureBlock(m: SendingMailbox): string {
   return ['Best,', ...signatureLines(m.signature), COMPANY_LINE].join('\n')
 }
 
+/** How every cold email ends: Best, the signature, the company line, then the STOP line last. */
+export function closingBlock(m: SendingMailbox): string {
+  return `${signatureBlock(m)}\n${STOP_LINE}`
+}
+
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const monthYear = (d: string | null | undefined) => {
   const m = /^(\d{4})-(\d{2})/.exec(String(d ?? ''))
@@ -418,7 +423,7 @@ export function renderBrandFirst(i: BrandFirstInput): { template: BrandTemplate;
     },
   }
   const m = middle[t as Exclude<BrandTemplate, 'brand_followup_v1'>]
-  const body = [hi, i.line, ...m.lines, STOP_LINE, signatureBlock(i.mailbox)].join('\n\n')
+  const body = [hi, i.line, ...m.lines, closingBlock(i.mailbox)].join('\n\n')
   return { template: t, subject: m.subject, body }
 }
 
@@ -428,8 +433,7 @@ export function renderBrandFollowUp(i: { company: string; firstName: string; fir
   const body = [
     `Hi ${firstNameOf(i.firstName)},`,
     `The offer stands: a free shortlist of 3 to 5 tech creators for ${i.company}, with rates and audience countries. Reply "yes" and I'll send it.`,
-    STOP_LINE,
-    signatureBlock(i.mailbox),
+    closingBlock(i.mailbox),
   ].join('\n\n')
   return { template: 'brand_followup_v1', subject, body }
 }
@@ -478,8 +482,7 @@ export function renderCreatorFirst(i: CreatorFirstInput): { template: CreatorTem
     `I'm ${sender}, ${title} of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.`,
     "We're building creator shortlists for tech and AI brands. To include you, please send:\n- Your rates or packages, per platform and format\n- Your top 3 audience countries",
     CREATOR_FEE_LINE,
-    STOP_LINE,
-    signatureBlock(i.mailbox),
+    closingBlock(i.mailbox),
   ].join('\n\n')
   return { template: 'creator_first_v1', subject: `Paid collabs for ${i.channelName.trim()} (${i.niche.trim()} brands)`, body }
 }
@@ -508,8 +511,7 @@ export function renderCreatorFollowUp(i: { firstName: string; firstSubject: stri
     i.freshLine,
     'If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.',
     CREATOR_FEE_LINE,
-    STOP_LINE,
-    signatureBlock(i.mailbox),
+    closingBlock(i.mailbox),
   ].join('\n\n')
   return { template: 'creator_followup_v1', subject, body }
 }

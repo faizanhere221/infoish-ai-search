@@ -5370,7 +5370,14 @@ async function sendingChecks() {
     assert.equal(dm.template, 'brand_dm_v1')
     assert.equal(dm.subject, 'Tech creators for Acme')
     assert.match(dm.body, /^Hi Sara,\n\nI saw Acme in the Y Combinator directory\.\n\nI run Infoishai\./)
-    assert.ok(dm.body.endsWith(`${sd.STOP_LINE}\n\nBest,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}`))
+    assert.ok(dm.body.endsWith(`\n\nBest,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}\n${sd.STOP_LINE}`), 'STOP line last, under the company line')
+    assert.equal(dm.body.split(sd.STOP_LINE).length, 2, 'one STOP line')
+    for (const body of [
+      ...['decision_maker', 'marketing', 'partnerships'].map((r) => sd.renderBrandFirst({ company: 'Acme', firstName: 'Ann', roleTag: r, line: 'x', creatorTypes: 'y', mailbox: mb }).body),
+      sd.renderBrandFollowUp({ company: 'Acme', firstName: 'Ann', firstSubject: 's', mailbox: mb }).body,
+      sd.renderCreatorFirst({ channelName: 'c', firstName: 'Sam', niche: 'n', line: 'x', mailbox: mb }).body,
+      sd.renderCreatorFollowUp({ firstName: 'Sam', firstSubject: 's', freshLine: 'x', mailbox: mb }).body,
+    ]) {assert.ok(body.endsWith(`${sd.COMPANY_LINE}\n${sd.STOP_LINE}`), 'every template ends with the company line, then STOP')}
     assert.match(sd.COMPANY_LINE, /^Infoishai Ltd, Office 2431, 85 Dunstall Hill, Wolverhampton, WV6 0SR/)
     assert.deepEqual(sd.emailProblems(dm.subject, dm.body), [])
     assert.equal(sd.renderBrandFirst({ company: 'Acme', firstName: 'Ann', roleTag: 'marketing', line: 'x', creatorTypes: 'y', mailbox: mb }).subject, 'Creator shortlist for Acme')
@@ -5405,7 +5412,7 @@ async function sendingChecks() {
     assert.match(sd.cleanSignature('Faizan\n<b>Founder</b>').error, /Plain text/)
     assert.match(sd.cleanSignature('Faizan\nhttps://infoishai.com').error, /Plain text/)
     const e = sd.renderBrandFirst({ company: 'Acme', firstName: 'Sara', roleTag: 'decision_maker', line: 'I saw Acme in the Y Combinator directory.', creatorTypes: 'y', mailbox: mb })
-    assert.ok(e.body.endsWith(`${sd.STOP_LINE}\n\nBest,\nFaizan Islam\nFounder, Infoishai\n${sd.COMPANY_LINE}`))
+    assert.ok(e.body.endsWith(`\n\nBest,\nFaizan Islam\nFounder, Infoishai\n${sd.COMPANY_LINE}\n${sd.STOP_LINE}`))
     assert.deepEqual(sd.emailProblems(e.subject, e.body), [])
     const route = readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/outreach/sending/mailboxes/[id]/route.ts'), 'utf8')
     assert.ok(route.includes('cleanSignature(b.signature)'), 'the route saves the cleaned signature')
@@ -5428,8 +5435,7 @@ async function sendingChecks() {
       "I'm Farhan, co-founder of Infoishai. We connect tech and AI brands with creators for paid deals on YouTube, X, LinkedIn, TikTok and Instagram.",
       "We're building creator shortlists for tech and AI brands. To include you, please send:\n- Your rates or packages, per platform and format\n- Your top 3 audience countries",
       sd.CREATOR_FEE_LINE,
-      sd.STOP_LINE,
-      `Best,\nFarhan, Co-founder, Infoishai\n${sd.COMPANY_LINE}`,
+      `Best,\nFarhan, Co-founder, Infoishai\n${sd.COMPANY_LINE}\n${sd.STOP_LINE}`,
     ].join('\n\n'))
     assert.deepEqual(sd.emailProblems(e.subject, e.body), [])
     assert.match(sd.renderCreatorFirst({ channelName: 'x', firstName: 'y', niche: 'z', line, mailbox: { ...mb, sender_title: 'CEO' } }).body, /I'm Farhan, CEO of Infoishai/)
@@ -5455,7 +5461,7 @@ async function sendingChecks() {
       'Hi Sam,',
       'Brands on Infoishai are looking for creators in Developer Tools right now.',
       'If paid deals with tech and AI brands interest you, reply with your rates or packages and your top 3 audience countries.',
-      sd.CREATOR_FEE_LINE, sd.STOP_LINE, `Best,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}`,
+      sd.CREATOR_FEE_LINE, `Best,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}\n${sd.STOP_LINE}`,
     ].join('\n\n'))
     assert.deepEqual(sd.emailProblems(fu.subject, fu.body), [])
     assert.deepEqual(sd.emailProblems(fu.subject, fu.body.replace(sd.CREATOR_FRESH_LINES.open_request.replace('{niche}', 'Developer Tools'), sd.CREATOR_FRESH_LINES.default)), [])
