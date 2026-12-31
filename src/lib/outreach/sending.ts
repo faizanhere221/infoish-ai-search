@@ -490,6 +490,9 @@ export function brandTemplate(roleTag: string | null | undefined): BrandTemplate
   return 'brand_dm_v1'
 }
 
+/** The shortlist offer in every brand first email (4a, 4b, 4c). */
+export const SHORTLIST_OFFER = 'Want a free shortlist of 3 to 5 creators who fit, with their rates, median views and audience countries? Reply "yes" and I\'ll put it together.'
+
 export interface BrandFirstInput {
   company: string
   firstName: string
@@ -512,7 +515,7 @@ export function renderBrandFirst(i: BrandFirstInput): { template: BrandTemplate;
       lines: [
         'I run Infoishai. We match tech and AI brands with creators on YouTube, X, LinkedIn, TikTok and Instagram, and run paid deals for you from shortlist to payment.',
         `For ${i.company}, the best fit looks like ${i.creatorTypes}.`,
-        'Want a free shortlist of 3 to 5 creators, with their rates, the median views the creator shared and audience countries? Reply "yes" and I\'ll put it together for you.',
+        SHORTLIST_OFFER,
       ],
     },
     brand_mkt_v1: {
@@ -520,7 +523,7 @@ export function renderBrandFirst(i: BrandFirstInput): { template: BrandTemplate;
       lines: [
         `I'm ${sender} from Infoishai. We find tech creators for brands like ${i.company} and handle the deal: outreach, rates, brief checks and payment to the creator.`,
         `For ${i.company}, I'd start with ${i.creatorTypes}.`,
-        "I'd like to send you a free shortlist of 3 to 5 creators, with rates, the median views the creator shared and audience countries. Want me to put one together?",
+        SHORTLIST_OFFER,
       ],
     },
     brand_part_v1: {
@@ -528,7 +531,7 @@ export function renderBrandFirst(i: BrandFirstInput): { template: BrandTemplate;
       lines: [
         `I'm ${sender} from Infoishai. We work with tech and AI creators on YouTube, X, LinkedIn, TikTok and Instagram, and we collect their rates and audience countries up front.`,
         `If you're adding creators for ${i.company}, ${i.creatorTypes} look like a good fit.`,
-        'Happy to send a free shortlist of 3 to 5, with rates and audience data in one sheet. Want one?',
+        SHORTLIST_OFFER,
       ],
     },
   }

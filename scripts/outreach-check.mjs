@@ -5471,6 +5471,11 @@ async function sendingChecks() {
     assert.equal((srv.match(/wait\('needs_name_check'\)/g) ?? []).length, 3, 'follow-ups, next contacts and new brands all wait for a name')
     assert.ok(srv.includes('renderBrandFirst({ company: lead.display.name') && srv.includes('renderBrandFollowUp({ company: display.name'), 'emails use the display name')
     assert.ok(sd.QUEUE_WAIT_LABELS.needs_name_check)
+    for (const role of ['decision_maker', 'marketing', 'partnerships']) {
+      const e = sd.renderBrandFirst({ company: 'Acme', firstName: 'Sam', roleTag: role, line: 'I came across Acme.', creatorTypes: 'x', mailbox: { id: 'm', address: 'a@b.co', sender_first_name: 'Faizan', sender_title: 'Founder', signature: 'Faizan Islam' } })
+      assert.ok(e.body.includes('\n\n' + sd.SHORTLIST_OFFER + '\n\n'), `shortlist offer in ${e.template}`)
+    }
+    assert.ok(readFileSync(path.join(REPO_ROOT, 'docs/outreach-templates.md'), 'utf8').split(sd.SHORTLIST_OFFER).length === 4, 'the offer in 4a, 4b and 4c of the templates doc')
     const mig = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_email_name_migration.sql'), 'utf8')
     assert.ok(/ADD COLUMN IF NOT EXISTS site_name VARCHAR\(120\)/.test(mig))
   })
