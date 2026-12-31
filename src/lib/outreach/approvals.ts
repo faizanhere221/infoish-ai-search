@@ -3,6 +3,7 @@ import { validateDbFields, validateDbItem } from '@/lib/outreach/database'
 import { karachiToday, validateContactFields, validateLeadField, validatePartnerFields, type PartnerLists } from '@/lib/outreach/rules'
 import { syncShortlistPayload } from '@/lib/outreach/shortlist'
 import { validateVetting } from '@/lib/outreach/vetting'
+import { EMAIL_NAME_MAX, cleanEmailName } from '@/lib/outreach/sending'
 import { checkSeoPayload, isSeoItem, seoApplies, seoSummary } from '@/lib/seo/approval-rules'
 
 // The approval queue (/admin/outreach/approvals, outreach_agents_migration.sql).
@@ -344,10 +345,19 @@ export function checkApprovalPayload(
       return { ok: true, payload: { partner: values, lead_ids: leadIds } }
     }
     case 'outreach_email': {
-      // Only the email subject is editable here (the body is the draft); the rest stays as the planner wrote it.
+      // Only the email subject and, for a brand email, the company name it
+      // uses are editable here (the body is the draft); the rest stays as
+      // the planner wrote it.
       const subject = typeof payload.email_subject === 'string' ? payload.email_subject.trim() : ''
       if (!subject || subject.length > 200) {return { ok: false, error: 'The email subject is 1 to 200 characters' }}
-      return { ok: true, payload: { ...(item.payload ?? {}), email_subject: subject } }
+      const out: Record<string, unknown> = { ...(item.payload ?? {}), email_subject: subject }
+      if (item.payload?.stream === 'brand' && payload.display_name !== undefined && payload.display_name !== item.payload?.display_name) {
+        const name = cleanEmailName(payload.display_name)
+        if (!name) {return { ok: false, error: `The company name is plain text, 1 to ${EMAIL_NAME_MAX} characters, no links or dashes` }}
+        out.display_name = name
+        out.display_name_source = 'person'
+      }
+      return { ok: true, payload: out }
     }
     default:
       return { ok: true, payload }

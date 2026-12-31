@@ -3,9 +3,9 @@ import { createServerSupabase } from '@/lib/db'
 import { karachiDayStart, karachiToday } from '@/lib/outreach/rules'
 import {
   CLAIM_LIMIT_MAX, FIT_PAGES_PER_DAY, GATE_MANUAL_ITEMS, HOSTINGER_DKIM_SELECTORS, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS,
-  bulkApproveUnlocked, creatorFirstLine, creatorFreshLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
+  bulkApproveUnlocked, cleanEmailName, creatorFirstLine, emailBrandName, creatorFreshLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
   renderBrandFirst, renderBrandFollowUp, renderCreatorFirst, renderCreatorFollowUp, sendCapacity, sendGate, sendWindow,
-  type DkimAnswer, type DnsCheck, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
+  type DkimAnswer, type DnsCheck, type EmailNameSource, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
 } from '@/lib/outreach/sending'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -190,6 +190,60 @@ export interface PlanResult {
   send_ids: string[]
 }
 
+export interface EmailName { name: string; source: EmailNameSource }
+
+/**
+ * The company name each brand's emails use (emailBrandName()): a name a
+ * person set (extra.email_name), else for Apollo brands the latest name read
+ * from the homepage (brand_fit_checks.site_name), else the stored name
+ * without batch tags. null = needs a name check. Before
+ * outreach_email_name_migration.sql there are no homepage names, so Apollo
+ * brands wait until a person sets one.
+ */
+export async function loadEmailNames(supabase: Supabase, leadIds: string[]): Promise<Map<string, EmailName | null>> {
+  const ids = [...new Set(leadIds.filter(Boolean))]
+  const out = new Map<string, EmailName | null>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = ids.slice(i, i + 200)
+    const [{ data: brands, error: bErr }, { data: sites, error: sErr }] = await Promise.all([
+      supabase.from('outreach_brands').select('lead_id, company, list, extra').in('lead_id', part),
+      supabase.from('brand_fit_checks').select('lead_id, site_name, created_at').in('lead_id', part)
+        .not('site_name', 'is', null).neq('site_name', '').order('created_at', { ascending: false }),
+    ])
+    if (bErr) {throw bErr}
+    if (sErr && sErr.code !== '42703' && sErr.code !== 'PGRST204') {throw sErr}
+    const site = new Map<string, string>()
+    for (const r of (sErr ? [] : sites ?? [])) {
+      if (!site.has(r.lead_id as string)) {site.set(r.lead_id as string, String(r.site_name))}
+    }
+    for (const b of brands ?? []) {
+      const extra = (b.extra && typeof b.extra === 'object' && !Array.isArray(b.extra) ? b.extra : {}) as Record<string, unknown>
+      out.set(b.lead_id as string, emailBrandName({
+        company: b.company as string | null, list: b.list as string | null,
+        override: typeof extra.email_name === 'string' ? extra.email_name : null, siteName: site.get(b.lead_id as string) ?? null,
+      }))
+    }
+  }
+  return out
+}
+
+/**
+ * Sets the name a brand's emails use (extra.email_name), through
+ * outreach_edit_lead() so it is logged as an edit. null clears it.
+ */
+export async function setEmailName(supabase: Supabase, leadId: string, name: string | null, userId: string): Promise<'saved' | 'unchanged' | 'not_found'> {
+  const { data: lead, error } = await supabase.from('outreach_brands').select('extra, deleted_at').eq('lead_id', leadId).maybeSingle()
+  if (error) {throw error}
+  if (!lead || lead.deleted_at) {return 'not_found'}
+  const extra = (lead.extra && typeof lead.extra === 'object' && !Array.isArray(lead.extra) ? { ...lead.extra } : {}) as Record<string, unknown>
+  const clean = name === null ? null : cleanEmailName(name)
+  if ((extra.email_name ?? null) === clean) {return 'unchanged'}
+  if (clean) {extra.email_name = clean} else {delete extra.email_name}
+  const { error: editErr } = await supabase.rpc('outreach_edit_lead', { p_lead_type: 'brand', p_lead_id: leadId, p_user_id: userId, p_updates: { extra } })
+  if (editErr) {throw editErr}
+  return 'saved'
+}
+
 const fullName = (c: { first_name: string | null; last_name: string | null }) => [c.first_name, c.last_name].filter((x) => x && x.trim()).join(' ').trim() || null
 const PLAN_QUEUE_MAX = 100
 
@@ -253,8 +307,8 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     return ok === true
   }
 
-  const firstRow = (lead: { lead_id: string; company: string; country: string | null }, c: QueueContact, line: LineSignal, text: string, fit: QueueFit | null, mb: SendMailbox) => {
-    const email = renderBrandFirst({ company: lead.company, firstName: c.first_name as string, roleTag: c.role_tag, line: text, creatorTypes: creatorTypes(fit?.category, lead.country), mailbox: mb })
+  const firstRow = (lead: { lead_id: string; company: string; display: EmailName; country: string | null }, c: QueueContact, line: LineSignal, text: string, fit: QueueFit | null, mb: SendMailbox) => {
+    const email = renderBrandFirst({ company: lead.display.name, firstName: c.first_name as string, roleTag: c.role_tag, line: text, creatorTypes: creatorTypes(fit?.category, lead.country), mailbox: mb })
     const problems = emailProblems(email.subject, email.body)
     if (problems.length) {wait('template_problem'); return null}
     const w = sendWindow(lead.country)
@@ -265,10 +319,10 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
       template: email.template, line_kind: line.kind, line_signal_id: line.id, line_source_url: line.source_url, line_text: text,
       country: lead.country && /^[A-Z]{2}$/.test(lead.country) ? lead.country : null, window_zone: w.zone, window_start: w.start, window_end: w.end,
       approval: {
-        subject: `Email to ${name ?? c.email_norm} at ${lead.company}`,
+        subject: `Email to ${name ?? c.email_norm} at ${lead.display.name}`,
         note: `First email (${email.template}). First line from the ${line.kind} signal: ${line.source_url}. Sent in the ${w.label} window from ${mb.address}.`,
         payload: {
-          kind: 'first', stream: 'brand', company: lead.company, to: c.email ?? c.email_norm, to_name: name, title: c.title, role_tag: c.role_tag,
+          kind: 'first', stream: 'brand', company: lead.company, display_name: lead.display.name, display_name_source: lead.display.source, to: c.email ?? c.email_norm, to_name: name, title: c.title, role_tag: c.role_tag,
           mailbox_id: mb.id, mailbox_address: mb.address, email_subject: email.subject, template: email.template, window: w.label,
           line: { kind: line.kind, text, source_url: line.source_url, evidence: line.evidence, seen_on: line.seen_on },
         },
@@ -321,12 +375,16 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     due = (dueData ?? due) as typeof due
   }
 
+  const names = await loadEmailNames(supabase, [...(due.follow_ups ?? []).map((f) => f.brand_lead_id), ...(due.next_contacts ?? []).map((n) => n.brand_lead_id)])
+
   // 1. Follow-ups: same mailbox, same thread. Never capped by the first-touch room.
   for (const f of due.follow_ups ?? []) {
     const mb = byId.get(f.mailbox_id)
     if (!mb) {wait('no_mailbox'); continue}
     if (!f.first_name?.trim()) {wait('no_first_name'); continue}
-    const email = renderBrandFollowUp({ company: f.company ?? '', firstName: f.first_name, firstSubject: f.subject, mailbox: mb })
+    const display = names.get(f.brand_lead_id)
+    if (!display) {wait('needs_name_check'); continue}
+    const email = renderBrandFollowUp({ company: display.name, firstName: f.first_name, firstSubject: f.subject, mailbox: mb })
     if (emailProblems(email.subject, email.body).length) {wait('template_problem'); continue}
     usedLeads.add(f.brand_lead_id)
     rows.push({
@@ -334,9 +392,9 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
       to_email: f.to_email, to_email_norm: f.to_email_norm, to_name: f.to_name, subject: email.subject, body: email.body, template: email.template,
       country: f.country, window_zone: f.window_zone, window_start: f.window_start, window_end: f.window_end,
       approval: {
-        subject: `Follow-up to ${f.to_name ?? f.to_email} at ${f.company ?? f.brand_lead_id}`,
+        subject: `Follow-up to ${f.to_name ?? f.to_email} at ${display.name}`,
         note: `Follow-up 1, same thread, from ${mb.address}. The first email went 4+ working days ago with no reply.`,
-        payload: { kind: 'follow_up', stream: 'brand', company: f.company, to: f.to_email, to_name: f.to_name, mailbox_id: mb.id, mailbox_address: mb.address, email_subject: email.subject, template: email.template },
+        payload: { kind: 'follow_up', stream: 'brand', company: f.company, display_name: display.name, display_name_source: display.source, to: f.to_email, to_name: f.to_name, mailbox_id: mb.id, mailbox_address: mb.address, email_subject: email.subject, template: email.template },
       },
     })
   }
@@ -350,10 +408,12 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
     if (!c || !mb) {wait('no_mailbox'); continue}
     if (!c.first_name?.trim()) {wait('no_first_name'); continue}
     const company = (n.company ?? '').trim()
-    const text = company ? firstLine(company, n.line) : null
+    const display = names.get(n.brand_lead_id)
+    if (!display) {wait('needs_name_check'); continue}
+    const text = firstLine(display.name, n.line)
     if (!text || !n.line) {wait('no_line'); continue}
     if (!(await mxOk(c.email_norm))) {continue}
-    const row = firstRow({ lead_id: n.brand_lead_id, company, country: n.country }, c, n.line, text, n.fit, mb)
+    const row = firstRow({ lead_id: n.brand_lead_id, company, display, country: n.country }, c, n.line, text, n.fit, mb)
     if (!row) {continue}
     usedLeads.add(n.brand_lead_id)
     rows.push(row)
@@ -364,18 +424,22 @@ export async function planSends(supabase: Supabase, userId: string, now: Date = 
   if (firstLeft > 0) {
     const { data: qData, error: qErr } = await supabase.rpc('outreach_send_queue', { p_limit: Math.min(PLAN_QUEUE_MAX, firstLeft * 3), p_offset: 0, p_ready_only: true })
     if (qErr) {throw qErr}
-    for (const q of ((qData as { items?: QueueItem[] } | null)?.items ?? [])) {
+    const queued = (qData as { items?: QueueItem[] } | null)?.items ?? []
+    const queueNames = await loadEmailNames(supabase, queued.map((q) => q.lead_id))
+    for (const q of queued) {
       if (firstLeft <= 0) {break}
       if (usedLeads.has(q.lead_id) || !q.contact || !q.line) {continue}
       const c = q.contact
       if (!c.first_name?.trim()) {wait('no_first_name'); continue}
       const company = (q.company ?? '').trim()
-      const text = company ? firstLine(company, q.line) : null
+      const display = queueNames.get(q.lead_id)
+      if (!display) {wait('needs_name_check'); continue}
+      const text = firstLine(display.name, q.line)
       if (!text) {wait('no_line'); continue}
       if (!(await mxOk(c.email_norm))) {continue}
       const mb = pickMailbox(live, 'brand', today, load) as SendMailbox | null
       if (!mb) {wait('no_mailbox'); break}
-      const row = firstRow({ lead_id: q.lead_id, company, country: q.country }, c, q.line, text, q.fit, mb)
+      const row = firstRow({ lead_id: q.lead_id, company, display, country: q.country }, c, q.line, text, q.fit, mb)
       if (!row) {continue}
       usedLeads.add(q.lead_id)
       rows.push(row)

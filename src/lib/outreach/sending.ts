@@ -292,6 +292,116 @@ export function cleanQuote(text: string): string {
   return t
 }
 
+// ─── The company name in an email ────────────────────────────────────────────
+
+/** Most characters a company name in an email takes. */
+export const EMAIL_NAME_MAX = 80
+
+const BATCH = String.raw`(?:[WSFXP]\s?\d{2}|(?:Winter|Summer|Spring|Fall|Autumn)\s+(?:20)?\d{2})`
+const YC = String.raw`(?:YC|Y\s*Combinator)`
+// "(YC X25)", "(Y Combinator P25)", "(W24)", "[YC]", "(Winter 2024)", "(YC, S21)".
+const BATCH_TAG = new RegExp(String.raw`\s*[([]\s*(?:${YC}(?:\s*[,:]?\s*${BATCH})?|${BATCH})\s*[)\]]`, 'gi')
+// A bare tag at the end: "Acme YC W24", "Acme - YC S21", "Acme | Y Combinator".
+const TRAILING_TAG = new RegExp(String.raw`(?:\s*[-|,\u00B7:]\s*|\s+)${YC}(?:\s+${BATCH})?\s*$`, 'i')
+
+/**
+ * The stored company name without batch tags, as it goes in a subject and
+ * body: "Acme (YC X25)" -> "Acme". Other brackets ("(test)") stay.
+ */
+export function stripBatchTags(company: string | null | undefined): string {
+  let t = String(company ?? '').replace(BATCH_TAG, ' ')
+  for (let i = 0; i < 2; i += 1) {t = t.replace(TRAILING_TAG, '')}
+  return t.replace(/\s+/g, ' ').replace(/^[\s,|:-]+|[\s,|:-]+$/g, '').trim()
+}
+
+/** A name a person typed for emails: plain text, one line, no links or dashes. null = not usable. */
+export function cleanEmailName(v: unknown): string | null {
+  if (typeof v !== 'string') {return null}
+  const t = stripBatchTags(v.replace(/[\r\n\t]+/g, ' ').replace(/["<>]/g, ''))
+  if (!t || t.length > EMAIL_NAME_MAX) {return null}
+  if (/https?:\/\/|www\./i.test(t) || /[\u2013\u2014]/.test(t)) {return null}
+  return t
+}
+
+const GENERIC_SITE_WORDS = new Set(['home', 'homepage', 'home page', 'welcome', 'index', 'official site', 'official website', 'website', 'landing', 'untitled', 'login', 'sign in', 'just a moment...', 'just a moment', 'access denied', '404', 'not found', 'page not found', 'coming soon'])
+const alnum = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/** The domain's own label: "app.acme-ai.com" -> "acmeai". */
+function domainStem(domain: string | null | undefined): string {
+  const host = String(domain ?? '').toLowerCase().replace(/^https?:\/\//, '').split('/')[0].replace(/^www\./, '')
+  const parts = host.split('.').filter(Boolean)
+  if (parts.length === 0) {return ''}
+  // Skip a two-part public suffix (co.uk, com.au) and an app./get./try. prefix.
+  const tld2 = parts.length >= 3 && /^(co|com|org|net|ac|gov)$/.test(parts[parts.length - 2]) ? 3 : 2
+  const label = parts[Math.max(0, parts.length - tld2)] ?? ''
+  return alnum(label.replace(/^(get|try|use|join|go)(?=[a-z]{3,})/, ''))
+}
+
+/**
+ * The brand's own name from its homepage, read during the fit check:
+ * og:site_name when it reads as a name, else the part of the <title> that
+ * matches the domain ("Acme | AI agents for sales" on acme.ai -> "Acme").
+ * Never a guess: no match = null, and the email waits for a person.
+ */
+export function siteNameFrom(f: { og_site_name?: string | null; title?: string | null }, domain: string | null | undefined): string | null {
+  const ok = (s: string | null | undefined): string | null => {
+    const t = cleanEmailName(String(s ?? '').replace(/\s+/g, ' ').trim())
+    if (!t || t.length > 60 || GENERIC_SITE_WORDS.has(t.toLowerCase())) {return null}
+    return t
+  }
+  const stem = domainStem(domain)
+  const matches = (s: string) => {
+    const a = alnum(s)
+    return Boolean(stem && a && (a === stem || (a.length >= 3 && (stem.includes(a) || a.includes(stem)))))
+  }
+  const og = ok(f.og_site_name)
+  if (og && (!stem || matches(og) || og.split(/\s+/).length <= 3)) {return og}
+  const parts = String(f.title ?? '').split(/\s*[|\u00B7]\s*|\s+[\u2013\u2014-]\s+|:\s+/).map((p) => p.trim()).filter(Boolean)
+  for (const p of parts) {
+    const t = ok(p)
+    if (t && matches(t)) {return t}
+  }
+  return null
+}
+
+export type EmailNameSource = 'person' | 'homepage' | 'company'
+export interface EmailNameInput {
+  company: string | null | undefined
+  list: string | null | undefined
+  /** extra.email_name: typed by a person on the Sending page or the Approvals card. */
+  override?: string | null
+  /** brand_fit_checks.site_name: the latest one read from the homepage. */
+  siteName?: string | null
+}
+
+/**
+ * The company name an email uses. A name a person set wins. Apollo brands
+ * (their company names are built from the domain) need the homepage's own
+ * name; without one the email waits as needs_name_check. Every other list
+ * uses the stored name without batch tags.
+ */
+export function emailBrandName(i: EmailNameInput): { name: string; source: EmailNameSource } | null {
+  const typed = cleanEmailName(i.override)
+  if (typed) {return { name: typed, source: 'person' }}
+  if (i.list === 'apollo') {
+    const site = cleanEmailName(i.siteName)
+    return site ? { name: site, source: 'homepage' } : null
+  }
+  const name = cleanEmailName(i.company)
+  return name ? { name, source: 'company' } : null
+}
+
+/**
+ * Swaps the company name everywhere it appears in a subject or body (the
+ * Approvals card edit). Whole words only, so "Acme" in "Acmes" stays.
+ */
+export function replaceCompanyName(text: string, from: string, to: string): string {
+  const f = from.trim()
+  if (!f || f === to) {return text}
+  const esc = f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return text.replace(new RegExp(`(^|[^A-Za-z0-9])${esc}(?=$|[^A-Za-z0-9])`, 'g'), (_m, pre: string) => `${pre}${to}`)
+}
+
 export interface LineSignal {
   id: string
   kind: string
@@ -593,6 +703,7 @@ export const SEND_SKIP_LABELS: Record<string, string> = {
 
 export const QUEUE_WAIT_LABELS: Record<string, string> = {
   no_line: 'No signal for a first line yet (the homepage fit check adds one)',
+  needs_name_check: 'Needs name check: an Apollo brand with no name read from its homepage yet (set the name for emails)',
   not_fit: 'Not a fit (homepage check)',
   no_first_name: 'The contact has no first name',
   no_video: 'No video noted at the check (the creator first line needs one)',

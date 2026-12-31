@@ -16,6 +16,7 @@ import { checkShortlistVetting } from '@/lib/outreach/vetting-server'
 import { releaseBriefAfterReject } from '@/lib/outreach/briefs-server'
 import { adminOnly, getOutreachCaller, mapDbError, unauthorized } from '@/lib/outreach/server'
 import { emailProblems } from '@/lib/outreach/sending'
+import { setEmailName } from '@/lib/outreach/sending-server'
 import { checkPostText, isPostChannel, type PostTrack } from '@/lib/posts/rules'
 import { nameCheck } from '@/lib/posts/server'
 import { syncPostDecision } from '@/lib/posts/drafts-server'
@@ -200,6 +201,13 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
         }).eq('id', decided.id)
         const mapped = mapDbError(decideErr)
         return NextResponse.json({ error: mapped?.message ?? 'Could not update the email.', code: 'approval_apply_failed' }, { status: mapped?.status ?? 500 })
+      }
+      // A company name changed on the card becomes the brand's email name,
+      // so its follow-up and the next person at the company use it too.
+      const name = typeof payload.display_name === 'string' ? payload.display_name : null
+      if ((decision === 'approve' || decision === 'edit_approve') && payload.stream === 'brand' && decided.lead_id && name && name !== item.payload?.display_name) {
+        await setEmailName(supabase, decided.lead_id, name, caller.userId)
+          .catch((err) => captureError(err, { route: 'PATCH /api/admin/outreach/approvals/[id]', step: 'email_name', id: decided.id }))
       }
     }
 

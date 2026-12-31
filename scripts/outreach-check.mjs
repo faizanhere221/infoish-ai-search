@@ -5448,6 +5448,33 @@ async function sendingChecks() {
     assert.ok(srv.includes("settings.modes.creator === 'approve_each'"), 'creator emails only in approve-each mode')
   })
 
+  await check('sending: the company name in an email (batch tags stripped, Apollo names from the homepage, else needs name check)', () => {
+    for (const [inp, out] of [['Acme (YC X25)', 'Acme'], ['Acme (Y Combinator P25)', 'Acme'], ['Acme (W24)', 'Acme'], ['Acme [YC S23]', 'Acme'], ['Acme (YC)', 'Acme'],
+      ['Acme (Winter 2024)', 'Acme'], ['Acme YC W24', 'Acme'], ['Acme - YC S21', 'Acme'], ['BuildXAgent (test)', 'BuildXAgent (test)'], ['Acme Inc', 'Acme Inc'], ['Acme PYC', 'Acme PYC'], ['PYC Labs', 'PYC Labs']]) {
+      assert.equal(sd.stripBatchTags(inp), out, inp)
+    }
+    assert.deepEqual(sd.emailBrandName({ company: 'Acme (YC X25)', list: 'yc' }), { name: 'Acme', source: 'company' })
+    assert.equal(sd.emailBrandName({ company: 'acmeai', list: 'apollo' }), null, 'Apollo with no homepage name waits')
+    assert.deepEqual(sd.emailBrandName({ company: 'acmeai', list: 'apollo', siteName: 'Acme AI' }), { name: 'Acme AI', source: 'homepage' })
+    assert.deepEqual(sd.emailBrandName({ company: 'acmeai', list: 'apollo', override: 'ACME' }), { name: 'ACME', source: 'person' }, 'a name a person set wins')
+    assert.equal(sd.emailBrandName({ company: 'acmeai', list: 'apollo', siteName: '' }), null, 'a read with no name still waits')
+    assert.equal(sd.siteNameFrom({ title: 'Acme | AI agents for sales' }, 'acme.ai'), 'Acme')
+    assert.equal(sd.siteNameFrom({ title: 'Home - Acme AI' }, 'acme-ai.com'), 'Acme AI')
+    assert.equal(sd.siteNameFrom({ title: 'Acme: The AI SDR' }, 'acme.com'), 'Acme')
+    assert.equal(sd.siteNameFrom({ title: 'AI agents for sales teams' }, 'acme.ai'), null, 'no part of the title matches the domain: no guess')
+    assert.equal(sd.siteNameFrom({ og_site_name: 'Acme', title: 'x' }, 'getacme.io'), 'Acme')
+    assert.equal(sd.siteNameFrom({ og_site_name: 'Home', title: 'Welcome' }, 'acme.io'), null, 'generic words are not names')
+    assert.equal(sd.cleanEmailName('Acme https://acme.com'), null)
+    assert.equal(sd.cleanEmailName('Acme \u2014 AI'), null)
+    assert.equal(sd.replaceCompanyName('Tech creators for acmeai. For acmeai, acmeais', 'acmeai', 'Acme AI'), 'Tech creators for Acme AI. For Acme AI, acmeais')
+    const srv = readFileSync(path.join(REPO_ROOT, 'src/lib/outreach/sending-server.ts'), 'utf8')
+    assert.equal((srv.match(/wait\('needs_name_check'\)/g) ?? []).length, 3, 'follow-ups, next contacts and new brands all wait for a name')
+    assert.ok(srv.includes('renderBrandFirst({ company: lead.display.name') && srv.includes('renderBrandFollowUp({ company: display.name'), 'emails use the display name')
+    assert.ok(sd.QUEUE_WAIT_LABELS.needs_name_check)
+    const mig = readFileSync(path.join(REPO_ROOT, 'supabase/outreach_email_name_migration.sql'), 'utf8')
+    assert.ok(/ADD COLUMN IF NOT EXISTS site_name VARCHAR\(120\)/.test(mig))
+  })
+
   await check('sending: creator follow-up (C2) once, 4 business days, same thread, fresh line by open request (niche only)', () => {
     const mb = { id: 'm1', address: 'faizan@getinfoishai.com', sender_first_name: 'Faizan', sender_title: 'founder', signature: 'Faizan Islam, Founder, Infoishai' }
     assert.equal(sd.creatorFreshLine('Developer Tools', true), 'Brands on Infoishai are looking for creators in Developer Tools right now.')

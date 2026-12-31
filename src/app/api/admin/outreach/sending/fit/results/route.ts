@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
-import { FIT_CATEGORIES, FIT_PAGES_PER_DAY, cleanQuote } from '@/lib/outreach/sending'
+import { FIT_CATEGORIES, FIT_PAGES_PER_DAY, cleanQuote, siteNameFrom } from '@/lib/outreach/sending'
 import { loadSendSettings } from '@/lib/outreach/sending-server'
 import { NEEDS_SENDING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { agentOnly, getOutreachCaller, mapDbError, unauthorized } from '@/lib/outreach/server'
@@ -21,6 +21,9 @@ const resultSchema = z.object({
   product_line: z.string().trim().max(300).nullish(),
   line_source: z.enum(['meta_description', 'og_description', 'h1', 'title']).nullish(),
   model: z.string().max(60).nullish(),
+  // The page's og:site_name and <title> as read; the server picks the name (siteNameFrom()).
+  og_site_name: z.string().max(300).nullish(),
+  page_title: z.string().max(300).nullish(),
 })
 const bodySchema = z.object({ results: z.array(resultSchema).min(1).max(20) })
 
@@ -29,6 +32,10 @@ const bodySchema = z.object({ results: z.array(resultSchema).min(1).max(20) })
 // meta description, og:description, h1 or title, as written) adds an
 // ai_saas_fit signal with the page as the source. 40 pages a Karachi day,
 // counted in SQL. A model only picks the category; the line is the page's.
+// A read page also gives the brand's own name (og:site_name, else the part
+// of the title matching the domain) for Apollo brands' emails, saved as
+// brand_fit_checks.site_name ('' = read, no usable name; skipped before
+// outreach_email_name_migration.sql).
 export async function POST(request: NextRequest) {
   const caller = getOutreachCaller(request)
   if (!caller) {return unauthorized()}
@@ -56,6 +63,12 @@ export async function POST(request: NextRequest) {
         continue
       }
       const d = data as { id: string; signal: unknown }
+      if (r.og_site_name !== undefined || r.page_title !== undefined) {
+        const { data: lead } = await supabase.from('outreach_brands').select('domain, website').eq('lead_id', r.lead_id).maybeSingle()
+        const site = siteNameFrom({ og_site_name: r.og_site_name, title: r.page_title }, lead?.domain ?? lead?.website ?? r.final_url ?? r.url) ?? ''
+        const { error: siteErr } = await supabase.from('brand_fit_checks').update({ site_name: site.slice(0, 120) }).eq('id', d.id)
+        if (siteErr && siteErr.code !== '42703' && siteErr.code !== 'PGRST204') {captureError(siteErr, { route: 'POST /api/admin/outreach/sending/fit/results', step: 'site_name' })}
+      }
       out.push({ lead_id: r.lead_id, ok: true, id: d.id, signal: Boolean(d.signal) })
     }
     return NextResponse.json({ results: out })

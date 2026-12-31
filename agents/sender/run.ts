@@ -279,6 +279,7 @@ async function fitCheck(cfg: Config, dry: boolean): Promise<Record<string, unkno
       results.push({
         lead_id: item.lead_id, url: item.url, final_url: final, http_status: page.status, outcome, category: verdict.category,
         product_line: line?.text ?? null, line_source: line?.source ?? null, model: m.model,
+        og_site_name: facts.og_site_name?.slice(0, 300) ?? null, page_title: facts.title?.slice(0, 300) ?? null,
       })
     }
     if (results.length) {await api.request('POST', '/sending/fit/results', { results })}

@@ -38,7 +38,9 @@ interface QueueItem {
   contact: { first_name: string | null; last_name: string | null; title: string | null; email: string | null; role_tag: string | null } | null
   line: { kind: string; source_url: string; evidence: string } | null
   waiting: string | null
+  display_name: string | null
 }
+interface NeedsName { lead_id: string; company: string | null; domain: string | null; website: string | null }
 interface Queue { total: number; ready: number; waiting: Record<string, number>; items: QueueItem[] }
 
 interface CreatorQueueItem { lead_id: string; name: string | null; niche: string | null; country: string | null; list: string | null; first_name: string | null; noted_video_url: string | null; noted_video_title: string | null }
@@ -95,6 +97,7 @@ export default function SendingPage() {
   const [mailboxes, setMailboxes] = useState<MailboxRow[]>([])
   const [queue, setQueue] = useState<Queue | null>(null)
   const [creatorQueue, setCreatorQueue] = useState<CreatorSection | null>(null)
+  const [needsName, setNeedsName] = useState<NeedsName[]>([])
   const [fits, setFits] = useState<FitRow[]>([])
   const [sends, setSends] = useState<SendRow[]>([])
   const [sendFilter, setSendFilter] = useState('')
@@ -110,12 +113,13 @@ export default function SendingPage() {
     setStatus(body.status)
     setMailboxes(body.mailboxes)
     const [q, f, s] = await Promise.all([
-      fetch('/api/admin/outreach/sending/queue?limit=50').then((r) => readJson<{ queue: Queue; creator?: CreatorSection | null }>(r)),
+      fetch('/api/admin/outreach/sending/queue?limit=50').then((r) => readJson<{ queue: Queue; needs_name?: NeedsName[]; creator?: CreatorSection | null }>(r)),
       fetch('/api/admin/outreach/sending/fit').then((r) => readJson<{ checks: FitRow[] }>(r)),
       fetch(`/api/admin/outreach/sending/sends?limit=50${sendFilter ? `&status=${sendFilter}` : ''}`).then((r) => readJson<{ sends: SendRow[] }>(r)),
     ])
     setQueue(q.queue ?? null)
     setCreatorQueue(q.creator ?? null)
+    setNeedsName(q.needs_name ?? [])
     setFits(f.checks ?? [])
     setSends(s.sends ?? [])
   }, [toast, sendFilter])
@@ -288,7 +292,7 @@ export default function SendingPage() {
               <tbody className="divide-y divide-slate-800">
                 {queue.items.map((q) => (
                   <tr key={q.lead_id}>
-                    <td className="py-1.5 pr-3 text-white">{q.company ?? q.lead_id} <span className="text-xs text-slate-500">{q.lead_id}{q.country ? ` · ${q.country}` : ''}</span></td>
+                    <td className="py-1.5 pr-3 text-white">{q.display_name ?? q.company ?? q.lead_id}{q.display_name && q.company && q.display_name !== q.company ? <span className="text-xs text-slate-500"> (stored: {q.company})</span> : null} <span className="text-xs text-slate-500">{q.lead_id}{q.country ? ` · ${q.country}` : ''}</span></td>
                     <td className="pr-3 text-slate-300">{q.score}</td>
                     <td className="pr-3 text-slate-300">{q.contact ? `${[q.contact.first_name, q.contact.last_name].filter(Boolean).join(' ')}${q.contact.title ? `, ${q.contact.title}` : ''}` : 'none'}</td>
                     <td className="pr-3 text-slate-300">{q.line ? <ExternalLink href={q.line.source_url}>{q.line.kind.replace(/_/g, ' ')}</ExternalLink> : 'none'}</td>
@@ -297,6 +301,18 @@ export default function SendingPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </Card>
+      )}
+
+      {needsName.length > 0 && (
+        <Card title={`Needs name check: ${needsName.length}`}>
+          <p className="mb-3 text-xs text-slate-400">
+            Apollo brands get their company name from the domain, so their emails use the name read from the homepage. These have none yet
+            (the next fit check reads it when the page gives one). Set the name as the brand writes it; it goes in the subject and body.
+          </p>
+          <div className="space-y-2">
+            {needsName.map((n) => <NameCheck key={n.lead_id} n={n} busy={busy} call={call} />)}
           </div>
         </Card>
       )}
@@ -451,6 +467,20 @@ function MailboxSending({ m, superAdmin, busy, call }: { m: MailboxRow; superAdm
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+function NameCheck({ n, busy, call }: { n: NeedsName; busy: boolean; call: Call }) {
+  const [name, setName] = useState('')
+  const url = n.website ?? (n.domain ? `https://${n.domain}` : null)
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <span className="min-w-[12rem] text-white">{n.company ?? n.lead_id} <span className="text-xs text-slate-500">{n.lead_id}{n.domain ? ` · ${n.domain}` : ''}</span></span>
+      {url && <ExternalLink href={url}>Open the site</ExternalLink>}
+      <input className={`${inputClass} max-w-xs`} placeholder="Name for emails" value={name} maxLength={80} aria-label={`Name for emails, ${n.lead_id}`}
+        onChange={(e) => setName(e.target.value)} />
+      <button className={ghostButtonClass} disabled={busy || !name.trim()} onClick={() => void call('/api/admin/outreach/sending/name', 'POST', { lead_id: n.lead_id, name }, 'Name saved')}>Save name</button>
     </div>
   )
 }

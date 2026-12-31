@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, RotateCcw, ShieldOff, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -21,6 +21,7 @@ import {
   type VettingCountry, type VettingPeriod, type VettingSource, type VettingSummary,
 } from '@/lib/outreach/vetting'
 import { buttonClass, ExternalLink, ghostButtonClass, inputClass, selectClass } from '@/components/admin/outreach/ui'
+import { EMAIL_NAME_MAX, cleanEmailName, replaceCompanyName } from '@/lib/outreach/sending'
 
 export type ApprovalItem = ApprovalRow & {
   lead_name: string | null
@@ -460,7 +461,7 @@ export function ApprovalCard({ item, onDecide }: {
             <ShortlistVetting ids={(payload.creator_lead_ids as unknown[]).filter((x): x is string => typeof x === 'string')} vetting={item.shortlist_vetting} />
           )}
 
-          {item.type === 'outreach_email' && <EmailDetails payload={payload} pending={pending} onChange={setPayload} />}
+          {item.type === 'outreach_email' && <EmailDetails payload={payload} pending={pending} onChange={setPayload} draft={draft} onDraft={setDraft} />}
 
           {appliesChange && !seo && (
             <div className="rounded-lg border border-slate-800 p-3">
@@ -581,10 +582,54 @@ function BriefShortlist({ rows, totals, approved, review, version }: { rows: Sho
 // An email to send (schema 29): who it goes to, from which mailbox and when,
 // the stored signal its first line comes from (with the source), and the
 // subject, editable before approving.
-function EmailDetails({ payload, pending, onChange }: { payload: Payload; pending: boolean; onChange: (p: Payload) => void }) {
+const NAME_SOURCE_LABELS: Record<string, string> = {
+  homepage: 'read from the brand\'s homepage', company: 'the stored company name without batch tags', person: 'set by a person',
+}
+
+/**
+ * The company name a brand email uses, editable before approving: "Use this
+ * name" swaps it everywhere in the subject and body, and approving saves it
+ * for the brand's later emails (extra.email_name).
+ */
+function EmailNameEditor({ payload, pending, onChange, draft, onDraft }: { payload: Payload; pending: boolean; onChange: (p: Payload) => void; draft: string; onDraft: (d: string) => void }) {
+  const current = String(payload.display_name ?? '')
+  const [value, setValue] = useState(current)
+  useEffect(() => { setValue(current) }, [current])
+  const clean = cleanEmailName(value)
+  const changed = value.trim() !== current
+  const apply = () => {
+    if (!clean || clean === current) {return}
+    onDraft(replaceCompanyName(draft, current, clean))
+    onChange({ ...payload, display_name: clean, email_subject: replaceCompanyName(String(payload.email_subject ?? ''), current, clean) })
+  }
+  const stored = String(payload.company ?? '')
+  return (
+    <div className="text-xs uppercase tracking-wide text-slate-500">
+      <label htmlFor={`email-name-${String(payload.send_id ?? '')}`}>Company name in this email</label>
+      <div className="mt-1 flex gap-2">
+        <input id={`email-name-${String(payload.send_id ?? '')}`} className={cn(inputClass, 'normal-case')} value={value} readOnly={!pending} maxLength={EMAIL_NAME_MAX}
+          onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') {e.preventDefault(); apply()} }} />
+        {pending && (
+          <button type="button" className={ghostButtonClass} disabled={!changed || !clean} onClick={apply}>Use this name</button>
+        )}
+      </div>
+      <p className="mt-1 normal-case tracking-normal text-slate-500">
+        {payload.display_name_source ? `Now: ${NAME_SOURCE_LABELS[String(payload.display_name_source)] ?? String(payload.display_name_source)}.` : ''}
+        {stored && stored !== current ? ` Stored as "${stored}".` : ''}
+        {pending ? ' Using a new name replaces it in the subject and body; approving keeps it for this brand\'s later emails.' : ''}
+        {pending && changed && !clean ? ' Plain text only, no links or dashes.' : ''}
+      </p>
+    </div>
+  )
+}
+
+function EmailDetails({ payload, pending, onChange, draft, onDraft }: { payload: Payload; pending: boolean; onChange: (p: Payload) => void; draft: string; onDraft: (d: string) => void }) {
   const line = (payload.line ?? null) as { kind?: string; text?: string; source_url?: string; evidence?: string; seen_on?: string } | null
   return (
     <div className="space-y-2 rounded-lg border border-slate-800 p-3 text-sm">
+      {payload.stream === 'brand' && typeof payload.display_name === 'string' && (
+        <EmailNameEditor payload={payload} pending={pending} onChange={onChange} draft={draft} onDraft={onDraft} />
+      )}
       <dl className="grid gap-x-4 gap-y-1 md:grid-cols-2">
         <div className="flex gap-2"><dt className="text-slate-500">To:</dt><dd className="text-slate-200">{String(payload.to_name ?? '')} {payload.to ? `<${String(payload.to)}>` : ''}{payload.title ? `, ${String(payload.title)}` : ''}</dd></div>
         <div className="flex gap-2"><dt className="text-slate-500">From:</dt><dd className="text-slate-200">{String(payload.mailbox_address ?? '')}</dd></div>

@@ -90,6 +90,8 @@ export function pruneJournal(entries: JournalEntry[], now: Date): JournalEntry[]
 
 export interface PageFacts {
   title: string | null
+  /** og:site_name as written: the server picks the brand's name from it or the title (siteNameFrom()). */
+  og_site_name: string | null
   meta_description: string | null
   og_description: string | null
   h1: string | null
@@ -112,6 +114,7 @@ export function pageFacts(html: string): PageFacts {
   const body = html.replace(/<script\b[\s\S]*?<\/script>/gi, ' ').replace(/<style\b[\s\S]*?<\/style>/gi, ' ').replace(/<noscript\b[\s\S]*?<\/noscript>/gi, ' ')
   return {
     title: clean(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]),
+    og_site_name: metaContent(html, 'property', 'og:site_name'),
     meta_description: metaContent(html, 'name', 'description'),
     og_description: metaContent(html, 'property', 'og:description'),
     h1: clean(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(body)?.[1]),
