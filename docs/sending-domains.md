@@ -34,7 +34,12 @@ Do this for every sending domain (the 2 new ones and getinfoishai.com). In Hosti
 - [ ] **SPF**: one TXT record on `@`:
   `v=spf1 include:_spf.mail.hostinger.com ~all`
   Exactly one SPF record per domain. If one exists already, add the include to it; never add a second.
-- [ ] **DKIM**: three CNAME records Hostinger shows under Emails → the domain → DNS settings (`hostingermail1._domainkey`, `hostingermail2._domainkey`, `hostingermail3._domainkey`). Copy them exactly. Hostinger often adds them itself; check.
+- [ ] **DKIM**: three CNAME records Hostinger shows under Emails → the domain → DNS settings. Copy them exactly; Hostinger often adds them itself, so check first.
+  - `hostingermail-a._domainkey` → `hostingermail-a.dkim.mail.hostinger.com`
+  - `hostingermail-b._domainkey` → `hostingermail-b.dkim.mail.hostinger.com`
+  - `hostingermail-c._domainkey` → `hostingermail-c.dkim.mail.hostinger.com`
+
+  The app's DNS check passes when `hostingermail-a` (or `-b`, `-c`) points to its own target. Older domains with `hostingermail1._domainkey`, `hostingermail2._domainkey`, `hostingermail3._domainkey` still pass.
 - [ ] **DMARC**: one TXT record on `_dmarc`:
   `v=DMARC1; p=none; rua=mailto:faizan@getinfoishai.com; fo=1`
   Start with `p=none` (report only). After 4 clean weeks change it to `p=quarantine`.

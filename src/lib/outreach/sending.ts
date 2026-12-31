@@ -166,14 +166,41 @@ export interface DnsRecords {
   mx: string[]
   spf: string[] // TXT records starting v=spf1
   dmarc: string[] // TXT at _dmarc
-  dkim: string[] // what the Hostinger DKIM names answer (CNAME or TXT)
+  dkim: DkimAnswer[] // what each Hostinger DKIM name answers
 }
+
+/** One DKIM name's answers: its CNAME targets and TXT records. */
+export interface DkimAnswer { selector: string; cname: string[]; txt: string[] }
 
 export interface DnsCheck { domain: string; ok: boolean; mx: boolean; spf: boolean; dkim: boolean; dmarc: boolean; problems: string[] }
 
 // Hostinger mail: MX at mx1/mx2.hostinger.com, SPF include _spf.mail.hostinger.com,
-// DKIM CNAMEs hostingermail1/2/3._domainkey. docs/sending-domains.md has the setup.
-export const HOSTINGER_DKIM_SELECTORS = ['hostingermail1', 'hostingermail2', 'hostingermail3']
+// DKIM CNAMEs hostingermail-a/-b/-c._domainkey -> hostingermail-{a,b,c}.dkim.mail.hostinger.com
+// (Hostinger's current names; the older hostingermail1/2/3 still pass).
+// docs/sending-domains.md has the setup.
+export const HOSTINGER_DKIM_CURRENT = ['hostingermail-a', 'hostingermail-b', 'hostingermail-c']
+export const HOSTINGER_DKIM_OLD = ['hostingermail1', 'hostingermail2', 'hostingermail3']
+export const HOSTINGER_DKIM_SELECTORS = [...HOSTINGER_DKIM_CURRENT, ...HOSTINGER_DKIM_OLD]
+
+const bareHost = (h: string) => h.trim().toLowerCase().replace(/\.$/, '')
+
+/**
+ * DKIM passes when one current name is a CNAME to its own Hostinger target
+ * (hostingermail-a._domainkey -> hostingermail-a.dkim.mail.hostinger.com),
+ * or one old name (hostingermail1/2/3) answers a CNAME or a DKIM key.
+ */
+export function dkimPasses(answers: DkimAnswer[]): boolean {
+  return answers.some((a) => {
+    const sel = a.selector.trim().toLowerCase()
+    if ((HOSTINGER_DKIM_CURRENT as string[]).includes(sel)) {
+      return a.cname.some((c) => bareHost(c) === `${sel}.dkim.mail.hostinger.com`)
+    }
+    if ((HOSTINGER_DKIM_OLD as string[]).includes(sel)) {
+      return a.cname.some((c) => bareHost(c).length > 0) || a.txt.some((t) => /\bp=[A-Za-z0-9+/]/.test(t))
+    }
+    return false
+  })
+}
 export const HOSTINGER_SPF_INCLUDE = 'include:_spf.mail.hostinger.com'
 
 export function evaluateDns(domain: string, r: DnsRecords): DnsCheck {
@@ -185,8 +212,8 @@ export function evaluateDns(domain: string, r: DnsRecords): DnsCheck {
   if (spfRecords.length === 0) {problems.push(`No SPF record (TXT "v=spf1 ${HOSTINGER_SPF_INCLUDE} ~all").`)}
   else if (spfRecords.length > 1) {problems.push('More than one SPF record: keep one.')}
   else if (!spf) {problems.push(`The SPF record does not include Hostinger (${HOSTINGER_SPF_INCLUDE}).`)}
-  const dkim = r.dkim.length > 0
-  if (!dkim) {problems.push('No DKIM record (Hostinger hostingermail1._domainkey CNAME).')}
+  const dkim = dkimPasses(r.dkim)
+  if (!dkim) {problems.push('No DKIM record (Hostinger CNAME hostingermail-a._domainkey -> hostingermail-a.dkim.mail.hostinger.com, and -b, -c).')}
   const dmarc = r.dmarc.some((t) => /^v=DMARC1\b/i.test(t.trim()))
   if (!dmarc) {problems.push('No DMARC record (TXT at _dmarc, "v=DMARC1; p=none; ...").')}
   return { domain, ok: problems.length === 0, mx, spf, dkim, dmarc, problems }

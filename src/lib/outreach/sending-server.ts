@@ -5,7 +5,7 @@ import {
   CLAIM_LIMIT_MAX, FIT_PAGES_PER_DAY, GATE_MANUAL_ITEMS, HOSTINGER_DKIM_SELECTORS, SEND_MODE_KEYS, SEND_SETTING, SEND_STREAMS,
   bulkApproveUnlocked, creatorFirstLine, creatorFreshLine, creatorTypes, emailProblems, evaluateDns, firstLine, isSendingMailbox, parseGate, pickMailbox,
   renderBrandFirst, renderBrandFollowUp, renderCreatorFirst, renderCreatorFollowUp, sendCapacity, sendGate, sendWindow,
-  type DnsCheck, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
+  type DkimAnswer, type DnsCheck, type GateItem, type GateSetting, type LineSignal, type SendMailboxRow, type SendMode, type SendStream,
 } from '@/lib/outreach/sending'
 
 type Supabase = ReturnType<typeof createServerSupabase>
@@ -100,14 +100,13 @@ export async function checkSendingDomain(domain: string): Promise<DnsCheck> {
     lookup(() => dns.resolveTxt(d)),
     lookup(() => dns.resolveTxt(`_dmarc.${d}`)),
   ])
-  const dkim: string[] = []
-  for (const sel of HOSTINGER_DKIM_SELECTORS) {
+  // Every Hostinger name, current (hostingermail-a/b/c) and old (1/2/3); evaluateDns() judges each.
+  const dkim: DkimAnswer[] = await Promise.all(HOSTINGER_DKIM_SELECTORS.map(async (sel) => {
     const name = `${sel}._domainkey.${d}`
     const cname = await lookup(() => dns.resolveCname(name))
-    if (cname.length) {dkim.push(...cname); break}
-    const t = await lookup(() => dns.resolveTxt(name))
-    if (t.length) {dkim.push(...t.map((x) => x.join(''))); break}
-  }
+    const txt = cname.length ? [] : (await lookup(() => dns.resolveTxt(name))).map((x) => x.join(''))
+    return { selector: sel, cname, txt }
+  }))
   return evaluateDns(d, {
     mx: mx.map((r) => r.exchange),
     spf: txt.map((x) => x.join('')),

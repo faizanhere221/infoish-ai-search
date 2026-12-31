@@ -5326,11 +5326,28 @@ async function sendingChecks() {
     assert.match(sd.mailboxSendProblem('hello@getinfoishai.com'), /shared address/)
     assert.match(sd.mailboxSendProblem('alerts@getinfoishai.com'), /shared address/)
     assert.equal(sd.mailboxSendProblem('faizan@getinfoishai.com'), null)
-    const good = sd.evaluateDns('x.com', { mx: ['mx1.hostinger.com'], spf: ['v=spf1 include:_spf.mail.hostinger.com ~all'], dmarc: ['v=DMARC1; p=none'], dkim: ['hostingermail-a.dkim.mail.hostinger.com'] })
+    const good = sd.evaluateDns('x.com', { mx: ['mx1.hostinger.com'], spf: ['v=spf1 include:_spf.mail.hostinger.com ~all'], dmarc: ['v=DMARC1; p=none'], dkim: [{ selector: 'hostingermail-a', cname: ['hostingermail-a.dkim.mail.hostinger.com'], txt: [] }] })
     assert.ok(good.ok, JSON.stringify(good.problems))
+    // Hostinger's current names: each CNAME must point to its own target (trailing dot and case ignored).
+    const ans = (selector, cname = [], txt = []) => ({ selector, cname, txt })
+    assert.ok(sd.dkimPasses([ans('hostingermail-a', ['hostingermail-a.dkim.mail.hostinger.com'])]))
+    assert.ok(sd.dkimPasses([ans('hostingermail-a'), ans('hostingermail-b', ['HostingerMail-B.dkim.mail.hostinger.com.'])]))
+    assert.ok(!sd.dkimPasses([ans('hostingermail-a', ['hostingermail-b.dkim.mail.hostinger.com'])]), 'a must point to a')
+    assert.ok(!sd.dkimPasses([ans('hostingermail-a', ['evil.example.com'])]))
+    assert.ok(!sd.dkimPasses([ans('hostingermail-a', [], ['v=DKIM1; p=MIIB'])]), 'current names need the CNAME')
+    // The older names still pass with a CNAME or a key.
+    assert.ok(sd.dkimPasses([ans('hostingermail1', ['hostingermail1.dkim.mail.hostinger.com'])]))
+    assert.ok(sd.dkimPasses([ans('hostingermail2', [], ['v=DKIM1; k=rsa; p=MIIBIjAN'])]))
+    assert.ok(!sd.dkimPasses([ans('hostingermail3', [], ['v=spf1 ~all'])]))
+    assert.ok(!sd.dkimPasses([ans('default', ['x.dkim.mail.hostinger.com'])]), 'other selectors never count')
+    assert.ok(!sd.dkimPasses([]))
+    assert.deepEqual(sd.HOSTINGER_DKIM_SELECTORS, ['hostingermail-a', 'hostingermail-b', 'hostingermail-c', 'hostingermail1', 'hostingermail2', 'hostingermail3'])
+    const getinfoishai = sd.evaluateDns('getinfoishai.com', { mx: ['mx1.hostinger.com'], spf: ['v=spf1 include:_spf.mail.hostinger.com ~all'], dmarc: ['v=DMARC1; p=none'],
+      dkim: ['a', 'b', 'c'].map((x) => ans(`hostingermail-${x}`, [`hostingermail-${x}.dkim.mail.hostinger.com`])).concat(['1', '2', '3'].map((x) => ans(`hostingermail${x}`))) })
+    assert.ok(getinfoishai.ok && getinfoishai.dkim, 'the a/b/c records with no old names pass')
     const bad = sd.evaluateDns('x.com', { mx: [], spf: ['v=spf1 ~all', 'v=spf1 include:x ~all'], dmarc: [], dkim: [] })
     assert.equal(bad.problems.length, 4)
-    assert.ok(!sd.evaluateDns('x.com', { mx: ['a'], spf: ['v=spf1 include:_spf.google.com ~all'], dmarc: ['v=DMARC1'], dkim: ['a'] }).spf)
+    assert.ok(!sd.evaluateDns('x.com', { mx: ['a'], spf: ['v=spf1 include:_spf.google.com ~all'], dmarc: ['v=DMARC1'], dkim: [ans('hostingermail-a', ['hostingermail-a.dkim.mail.hostinger.com'])] }).spf)
   })
 
   await check('sending: first lines come only from a stored signal, fixed words, no competitor line', () => {

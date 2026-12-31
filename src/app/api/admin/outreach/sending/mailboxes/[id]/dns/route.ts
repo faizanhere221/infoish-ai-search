@@ -10,7 +10,7 @@ export const fetchCache = 'force-no-store'
 
 // POST /api/admin/outreach/sending/mailboxes/[id]/dns (admins)
 // Reads the mailbox domain's MX, SPF (Hostinger include), DKIM
-// (hostingermail1/2/3) and DMARC records and stores the result. A mailbox
+// (hostingermail-a/b/c, or the older hostingermail1/2/3) and DMARC records and stores the result. A mailbox
 // is turned on for sending only with every check passed.
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   const caller = getOutreachCaller(request)
