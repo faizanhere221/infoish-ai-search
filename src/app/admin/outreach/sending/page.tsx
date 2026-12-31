@@ -436,7 +436,10 @@ function MailboxSending({ m, superAdmin, busy, call }: { m: MailboxRow; superAdm
         <div className="mt-3 grid gap-2 sm:grid-cols-6">
           <input className={inputClass} placeholder="First name (Faizan)" value={form.sender_first_name} maxLength={60} onChange={(e) => setForm({ ...form, sender_first_name: e.target.value })} />
           <input className={inputClass} placeholder="Title (Founder)" value={form.sender_title} maxLength={60} onChange={(e) => setForm({ ...form, sender_title: e.target.value })} />
-          <input className={`${inputClass} sm:col-span-2`} placeholder="Signature (Faizan Islam, Founder, Infoishai)" value={form.signature} maxLength={200} onChange={(e) => setForm({ ...form, signature: e.target.value })} />
+          <label className="text-xs text-slate-400 sm:col-span-2">Signature (up to 3 lines, plain text)
+            <textarea className={`${inputClass} resize-none`} rows={3} placeholder={'Faizan Islam\nFounder, Infoishai'} value={form.signature} maxLength={200}
+              onChange={(e) => setForm({ ...form, signature: e.target.value.split(/\r?\n/).slice(0, 3).join('\n') })} />
+          </label>
           <label className="text-xs text-slate-400">Brands a day
             <input className={inputClass} type="number" min={0} max={SEND_CAP_MAX.brand} value={form.send_cap_brands} onChange={(e) => setForm({ ...form, send_cap_brands: Number(e.target.value) })} />
           </label>

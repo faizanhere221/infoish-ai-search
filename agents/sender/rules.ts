@@ -41,7 +41,8 @@ export function smtpPasswordVar(address: string): string {
 
 /** The From display name: the signature's first part ("Faizan Islam, Founder, Infoishai" -> "Faizan Islam"). */
 export function displayName(signature: string | null | undefined, address: string): string {
-  const first = String(signature ?? '').split(',')[0].replace(/["<>\r\n]/g, '').trim()
+  // The signature's first line, up to a comma ("Faizan Islam" from "Faizan Islam\nFounder, Infoishai").
+  const first = String(signature ?? '').trim().split(/[\r\n,]/)[0].replace(/["<>]/g, '').trim()
   return first || address.split('@')[0]
 }
 

@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
-import { SEND_CAP_MAX, mailboxEnableProblems } from '@/lib/outreach/sending'
+import { SEND_CAP_MAX, cleanSignature, mailboxEnableProblems } from '@/lib/outreach/sending'
 import { MAILBOX_SEND_COLUMNS, type SendMailbox } from '@/lib/outreach/sending-server'
 import { NEEDS_SENDING_MIGRATION, outreachFeatures } from '@/lib/outreach/schema'
 import { getOutreachCaller, superAdminOnly, unauthorized } from '@/lib/outreach/server'
@@ -18,7 +18,8 @@ const bodySchema = z.object({
   send_cap_creators: z.number().int().min(0).max(SEND_CAP_MAX.creator).optional(),
   sender_first_name: text(60).optional(),
   sender_title: text(60).optional(),
-  signature: text(200).optional(),
+  // 1 to 3 plain-text lines (cleanSignature()); line breaks kept.
+  signature: z.string().max(300).nullable().optional(),
   pause: z.boolean().optional(),
 })
 
@@ -45,8 +46,13 @@ export async function PATCH(request: NextRequest, { params }: { params: { id: st
     const mb = cur as unknown as SendMailbox
     const now = new Date()
     const updates: Record<string, unknown> = {}
-    for (const k of ['send_cap_brands', 'send_cap_creators', 'sender_first_name', 'sender_title', 'signature'] as const) {
+    for (const k of ['send_cap_brands', 'send_cap_creators', 'sender_first_name', 'sender_title'] as const) {
       if (b[k] !== undefined) {updates[k] = typeof b[k] === 'string' ? (b[k] as string) || null : b[k]}
+    }
+    if (b.signature !== undefined) {
+      const sig = cleanSignature(b.signature)
+      if (sig.error) {return NextResponse.json({ error: sig.error, fields: { signature: [sig.error] } }, { status: 400 })}
+      updates.signature = sig.value
     }
     if (b.send_enabled !== undefined) {updates.send_enabled = b.send_enabled}
     if (b.pause === true && !mb.send_paused_at) {

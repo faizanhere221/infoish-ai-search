@@ -243,8 +243,33 @@ export function mailboxIdentityMissing(m: SendingMailbox): string[] {
   return out
 }
 
+export const SIGNATURE_MAX_LINES = 3
+export const SIGNATURE_LINE_MAX = 80
+
+/** The signature's lines as typed: line breaks kept, each line trimmed, empty lines dropped. */
+export function signatureLines(signature: string | null | undefined): string[] {
+  return String(signature ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
+}
+
+/**
+ * A signature as saved from the Sending page: plain text, 1 to 3 lines of at
+ * most 80 characters ("Faizan Islam" / "Founder, Infoishai"). Answers the
+ * cleaned text (lines joined by \n) or the problem.
+ */
+export function cleanSignature(v: string | null | undefined): { value: string | null; error: string | null } {
+  const lines = signatureLines(v)
+  if (lines.length === 0) {return { value: null, error: null }}
+  if (lines.length > SIGNATURE_MAX_LINES) {return { value: null, error: `At most ${SIGNATURE_MAX_LINES} lines.` }}
+  if (lines.some((l) => l.length > SIGNATURE_LINE_MAX)) {return { value: null, error: `At most ${SIGNATURE_LINE_MAX} characters a line.` }}
+  if (lines.some((l) => /[<>]|https?:\/\//i.test(l))) {return { value: null, error: 'Plain text only: no links or HTML.' }}
+  const value = lines.join('\n')
+  if (value.length > 200) {return { value: null, error: 'At most 200 characters in all.' }}
+  return { value, error: null }
+}
+
+/** Best, then the signature on its own lines, then the company line. */
 export function signatureBlock(m: SendingMailbox): string {
-  return `Best,\n${(m.signature ?? '').trim()}\n${COMPANY_LINE}`
+  return ['Best,', ...signatureLines(m.signature), COMPANY_LINE].join('\n')
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']

@@ -5393,6 +5393,24 @@ async function sendingChecks() {
     assert.equal(sd.CREATOR_FEE_LINE, "Free to join. On paid managed deals we bring you, Infoishai's fee is 10% of the creator fee.")
   })
 
+  await check('sending: the signature keeps its line breaks (1 to 3 plain-text lines) under Best, above the company line', () => {
+    const mb = { id: 'm1', address: 'faizan@getinfoishai.com', sender_first_name: 'Faizan', sender_title: 'Founder', signature: 'Faizan Islam\r\nFounder, Infoishai' }
+    assert.equal(sd.signatureBlock(mb), `Best,\nFaizan Islam\nFounder, Infoishai\n${sd.COMPANY_LINE}`)
+    assert.equal(sd.signatureBlock({ ...mb, signature: '  Farhan Islam \n\n Co-Founder, Infoishai  \n' }), `Best,\nFarhan Islam\nCo-Founder, Infoishai\n${sd.COMPANY_LINE}`, 'trimmed, empty lines dropped')
+    assert.equal(sd.signatureBlock({ ...mb, signature: 'Faizan Islam, Founder, Infoishai' }), `Best,\nFaizan Islam, Founder, Infoishai\n${sd.COMPANY_LINE}`, 'a one-line signature still works')
+    assert.deepEqual(sd.cleanSignature('Faizan Islam\r\nFounder, Infoishai'), { value: 'Faizan Islam\nFounder, Infoishai', error: null })
+    assert.deepEqual(sd.cleanSignature('  '), { value: null, error: null })
+    assert.match(sd.cleanSignature('a\nb\nc\nd').error, /3 lines/)
+    assert.match(sd.cleanSignature('x'.repeat(81)).error, /80 characters/)
+    assert.match(sd.cleanSignature('Faizan\n<b>Founder</b>').error, /Plain text/)
+    assert.match(sd.cleanSignature('Faizan\nhttps://infoishai.com').error, /Plain text/)
+    const e = sd.renderBrandFirst({ company: 'Acme', firstName: 'Sara', roleTag: 'decision_maker', line: 'I saw Acme in the Y Combinator directory.', creatorTypes: 'y', mailbox: mb })
+    assert.ok(e.body.endsWith(`${sd.STOP_LINE}\n\nBest,\nFaizan Islam\nFounder, Infoishai\n${sd.COMPANY_LINE}`))
+    assert.deepEqual(sd.emailProblems(e.subject, e.body), [])
+    const route = readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/outreach/sending/mailboxes/[id]/route.ts'), 'utf8')
+    assert.ok(route.includes('cleanSignature(b.signature)'), 'the route saves the cleaned signature')
+  })
+
   await check('sending: creator first email (C1) from the video noted at the check, word for word', () => {
     const mb = { id: 'm1', address: 'farhan@getinfoishai.com', sender_first_name: 'Farhan', sender_title: 'Co-founder', signature: 'Farhan, Co-founder, Infoishai' }
     assert.equal(sd.creatorFirstLine('Cursor vs Copilot \u2014 a week of tests', 'https://www.youtube.com/watch?v=abc'), 'I watched your video "Cursor vs Copilot, a week of tests".')

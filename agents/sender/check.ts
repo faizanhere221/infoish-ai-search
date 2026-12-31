@@ -35,6 +35,8 @@ check('journal: a crash after the SMTP answer reports it; a crash before reports
 check('headers: From name from the signature, our Message-ID on the mailbox domain, STOP unsubscribe, password var', () => {
   assert.equal(displayName('Faizan Islam, Founder, Infoishai', 'faizan@trysend.co'), 'Faizan Islam')
   assert.equal(displayName(null, 'farhan@trysend.co'), 'farhan')
+  assert.equal(displayName('Faizan Islam\nFounder, Infoishai', 'faizan@trysend.co'), 'Faizan Islam', 'first line of a multi-line signature')
+  assert.equal(displayName('Farhan Islam\r\nCo-Founder, Infoishai', 'farhan@trysend.co'), 'Farhan Islam')
   assert.match(makeMessageId('abc-123', 'faizan@trysend.co', 'ff00'), /^<abc-123\.ff00@trysend\.co>$/)
   assert.equal(listUnsubscribe('faizan@trysend.co'), '<mailto:faizan@trysend.co?subject=STOP>')
   assert.equal(smtpPasswordVar('faizan@getinfoishai.com'), 'SMTP_PASSWORD_FAIZAN_GETINFOISHAI_COM')
