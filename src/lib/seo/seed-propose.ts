@@ -9,6 +9,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { diffText, parseSeed } from '@/lib/seo/seed'
 import { clusterDiffText, seedClusterDiff, SEED_FORMAT, sourceTrust, validateSeed, type SeedSource as SeedSourceRow, type SeedValidation } from '@/lib/seo/seed-validate'
 import { coveringUrls } from '@/lib/seo/inventory'
+import { repairLogLines, tidySourcesTable, type RepairLogEntry } from '@/lib/seo/seed-repair'
 import { loadInventory } from '@/lib/seo/inventory-server'
 import { supersedePendingSeeds } from '@/lib/queue/server'
 import { loadActiveSeed, SEO_SCHEMA, seoSchemaVersion } from '@/lib/seo/server'
@@ -27,6 +28,8 @@ export interface ProposeSeedInput {
   note: string | null
   createdBy: string
   source: SeedSource
+  /** The repairs made before proposing (from POST /seed/validate), checked by checkRepairLog(). */
+  repairLog?: RepairLogEntry[]
 }
 
 export type ProposeSeedResult =
@@ -131,7 +134,13 @@ export async function checkSeed(supabase: SupabaseClient, rawContent: string, op
 }
 
 export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedInput): Promise<ProposeSeedResult> {
-  const content = input.content.replace(/\r\n/g, '\n').trim() + '\n'
+  // A blank line inside the Sources table is fixed here too, and logged.
+  const tidy = tidySourcesTable(input.content.replace(/\r\n/g, '\n'))
+  const content = tidy.content.trim() + '\n'
+  const repairLog: RepairLogEntry[] = [...(input.repairLog ?? [])]
+  if (tidy.removed) {
+    repairLog.push({ action: 'table_tidied', id: null, old_url: null, new_url: null, cluster: null, reason: `${tidy.removed} blank line${tidy.removed === 1 ? '' : 's'} removed from the Sources table` })
+  }
   const checked = await checkSeed(supabase, content)
   if (!checked.ok) {
     return { ok: false, status: 400, error: checked.error ?? 'The seed did not pass the checks', errors: checked.errors, warnings: checked.warnings }
@@ -178,6 +187,7 @@ export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedIn
   const clusters = seedClusterDiff(active?.content ?? '', content)
   const counts = `${check.competitors.length} competitors, ${check.keywords.length} keywords${validation ? `, ${validation.sources.length} sources, all checks passed` : ''}${warnings.length ? `. Warnings: ${warnings.join(' ')}` : ''}`
   const by = input.source === 'agent' ? 'Proposed by the research key. ' : ''
+  const repairs = repairLog.length ? ` Repairs before proposing (${repairLog.length}): ${repairLogLines(repairLog).join('; ')}.` : ''
   const { data: approval, error: approvalError } = await supabase.from('approvals').insert({
     type: 'rule_change',
     agent: 'seo',
@@ -185,8 +195,8 @@ export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedIn
     subject: `SEO seed version ${seed.version}${active ? ` (replaces version ${active.version})` : ''}`,
     draft: `Clusters:\n${clusterDiffText(clusters)}\n\nLines:\n${diff}`.slice(0, 20_000),
     original_draft: `Clusters:\n${clusterDiffText(clusters)}\n\nLines:\n${diff}`.slice(0, 20_000),
-    note: `${by}${input.note ? `${input.note}. ` : ''}${counts}`,
-    payload: { seed_id: seed.id, version: seed.version, source: input.source, cluster_diff: clusters.slice(0, 200), ...(validation ? { format: SEED_FORMAT, review_by: validation.review_by } : {}) },
+    note: `${by}${input.note ? `${input.note}. ` : ''}${counts}${repairs}`.slice(0, 8000),
+    payload: { seed_id: seed.id, version: seed.version, source: input.source, cluster_diff: clusters.slice(0, 200), repair_log: repairLog, ...(validation ? { format: SEED_FORMAT, review_by: validation.review_by } : {}) },
     dedupe_key: `seo_seed:${seed.id}`,
   }).select('id').single()
   if (approvalError) {throw approvalError}

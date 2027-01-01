@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
+import { checkRepairLog } from '@/lib/seo/seed-repair'
 import { proposeSeed } from '@/lib/seo/seed-propose'
 import { getSeoCaller, loadActiveSeed, NEEDS_SEO_MIGRATION, seoForbidden, seoSchemaVersion, seoUnauthorized } from '@/lib/seo/server'
 
@@ -14,6 +15,8 @@ const MAX_SEED_CHARS = 200_000
 const pasteSchema = z.object({
   content: z.string().trim().min(200, 'Paste the whole seed file').max(MAX_SEED_CHARS),
   note: z.string().trim().max(500).nullable().optional(),
+  // The repair_log from the check (SEO, Research "Check only", or POST /seed/validate).
+  repair_log: z.unknown().optional(),
 })
 
 // GET /api/admin/seo/seeds (admins): every seed version, newest first,
@@ -64,8 +67,10 @@ export async function POST(request: NextRequest) {
     const supabase = createServerSupabase()
     if ((await seoSchemaVersion(supabase)) < 1) {return NextResponse.json(NEEDS_SEO_MIGRATION, { status: 409 })}
 
+    const log = checkRepairLog(parsed.data.repair_log)
+    if (!log.ok) {return NextResponse.json({ error: log.error, fields: { repair_log: [log.error] } }, { status: 400 })}
     const result = await proposeSeed(supabase, {
-      content: parsed.data.content, note: parsed.data.note ?? null, createdBy: caller.userId, source: 'paste',
+      content: parsed.data.content, note: parsed.data.note ?? null, createdBy: caller.userId, source: 'paste', repairLog: log.log,
     })
     if (!result.ok) {return NextResponse.json({ error: result.error, errors: result.errors, warnings: result.warnings }, { status: result.status })}
     const { seed, approvalId } = result

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { createServerSupabase } from '@/lib/db'
 import { captureError } from '@/lib/error-tracking'
 import { logAdminAction } from '@/lib/admin-action'
+import { checkRepairLog } from '@/lib/seo/seed-repair'
 import { rateLimit } from '@/lib/rate-limit'
 import {
   AGENT_SEED_PROPOSALS_PER_DAY, agentSeedsLastDay, byteLength, MAX_AGENT_SEED_BYTES, proposeSeed,
@@ -20,6 +21,8 @@ const proposeSchema = z.object({
   content: z.string().trim().min(200, 'Send the whole seed file')
     .refine((s) => byteLength(s) <= MAX_AGENT_SEED_BYTES, 'The seed is over 100 KB'),
   changes_summary: z.string().trim().min(10, 'Say what changed').max(500),
+  // The repair_log POST /seed/validate returned (shown on the Approvals card).
+  repair_log: z.unknown().optional(),
 }).strict()
 
 // POST /api/admin/seo/seed/propose (the research key only, scope seo:seed:propose)
@@ -59,8 +62,10 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const log = checkRepairLog(parsed.data.repair_log)
+    if (!log.ok) {return NextResponse.json({ error: log.error, fields: { repair_log: [log.error] } }, { status: 400 })}
     const result = await proposeSeed(supabase, {
-      content: parsed.data.content, note: parsed.data.changes_summary, createdBy: caller.userId, source: 'agent',
+      content: parsed.data.content, note: parsed.data.changes_summary, createdBy: caller.userId, source: 'agent', repairLog: log.log,
     })
     if (!result.ok) {return NextResponse.json({ error: result.error, errors: result.errors, warnings: result.warnings }, { status: result.status })}
 

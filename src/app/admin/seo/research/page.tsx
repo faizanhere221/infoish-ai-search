@@ -49,6 +49,8 @@ export default function SeoResearchPage() {
   const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; errors?: string[]; warnings?: string[] } | null>(null)
   const [reactivate, setReactivate] = useState<SeedListItem | null>(null)
   const [showActive, setShowActive] = useState(false)
+  // Repairs from the last check of this text, or pasted with the seed (JSON from POST /seed/validate).
+  const [repairLog, setRepairLog] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -64,13 +66,25 @@ export default function SeoResearchPage() {
 
   useEffect(() => { void load() }, [load])
 
+  let parsedLog: RepairLogEntry[] | null = null
+  let logProblem: string | null = null
+  if (repairLog.trim()) {
+    try {
+      const v = JSON.parse(repairLog) as unknown
+      const list = Array.isArray(v) ? v : (v && typeof v === 'object' && Array.isArray((v as { repair_log?: unknown }).repair_log) ? (v as { repair_log: unknown[] }).repair_log : null)
+      if (list) {parsedLog = list as RepairLogEntry[]} else {logProblem = 'The repair log is a JSON list (repair_log from the check)'}
+    } catch {
+      logProblem = 'The repair log is not valid JSON'
+    }
+  }
+
   const submit = async () => {
     setBusy(true)
     setMessage(null)
     const res = await fetch('/api/admin/seo/seeds', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, note: note.trim() || null }),
+      body: JSON.stringify({ content, note: note.trim() || null, ...(parsedLog ? { repair_log: parsedLog } : {}) }),
     })
     const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string; errors?: string[]; warnings?: string[]; fields?: Record<string, string[]> }
     setBusy(false)
@@ -81,6 +95,7 @@ export default function SeoResearchPage() {
     setMessage({ kind: 'ok', text: body.message ?? 'Saved', warnings: body.warnings })
     setContent('')
     setNote('')
+    setRepairLog('')
     void load()
   }
 
@@ -103,7 +118,11 @@ export default function SeoResearchPage() {
     }
     const bad = (body.sources ?? []).filter((x) => x.problem !== 'ok').map((x) => `${x.id} ${x.problem.replace('_', ' ')}${x.status ? ` (HTTP ${x.status})` : ''}: ${x.url}`)
     const fixed = repairLogLines(body.repair_log ?? [])
-    if (body.content && fixed.length) {setContent(body.content)}
+    if (body.content && fixed.length) {
+      setContent(body.content)
+      // Keep what the check fixed with what was pasted, so the card lists every repair.
+      setRepairLog(JSON.stringify([...(parsedLog ?? []), ...(body.repair_log ?? [])], null, 1))
+    }
     setMessage({
       kind: body.ok ? 'ok' : 'error',
       text: `${body.ok ? 'All checks passed. Nothing was saved.' : 'The seed would be refused. Nothing was saved.'}${fixed.length ? ` Fixed in the text box: ${fixed.join('; ')}.` : ''}`,
@@ -166,6 +185,12 @@ export default function SeoResearchPage() {
         <Card title="Paste an updated seed">
           <div className="space-y-3">
             <textarea value={content} onChange={(e) => setContent(e.target.value)} rows={16} placeholder="# SEO agent seed (Agent 2) ..." className={`${inputClass} font-mono text-xs`} />
+            <details open={repairLog.trim() !== ''}>
+              <summary className="cursor-pointer text-xs text-slate-400">Repairs made before pasting (optional: the repair_log JSON from the check)</summary>
+              <textarea value={repairLog} onChange={(e) => setRepairLog(e.target.value)} rows={4} placeholder='[{"action": "replaced", "id": "S3", "old_url": "https://...", "new_url": "https://...", "reason": "gone (HTTP 404)"}]' className={`${inputClass} mt-1 font-mono text-xs`} />
+              {logProblem && <p className="text-xs text-red-300">{logProblem}</p>}
+              <p className="text-xs text-slate-500">They are listed on the Approvals card, so you see what changed before you approve.</p>
+            </details>
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional): what changed in this research" className={inputClass} maxLength={500} />
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-slate-500">Seed format 2 (docs/seo-seed-format.md): every cluster with its intent, page type and sources. The checks run before it goes to Approvals with a diff; nothing changes until you approve it there.</p>
@@ -173,7 +198,7 @@ export default function SeoResearchPage() {
               <button onClick={() => void validate()} disabled={busy || content.trim().length < 200} className={ghostButtonClass}>
                 <ShieldCheck className="h-4 w-4" /> Check only
               </button>
-              <button onClick={() => void submit()} disabled={busy || content.trim().length < 200} className={buttonClass}>
+              <button onClick={() => void submit()} disabled={busy || content.trim().length < 200 || logProblem !== null} className={buttonClass}>
                 <ClipboardPaste className="h-4 w-4" /> Send to Approvals
               </button>
               </div>

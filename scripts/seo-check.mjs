@@ -687,6 +687,19 @@ await check('seed validate route: the same checks as propose, nothing saved', ()
   assert.ok(route.includes('isSeoResearch(caller) && !caller.isAdmin'), 'the research key or an admin')
 })
 
+await check('seed repairs on the Approvals card: propose takes repair_log, tidies the table and lists every repair', () => {
+  const lib = readFileSync(path.join(REPO_ROOT, 'src/lib/seo/seed-propose.ts'), 'utf8')
+  assert.ok(lib.includes('tidySourcesTable(input.content'), 'propose tidies the Sources table itself')
+  assert.ok(lib.includes("action: 'table_tidied'") && lib.includes('repair_log: repairLog'), 'the tidy is logged and the log is on the payload')
+  assert.ok(lib.includes('Repairs before proposing') && lib.includes('repairLogLines(repairLog)'), 'every repair is a line in the note')
+  for (const f of ['src/app/api/admin/seo/seed/propose/route.ts', 'src/app/api/admin/seo/seeds/route.ts']) {
+    const r = readFileSync(path.join(REPO_ROOT, f), 'utf8')
+    assert.ok(r.includes('checkRepairLog(parsed.data.repair_log)') && r.includes('repairLog: log.log'), f)
+  }
+  const card = readFileSync(path.join(REPO_ROOT, 'src/components/admin/seo/SeoApprovalDetails.tsx'), 'utf8')
+  assert.ok(card.includes('data-testid="seed-repairs"'), 'the card shows the repairs')
+})
+
 await check('seed format 2: cluster diff for the approval card', () => {
   const next = SEED2.replace('(priority 1)', '(priority 2)').replace('- tech YouTuber sponsorship rates -> rate guide', '- tech YouTuber sponsorship rates / LinkedIn creator rates -> rate guide')
     + '\nCreator side:\n'

@@ -1,6 +1,7 @@
 'use client'
 
 import { inputClass } from '@/components/admin/outreach/ui'
+import { REPAIR_LOG_MAX, repairLogLines, type RepairLogEntry } from '@/lib/seo/seed-repair'
 import { isSeedRuleChange } from '@/lib/seo/approval-rules'
 
 type Payload = Record<string, unknown>
@@ -116,7 +117,18 @@ export function SeoApprovalDetails({ type, payload, pending, onChange }: {
   onChange: (p: Payload) => void
 }) {
   if (isSeedRuleChange({ type, payload })) {
-    return <p className="text-sm text-slate-300">Approving makes seed version {String(payload.version ?? '?')} the active seed and re-syncs competitors and keywords. The diff against the active seed is below.</p>
+    const repairs = Array.isArray(payload.repair_log) ? repairLogLines(payload.repair_log as RepairLogEntry[]).slice(0, REPAIR_LOG_MAX) : []
+    return (
+      <div className="space-y-2 text-sm text-slate-300">
+        <p>Approving makes seed version {String(payload.version ?? '?')} the active seed and re-syncs competitors and keywords. The diff against the active seed is below.</p>
+        {repairs.length > 0 && (
+          <div data-testid="seed-repairs" className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-2">
+            <p className="text-xs uppercase tracking-wide text-amber-300">Repairs made before proposing ({repairs.length})</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">{repairs.map((r, i) => <li key={i} className="break-all">{r}</li>)}</ul>
+          </div>
+        )}
+      </div>
+    )
   }
   if (type === 'blog_draft') {
     const facts = Array.isArray(payload.facts) ? (payload.facts as { fact?: string; source?: string }[]).slice(0, 20) : []
