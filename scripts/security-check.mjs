@@ -1304,6 +1304,7 @@ async function main() {
       ['POST', '/api/admin/seo/seeds'],
       ['GET', '/api/admin/seo/seed/active'],
       ['POST', '/api/admin/seo/seed/propose'],
+      ['POST', '/api/admin/seo/seed/validate'],
       ['GET', '/api/admin/seo/briefs'],
       ['POST', '/api/admin/seo/briefs/x/draft'],
       ['POST', '/api/admin/seo/changes/rollback'],
@@ -1359,6 +1360,10 @@ async function main() {
     // An empty body fails validation before anything is saved or rate-limited.
     await check('Research key reaches POST /api/admin/seo/seed/propose (400 on an invalid body, nothing saved)', async () => {
       const res = await request('/api/admin/seo/seed/propose', { method: 'POST', headers: keyHeaders(SEO_RESEARCH_AGENT_KEY), body: '{}' })
+      return { pass: res.status === 400, detail: `status ${res.status}` }
+    })
+    await check('Research key reaches POST /api/admin/seo/seed/validate (400 on an invalid body, nothing saved)', async () => {
+      const res = await request('/api/admin/seo/seed/validate', { method: 'POST', headers: keyHeaders(SEO_RESEARCH_AGENT_KEY), body: '{}' })
       return { pass: res.status === 400, detail: `status ${res.status}` }
     })
     const refused = [

@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { diffText, parseSeed } from '@/lib/seo/seed'
-import { clusterDiffText, seedClusterDiff, SEED_FORMAT, sourceTrust, validateSeed, type SeedSource as SeedSourceRow } from '@/lib/seo/seed-validate'
+import { clusterDiffText, seedClusterDiff, SEED_FORMAT, sourceTrust, validateSeed, type SeedSource as SeedSourceRow, type SeedValidation } from '@/lib/seo/seed-validate'
 import { coveringUrls } from '@/lib/seo/inventory'
 import { loadInventory } from '@/lib/seo/inventory-server'
 import { supersedePendingSeeds } from '@/lib/queue/server'
@@ -75,36 +75,69 @@ export async function checkSourceLinks(sources: SeedSourceRow[]): Promise<{ stat
 
 export const sha256 = (s: string) => createHash('sha256').update(s.replace(/\s+/g, ' ').trim()).digest('hex')
 
+export interface SeedCheck {
+  /** false = refused: nothing may be saved. */
+  ok: boolean
+  status: 400 | null
+  error: string | null
+  errors: string[]
+  warnings: string[]
+  /** The format 2 checks (null before SEO schema 8). */
+  validation: SeedValidation | null
+  links: Awaited<ReturnType<typeof checkSourceLinks>> | null
+  parsed: ReturnType<typeof parseSeed>
+}
+
+/**
+ * Every check a proposal runs, in order, with nothing saved: it looks like
+ * a seed, the format 2 rules (validateSeed()), every source link fetched
+ * (404 / 410 refused), then the inventory warnings. POST /seed/validate
+ * answers with it (allLinks: links are fetched even when another check
+ * failed); proposeSeed() refuses on it.
+ */
+export async function checkSeed(supabase: SupabaseClient, rawContent: string, opts: { allLinks?: boolean } = {}): Promise<SeedCheck> {
+  const content = rawContent.replace(/\r\n/g, '\n').trim() + '\n'
+  const version8 = (await seoSchemaVersion(supabase as unknown as Db)) >= SEO_SCHEMA.seedSafety
+  const parsed = parseSeed(content)
+  const base = { validation: null, links: null, parsed }
+  if (parsed.competitors.length === 0 || parsed.keywords.length === 0) {
+    return { ...base, ok: false, status: 400, error: `This doesn't look like a seed file: ${parsed.warnings.join(' ')}`, errors: parsed.warnings, warnings: parsed.warnings }
+  }
+  if (!version8) {return { ...base, ok: true, status: null, error: null, errors: [], warnings: parsed.warnings }}
+
+  const validation = validateSeed(content)
+  if (!validation.ok) {
+    // The dry run (allLinks) still fetches every link, so one answer lists every problem.
+    const early = opts.allLinks && validation.sources.length ? await checkSourceLinks(validation.sources) : null
+    return {
+      ...base, validation, links: early, ok: false, status: 400, error: `The seed did not pass validation (${validation.errors.length} problems)`,
+      errors: [...validation.errors, ...(early?.errors ?? [])], warnings: [...validation.warnings, ...(early?.warnings ?? [])],
+    }
+  }
+  const links = await checkSourceLinks(validation.sources)
+  if (links.errors.length) {
+    return { ...base, validation, links, ok: false, status: 400, error: 'Some source links are gone', errors: links.errors, warnings: [...validation.warnings, ...links.warnings] }
+  }
+  // Cannibalisation: a cluster two of our pages already cover, with no primary picked.
+  const extra: string[] = []
+  const inventory = await loadInventory(supabase as unknown as Db)
+  for (const c of validation.parsed.clusters) {
+    const cover = coveringUrls(inventory, c.name)
+    if (cover.length > 1 && !cover.some((r) => r.is_primary)) {
+      extra.push(`"${c.name}" is covered by ${cover.map((r) => r.path).join(', ')} with no primary (pick one on SEO, Inventory)`)
+    }
+  }
+  return { ...base, validation, links, ok: true, status: null, error: null, errors: [], warnings: [...validation.warnings, ...links.warnings, ...extra] }
+}
+
 export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedInput): Promise<ProposeSeedResult> {
   const content = input.content.replace(/\r\n/g, '\n').trim() + '\n'
-  const version8 = (await seoSchemaVersion(supabase as unknown as Db)) >= SEO_SCHEMA.seedSafety
-
-  const check = parseSeed(content)
-  if (check.competitors.length === 0 || check.keywords.length === 0) {
-    return { ok: false, status: 400, error: `This doesn't look like a seed file: ${check.warnings.join(' ')}`, warnings: check.warnings }
+  const checked = await checkSeed(supabase, content)
+  if (!checked.ok) {
+    return { ok: false, status: 400, error: checked.error ?? 'The seed did not pass the checks', errors: checked.errors, warnings: checked.warnings }
   }
-
-  // Validation before it reaches Faizan (schema 8): every check, then the links.
-  const validation = version8 ? validateSeed(content) : null
-  let links: Awaited<ReturnType<typeof checkSourceLinks>> | null = null
-  const extraWarnings: string[] = []
-  if (validation) {
-    if (!validation.ok) {
-      return { ok: false, status: 400, error: `The seed did not pass validation (${validation.errors.length} problems)`, errors: validation.errors, warnings: validation.warnings }
-    }
-    links = await checkSourceLinks(validation.sources)
-    if (links.errors.length) {
-      return { ok: false, status: 400, error: 'Some source links are gone', errors: links.errors, warnings: [...validation.warnings, ...links.warnings] }
-    }
-    // Cannibalisation: a cluster two of our pages already cover, with no primary picked.
-    const inventory = await loadInventory(supabase as unknown as Db)
-    for (const c of validation.parsed.clusters) {
-      const cover = coveringUrls(inventory, c.name)
-      if (cover.length > 1 && !cover.some((r) => r.is_primary)) {
-        extraWarnings.push(`"${c.name}" is covered by ${cover.map((r) => r.path).join(', ')} with no primary (pick one on SEO, Inventory)`)
-      }
-    }
-  }
+  const { validation, links } = checked
+  const check = checked.parsed
 
   const active = await loadActiveSeed(supabase)
   if (active && active.content.replace(/\r\n/g, '\n').trim() === content.trim()) {
@@ -115,7 +148,7 @@ export async function proposeSeed(supabase: SupabaseClient, input: ProposeSeedIn
   if (lastError) {throw lastError}
   const version = (last?.version ?? 0) + 1
 
-  const warnings = [...(validation?.warnings ?? check.warnings), ...(links?.warnings ?? []), ...extraWarnings]
+  const warnings = [...checked.warnings]
   const { data: seed, error: seedError } = await supabase.from('seo_seeds').insert({
     version, content, status: 'proposed', source: input.source, note: input.note, created_by: input.createdBy,
     ...(validation ? {

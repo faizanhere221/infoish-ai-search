@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { AlertTriangle, ClipboardPaste, RefreshCw, Undo2 } from 'lucide-react'
+import { AlertTriangle, ClipboardPaste, RefreshCw, ShieldCheck, Undo2 } from 'lucide-react'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { Card, buttonClass, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
 import { daysBetween, SEED_STALE_DAYS } from '@/lib/seo/limits'
+import { repairLogLines, type RepairLogEntry } from '@/lib/seo/seed-repair'
 
 interface SeedListItem {
   id: string
@@ -83,6 +84,33 @@ export default function SeoResearchPage() {
     void load()
   }
 
+  // The dry run: the same checks as sending, links fetched, nothing saved.
+  // A fixed-rule repair (the Sources table tidy) comes back in the text box.
+  const validate = async () => {
+    setBusy(true)
+    setMessage(null)
+    const res = await fetch('/api/admin/seo/seed/validate', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
+    })
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean; error?: string; errors?: string[]; warnings?: string[]; fields?: Record<string, string[]>; content?: string
+      repair_log?: RepairLogEntry[]; sources?: { id: string; url: string; status: number | null; problem: string }[]
+    }
+    setBusy(false)
+    if (!res.ok) {
+      setMessage({ kind: 'error', text: body.fields?.content?.[0] ?? body.error ?? 'Could not check the seed' })
+      return
+    }
+    const bad = (body.sources ?? []).filter((x) => x.problem !== 'ok').map((x) => `${x.id} ${x.problem.replace('_', ' ')}${x.status ? ` (HTTP ${x.status})` : ''}: ${x.url}`)
+    const fixed = repairLogLines(body.repair_log ?? [])
+    if (body.content && fixed.length) {setContent(body.content)}
+    setMessage({
+      kind: body.ok ? 'ok' : 'error',
+      text: `${body.ok ? 'All checks passed. Nothing was saved.' : 'The seed would be refused. Nothing was saved.'}${fixed.length ? ` Fixed in the text box: ${fixed.join('; ')}.` : ''}`,
+      errors: body.errors, warnings: [...(body.warnings ?? []), ...bad],
+    })
+  }
+
   const doReactivate = async (reason: string) => {
     if (!reactivate) {return}
     const res = await fetch(`/api/admin/seo/seeds/${encodeURIComponent(reactivate.id)}/reactivate`, {
@@ -141,14 +169,19 @@ export default function SeoResearchPage() {
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional): what changed in this research" className={inputClass} maxLength={500} />
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-slate-500">Seed format 2 (docs/seo-seed-format.md): every cluster with its intent, page type and sources. The checks run before it goes to Approvals with a diff; nothing changes until you approve it there.</p>
+              <div className="flex shrink-0 gap-2">
+              <button onClick={() => void validate()} disabled={busy || content.trim().length < 200} className={ghostButtonClass}>
+                <ShieldCheck className="h-4 w-4" /> Check only
+              </button>
               <button onClick={() => void submit()} disabled={busy || content.trim().length < 200} className={buttonClass}>
                 <ClipboardPaste className="h-4 w-4" /> Send to Approvals
               </button>
+              </div>
             </div>
             {message && (
               <p className={message.kind === 'ok' ? 'text-sm text-emerald-300' : 'text-sm text-red-300'}>
                 {message.text}
-                {message.kind === 'ok' && <> · <Link href="/admin/outreach/approvals" className="underline">Open Approvals</Link></>}
+                {message.kind === 'ok' && !message.text.includes('Nothing was saved') && <> · <Link href="/admin/outreach/approvals" className="underline">Open Approvals</Link></>}
               </p>
             )}
             {message?.errors && message.errors.length > 0 && (

@@ -240,7 +240,8 @@ await check('scopes: the research key reads the active seed, proposes one and re
   assert.equal(access.scopeAllows(s, 'POST', '/api/admin/outreach/agent-runs'), true)
   assert.equal(access.scopeAllows(s, 'GET', '/api/admin/seo/seed/active'), true)
   assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/seed/propose'), true)
-  for (const [m, p] of [['POST', '/api/admin/seo/seed/active'], ['GET', '/api/admin/seo/seed/propose'], ['GET', '/api/admin/seo/seed'],
+  assert.equal(access.scopeAllows(s, 'POST', '/api/admin/seo/seed/validate'), true)
+  for (const [m, p] of [['POST', '/api/admin/seo/seed/active'], ['GET', '/api/admin/seo/seed/validate'], ['GET', '/api/admin/seo/seed/propose'], ['GET', '/api/admin/seo/seed'],
     ['GET', '/api/admin/seo/seeds'], ['POST', '/api/admin/seo/seeds'], ['GET', '/api/admin/seo/context'], ['POST', '/api/admin/seo/proposals'],
     ['PATCH', '/api/admin/outreach/approvals/x'], ['POST', '/api/admin/outreach/approvals'],
     ['POST', '/api/admin/seo/seed/propose/x'], ['GET', '/api/admin/outreach/leads/creators']]) {
@@ -249,7 +250,7 @@ await check('scopes: the research key reads the active seed, proposes one and re
   // No other agent reaches the research routes.
   for (const [name, other] of Object.entries(access.DEFAULT_AGENT_SCOPES)) {
     if (name === 'seo_research') {continue}
-    for (const [m, p] of [['GET', '/api/admin/seo/seed/active'], ['POST', '/api/admin/seo/seed/propose']]) {
+    for (const [m, p] of [['GET', '/api/admin/seo/seed/active'], ['POST', '/api/admin/seo/seed/propose'], ['POST', '/api/admin/seo/seed/validate']]) {
       assert.equal(access.scopeAllows(other, m, p), false, `${name}: ${m} ${p}`)
     }
   }
@@ -674,6 +675,16 @@ await check('seed repairs: tidy, replace, remove with orphaned clusters, unused 
   const report = sv.sourceReport(v0, new Map([['S1', 200], ['S2', 410], ['S3', 404], ['S4', null]]))
   assert.deepEqual(report.map((r) => [r.id, r.problem, r.used_by.length, r.prefer_other]), [['S1', 'ok', 2, false], ['S2', 'gone', 1, false], ['S3', 'gone', 1, true], ['S4', 'unreadable', 0, true]])
   assert.equal(sv.sourceReport(v0, new Map([['S1', 200], ['S2', 200], ['S3', 200], ['S4', 200]]))[3].problem, 'unused')
+})
+
+await check('seed validate route: the same checks as propose, nothing saved', () => {
+  const lib = readFileSync(path.join(REPO_ROOT, 'src/lib/seo/seed-propose.ts'), 'utf8')
+  const route = readFileSync(path.join(REPO_ROOT, 'src/app/api/admin/seo/seed/validate/route.ts'), 'utf8')
+  assert.ok(/export async function proposeSeed[\s\S]*await checkSeed\(supabase, content\)/.test(lib), 'propose refuses on checkSeed()')
+  assert.ok(route.includes('await checkSeed(supabase, content, { allLinks: true })'), 'validate runs checkSeed() with every link')
+  assert.ok(route.includes('applyRepairs('), 'validate applies the repairs first')
+  assert.ok(!/\.(insert|update|upsert|delete)\(/.test(route) && !route.includes('proposeSeed'), 'validate writes nothing')
+  assert.ok(route.includes('isSeoResearch(caller) && !caller.isAdmin'), 'the research key or an admin')
 })
 
 await check('seed format 2: cluster diff for the approval card', () => {

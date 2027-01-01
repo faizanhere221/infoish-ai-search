@@ -213,8 +213,8 @@ export const AGENT_SCOPES: Record<string, { label: string; rules: ScopeRule[] }>
     ],
   },
   'seo:seed:propose': {
-    label: 'Propose a new SEO seed (a rule_change item in Approvals; never activates it)',
-    rules: [{ method: 'POST', path: new RegExp(`^${S}/seed/propose$`) }],
+    label: 'Check (validate, nothing saved) and propose a new SEO seed (a rule_change item in Approvals; never activates it)',
+    rules: [{ method: 'POST', path: new RegExp(`^${S}/seed/propose$`) }, { method: 'POST', path: new RegExp(`^${S}/seed/validate$`) }],
   },
   // ── Sending (schema 29) ──
   'outreach:send': {
