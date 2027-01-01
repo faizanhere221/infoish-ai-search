@@ -11,6 +11,7 @@
     "outreach": "tsx outreach/run.ts",
     "outreach:dry": "tsx outreach/run.ts --dry-run",
     "outreach:check": "tsx outreach/check.ts",
+    "outreach:schema-check": "tsx outreach/schema-check.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "briefing": "tsx briefing/run.ts",
     "briefing:dry": "tsx briefing/run.ts --dry-run",

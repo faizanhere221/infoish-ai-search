@@ -25,8 +25,9 @@ import { baseSubject, fetchByUid, fetchMailbox, type FolderCursor, type MailMess
 import { fetchPdf, pdfLinks } from '../lib/pdf-link.ts'
 import { AGENT_RATE_FORMATS } from '../../src/lib/outreach/database.ts'
 import { isLateReply, lateDays, pickPendingDrafts, QUEUE_CAPS, queueKind } from '../../src/lib/queue/rules.ts'
+import { ERROR_SAMPLES_MAX, errorCause, nextFailure, type MessageFailure } from './rules.ts'
 import { applyFeeOnTop, bannedWords, isBlockedCreator, dropDomainBrandMatch, isDomainOnlyBrandMatch, routeAsBrand, checkDraft, dbPayload, feeAlreadySaid, feeLineFor, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, type FeeOnTopRate, mergeExtracted, personaReason, stripSignature, type CheckOptions } from './rules.ts'
-import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, OPEN_POINT_LABELS, type Classified, type Draft, type Extracted } from './schemas.ts'
+import { classifySchema, draftSchema, extractSchema, lessonSchema, NEEDS_YOU_FLAGS, NO_VETTING, OPEN_POINT_LABELS, vettingSchema, type Classified, type Draft, type Extracted, type Vetting } from './schemas.ts'
 
 // ─── Arguments ───────────────────────────────────────────────────────────────
 
@@ -224,6 +225,10 @@ interface Counts {
   writing_redrafts: number // drafts that failed the writing check once
   writing_failed: number // drafts still failing after the redraft (marked in the note)
   errors: number
+  // Up to ERROR_SAMPLES_MAX failed messages (never message text) and every error by cause.
+  error_samples: { mailbox: string; folder: string; uid: number; lead_id: string | null; cause: string; error: string }[]
+  error_causes: Record<string, number>
+  stuck_skipped: number // messages that failed the same way 3 runs in a row: a question, the cursor moves on
   paused_non_urgent: boolean
   mailboxes: Record<string, { folders: string[]; read: number; error?: string; more?: boolean }>
   by_folder: Record<string, number> // "mailbox [folder]" -> messages read
@@ -298,7 +303,7 @@ async function main() {
 
   const counts: Counts = {
     read: 0, skipped_own: 0, matched: 0, unmatched: 0, by_category: {},
-    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, blocked_skipped: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, budget_deferred: [], ledger_fallback: { reserve: 0, contingency: 0 }, unclassified_budget: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0,
+    approvals_added: 0, approvals_duplicate: 0, approvals_refused: 0, approvals_queue_full: 0, blocked_skipped: 0, queue_paused_drafts: 0, pending_saved: 0, pending_reread: 0, pending_drafted: 0, pending_dropped: 0, pending_late: 0, budget_deferred: [], ledger_fallback: { reserve: 0, contingency: 0 }, unclassified_budget: 0, learnings: 0, redrafts: 0, writing_redrafts: 0, writing_failed: 0, errors: 0, error_samples: [], error_causes: {}, stuck_skipped: 0,
     paused_non_urgent: false, mailboxes: {}, by_folder: {}, match_kinds: {}, stop_hits: [], unmatched_senders: [],
   }
 
@@ -312,16 +317,19 @@ async function main() {
   console.log(`${dry ? 'DRY RUN (writes nothing). ' : ''}Month to date: $${usage.spent_usd.toFixed(2)} of $${budget} (${Math.round(usage.spent_usd / budget * 100)}%).`)
 
   const latest = dry ? null : (await api.latestRun()).run
-  const prevCursor = (latest?.cursor ?? {}) as { mailboxes?: Record<string, Record<string, FolderCursor>>; feedback_since?: string | null }
+  const prevCursor = (latest?.cursor ?? {}) as { mailboxes?: Record<string, Record<string, FolderCursor>>; feedback_since?: string | null; failures?: Record<string, MessageFailure> }
   const run = dry ? null : (await api.startRun(true, { budget_usd: budget })).run
   runId = run?.id ?? null
 
-  const cursorOut: { mailboxes: Record<string, Record<string, FolderCursor>>; feedback_since: string | null } = {
+  const cursorOut: { mailboxes: Record<string, Record<string, FolderCursor>>; feedback_since: string | null; failures: Record<string, MessageFailure> } = {
     mailboxes: { ...(prevCursor.mailboxes ?? {}) },
     feedback_since: prevCursor.feedback_since ?? null,
+    // Messages that failed last run, by uidKey: only this run's failures are carried on.
+    failures: {},
   }
   const planned: Planned[] = []
   const groups = new Map<string, Group>() // creator lead id -> this run's messages from them
+  const msgLead = new Map<string, string | null>() // uidKey -> matched lead id (for error samples)
   const banned = bannedWords(playbook)
   if (banned.length === 0) {console.warn('docs/playbook.md has no "Banned words:" line: the writing check only looks at dashes and promises.')}
   let ownAddresses = new Set<string>()
@@ -485,6 +493,7 @@ async function main() {
         if (!dry) {cursorOut.mailboxes[box.id] = res.cursor}
       } catch (err) {
         counts.errors++
+        { const cause = `IMAP ${errorCause(err instanceof Error ? err.message : String(err))}`; counts.error_causes[cause] = (counts.error_causes[cause] ?? 0) + 1 }
         counts.mailboxes[box.address] = { folders: [], read: 0, error: err instanceof Error ? err.message.slice(0, 200) : 'IMAP error' }
         console.warn(`IMAP ${box.address}: ${err instanceof Error ? err.message : err}`)
       }
@@ -529,6 +538,53 @@ async function main() {
       if (args.limit) {messages = messages.slice(0, args.limit)}
     }
     const failedUids = new Map<string, number>() // mailbox_id|folder -> lowest failed uid
+
+    // A failed message: sampled and counted by cause. Returns true when it is
+    // stuck (the same lasting error STUCK_AFTER_RUNS runs in a row) and a
+    // question went to Approvals, so the cursor may move past it; false =
+    // hold the cursor back and read it again next run.
+    function sampleError(m: MailMessage, err: unknown, leadId: string | null): { text: string; cause: string } {
+      const text = err instanceof Error ? err.message : String(err)
+      const cause = errorCause(text)
+      counts.error_causes[cause] = (counts.error_causes[cause] ?? 0) + 1
+      if (counts.error_samples.length < ERROR_SAMPLES_MAX) {
+        counts.error_samples.push({ mailbox: m.mailbox, folder: m.folder, uid: m.uid, lead_id: leadId, cause, error: text.replace(/\s+/g, ' ').slice(0, 200) })
+      }
+      return { text, cause }
+    }
+
+    async function messageFailed(m: MailMessage, err: unknown, leadId: string | null): Promise<boolean> {
+      const { text, cause } = sampleError(m, err, leadId)
+      const key = uidKey(m)
+      const { failure, stuck } = nextFailure(prevCursor.failures?.[key], cause, new Date().toISOString())
+      if (!stuck) {cursorOut.failures[key] = failure; return false}
+      const outcome = await propose({
+        summary: `STUCK ${m.mailbox} ${m.folder} #${m.uid} (${cause})`,
+        item: {
+          mailbox_id: m.mailbox_id, thread_ref: m.message_id,
+          subject: m.subject ? (/^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`) : null,
+          lead_type: leadId ? (leadId.startsWith('B-') ? 'brand' : leadId.startsWith('P-') ? 'partner' : 'creator') : null,
+          lead_id: leadId, contact_id: null,
+          type: 'question', priority: 'urgent',
+          note: `Agent 5 could not process this message in ${failure.runs} runs in a row (${cause}), so it moved on without it. Read it yourself and act on it by hand: nothing was drafted or updated for it.`,
+          context: {
+            from: m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address,
+            to: m.to.join(', ') || null, mailbox: m.mailbox, folder: m.folder, received_at: m.date, message_id: m.message_id,
+            stuck: { cause, runs: failure.runs, first_failed_at: failure.first_at, error: text.slice(0, 300) },
+            thread: [{ from: m.from_address, date: m.date, text: m.text || '(empty message)' }],
+          },
+          payload: {},
+          dedupe_key: `stuck:${key}`.slice(0, 255),
+        },
+      })
+      if (outcome === 'added' || outcome === 'duplicate') {
+        counts.stuck_skipped++
+        console.warn(`  stuck: ${m.mailbox} ${m.folder} #${m.uid} failed ${failure.runs} runs in a row (${cause}); a question went to Approvals, the cursor moves on`)
+        return true
+      }
+      cursorOut.failures[key] = failure
+      return false
+    }
     for (const m of messages) {
       counts.read++
       const fk = `${m.mailbox} [${m.folder}]`
@@ -542,12 +598,15 @@ async function main() {
         // A re-read pending message stays waiting; it never moves the cursor back.
         if (isReplay(m)) {
           keepWaiting([replayRows.get(uidKey(m))])
+          sampleError(m, err, msgLead.get(uidKey(m)) ?? null)
           console.warn(`  error on pending draft ${m.mailbox} ${m.folder} #${m.uid}: ${err instanceof Error ? err.message : err}`)
           continue
         }
-        const k = `${m.mailbox_id}|${m.folder}`
-        failedUids.set(k, Math.min(failedUids.get(k) ?? Infinity, m.uid))
         console.warn(`  error on ${m.mailbox} ${m.folder} #${m.uid}: ${err instanceof Error ? err.message : err}`)
+        if (!(await messageFailed(m, err, msgLead.get(uidKey(m)) ?? null))) {
+          const k = `${m.mailbox_id}|${m.folder}`
+          failedUids.set(k, Math.min(failedUids.get(k) ?? Infinity, m.uid))
+        }
       }
     }
     replaying = false
@@ -559,12 +618,13 @@ async function main() {
         await finishGroup(g)
       } catch (err) {
         counts.errors++
+        console.warn(`  error on ${g.match.lead_id}: ${err instanceof Error ? err.message : err}`)
         for (const t of g.turns) {
-          if (isReplay(t.m)) {keepWaiting([replayRows.get(uidKey(t.m))]); continue}
+          if (isReplay(t.m)) {keepWaiting([replayRows.get(uidKey(t.m))]); sampleError(t.m, err, g.match.lead_id); continue}
+          if (await messageFailed(t.m, err, g.match.lead_id)) {continue}
           const k = `${t.m.mailbox_id}|${t.m.folder}`
           failedUids.set(k, Math.min(failedUids.get(k) ?? Infinity, t.m.uid))
         }
-        console.warn(`  error on ${g.match.lead_id}: ${err instanceof Error ? err.message : err}`)
       }
     }
     replaying = false
@@ -623,6 +683,7 @@ async function main() {
     const key = msgKey(m)
     const bounce = isBounce(m)
     let match = await matchMessage(m, bounce)
+    msgLead.set(uidKey(m), match?.lead_id ?? null)
     if (match) {counts.matched++} else {counts.unmatched++}
     const kind = !match ? 'none' : match.thread ? `${match.lead_type}_thread` : match.lead_type === 'partner' ? 'partner' : match.lead_type === 'creator' ? 'creator' : match.contact ? 'brand_contact' : 'brand_domain'
     counts.match_kinds[kind] = (counts.match_kinds[kind] ?? 0) + 1
@@ -910,7 +971,13 @@ async function main() {
           notes.push(`Linked PDF ${link}: not read (${r.reason}).`)
         }
       }
-      ex = await budgetOr('extract', () => claude.run('extract', extractSchema, extractPrompt(m, match, notes), media))
+      const base = await budgetOr('extract', () => claude.run('extract', extractSchema, extractPrompt(m, match, notes), media))
+      // Studio analytics come only as images or PDFs: no media, no vetting call.
+      let vetting: Vetting = NO_VETTING
+      if (base && media.length) {
+        vetting = (await budgetOr('extract vetting', () => claude.run('extract', vettingSchema, vettingPrompt(m, notes), media))) ?? NO_VETTING
+      }
+      ex = base ? { ...base, vetting } : null
       for (const l of ex?.unread_links ?? []) {if (!readLinks.has(l) && !unread.includes(l)) {unread.push(l)}}
       if (dry) {
         console.log(`  media: ${m.images.filter((i) => i.base64).length} image(s), ${pdfCount} PDF(s) sent${notes.length ? `; ${notes.join(' ')}` : ''}`)
@@ -1349,10 +1416,17 @@ async function main() {
       'Audience countries: largest share first, with the percentage when shown. Per account when they give several.',
       'accounts_offered: every account they offer for paid posts, the main one included. persona_name: true only when the name looks like a celebrity or a fictional character.',
       'unread_links: links to media kits or rate cards that are not included here as a PDF.',
-      'vetting: only when an image or PDF shows their YouTube Studio analytics. Copy the numbers exactly as shown: the "YouTube advertising" traffic source %, each country with its % of views, the period (28 or 90 days) and its last day. Never estimate, add up or work out a number. When nothing like that is shown, shown = false and the rest empty.',
       mediaNotes.length ? `Media: ${mediaNotes.join(' ')}` : '',
       leadBlock(match),
       messageBlock(m),
+    ].filter(Boolean).join('\n\n')
+  }
+
+  function vettingPrompt(m: MailMessage, mediaNotes: string[]): string {
+    return [
+      'Look at the attached images and PDFs only. Fill vetting only when one shows the creator\'s YouTube Studio analytics. Copy the numbers exactly as shown: the "YouTube advertising" traffic source %, each country with its % of views, the period (28 or 90 days) and its last day. Never estimate, add up or work out a number. When nothing like that is shown, shown = false and the rest empty.',
+      mediaNotes.length ? `Media: ${mediaNotes.join(' ')}` : '',
+      `Attachments: ${[...m.images.map((i) => i.filename), ...m.pdfs.map((p) => p.filename)].filter(Boolean).join(', ') || 'none named'}`,
     ].filter(Boolean).join('\n\n')
   }
 

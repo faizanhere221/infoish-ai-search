@@ -47,7 +47,7 @@ export interface BriefingFacts {
   }
   reply_rate_7d: { sent: number; replies: number; pct: number | null }
   notable: { lead_type: string | null; lead_id: string | null; name: string | null; from: string | null; categories: string[]; summary: string | null; items: string[]; urgent: boolean }[]
-  runs: { agent: string; started_at: string; finished_at: string | null; status: string; error: string | null; read: number | null; approvals_added: number | null; errors: number | null; mailbox_errors: string[]; cost_usd: number }[]
+  runs: { agent: string; started_at: string; finished_at: string | null; status: string; error: string | null; read: number | null; approvals_added: number | null; errors: number | null; error_causes?: Record<string, number>; stuck_skipped?: number; mailbox_errors: string[]; cost_usd: number }[]
   last_run: Record<string, string | null>
   followups_due_tomorrow: { creators: number; brands: number }
   cost: {

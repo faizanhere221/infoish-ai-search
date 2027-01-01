@@ -187,7 +187,8 @@ export function renderBriefing(f: BriefingFacts, cfg: BriefingConfig, lines: Mod
   const problems: string[] = []
   if (t.bounces > 0) {problems.push(`- ${plural(t.bounces, 'bounce')} today.`)}
   for (const r of f.runs) {
-    if (r.status === 'error' || r.status === 'partial') {problems.push(`- ${agentName(r.agent)} run at ${pktShort(r.started_at)} ended ${r.status}${r.error ? `: ${r.error}` : ''}${r.errors ? ` (${plural(r.errors, 'error')})` : ''}.`)}
+    if (r.status === 'error' || r.status === 'partial') {problems.push(`- ${agentName(r.agent)} run at ${pktShort(r.started_at)} ended ${r.status}${r.error ? `: ${r.error}` : ''}${r.errors ? ` (${plural(r.errors, 'error')}${causeList(r.error_causes)})` : ''}.`)}
+    if (r.stuck_skipped) {problems.push(`- ${agentName(r.agent)} moved past ${plural(r.stuck_skipped, 'message')} that failed 3 runs in a row: read them on Approvals.`)}
     for (const m of r.mailbox_errors) {problems.push(`- ${agentName(r.agent)} could not read ${m}`)}
   }
   for (const [agent, hours] of Object.entries(cfg.expected_every_hours)) {
@@ -488,4 +489,10 @@ export function renderRetention(f: BriefingFacts, r: RetentionPreview | undefine
     )
   }
   return out.join('\n')
+}
+
+/** ": grammar too large 13, network 1", largest first; '' when none. */
+export function causeList(causes: Record<string, number> | undefined): string {
+  const e = Object.entries(causes ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1])
+  return e.length ? `: ${e.map(([k, n]) => `${k} ${n}`).join(', ')}` : ''
 }

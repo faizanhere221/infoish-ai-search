@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
-import { deletedBacklogLine, discoveryLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
+import { causeList, deletedBacklogLine, discoveryLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
 import { decideBriefing, fallbackSubject, slotFromClock } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
 
@@ -281,6 +281,15 @@ check('discovery line: suggestions, the Check queue, checks and requests; no das
   const quiet = discoveryLine({ pending_checks: 0, passed: 0, failed: 0, suggested: { creator: 0, brand: 0 }, open_requests: 0, backup_open: true }, 'https://x.com')
   assert.equal(quiet, '- Cuto found: 0 creators, 0 brands. 0 creators waiting in the Check queue. https://x.com/admin/outreach/discovery')
   assert.ok(!/[\u2014\u2013]/.test(line))
+})
+
+check('briefing: Agent 5 errors grouped by cause, stuck messages listed', () => {
+  assert.equal(causeList({ network: 1, 'grammar too large': 13 }), ': grammar too large 13, network 1')
+  assert.equal(causeList(undefined), '')
+  const run = { ...facts.runs[0], errors: 14, error_causes: { network: 1, 'grammar too large': 13 }, stuck_skipped: 2 }
+  const { text } = renderBriefing({ ...facts, runs: [run] }, cfg, { headline: null, notable: [] }, new Date('2026-12-12T16:00:00Z'))
+  assert.ok(text.includes('ended partial (14 errors: grammar too large 13, network 1).'), text)
+  assert.ok(text.includes('moved past 2 messages that failed 3 runs in a row: read them on Approvals.'))
 })
 
 console.log(`\n${passed} passed`)

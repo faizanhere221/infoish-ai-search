@@ -65,18 +65,6 @@ export const extractSchema = z.object({
   persona_name: z.boolean().describe('True when the name looks like a celebrity or a fictional character (e.g. a famous author on a numbered handle)'),
   persona_reason: z.string().nullable(),
   unread_links: z.array(z.string()).describe('Links to media kits or rate cards in the email that were not attached here'),
-  // The creator's own YouTube Studio analytics (screenshot or PDF), read as
-  // shown for the vetting checklist (src/lib/outreach/vetting.ts). Never a
-  // number worked out by the model, never YouTube API data.
-  vetting: z.object({
-    shown: z.boolean().describe('True only when an attached image or PDF shows the creator\'s YouTube Studio analytics: traffic sources or audience geography'),
-    source: z.enum(['studio_screenshot', 'creator_pdf']).nullable().describe('studio_screenshot for an image, creator_pdf for a PDF'),
-    period: z.enum(['28d', '90d']).nullable().describe('"Last 28 days" = 28d, "Last 90 days" = 90d; any other period or none shown = null'),
-    ads_share_pct: z.number().nullable().describe('Traffic source "YouTube advertising" as % of views, exactly as shown; 0 only when it is shown as 0; null when not shown'),
-    top_countries: z.array(z.object({ country: z.string(), pct: z.number() })).describe('Geography: each country with its % of views, exactly as shown, largest first'),
-    date_shown: z.string().nullable().describe('The last day of the period shown, YYYY-MM-DD, or null'),
-    attachment_names: z.array(z.string()).describe('File names of the images or PDFs these numbers come from'),
-  }),
   manager: z.object({
     is_manager: z.boolean(),
     name: z.string().nullable(),
@@ -88,7 +76,27 @@ export const extractSchema = z.object({
     terms: z.string().nullable(),
   }),
 })
-export type Extracted = z.infer<typeof extractSchema>
+// Read in its own call, only for messages with images or PDFs: the two
+// together compile to a grammar the API refuses ("compiled grammar is too
+// large"), which stopped every extract from 28 Dec 2026. Keep each schema
+// under the limits in check.ts (SCHEMA_LIMITS) and run outreach:schema-check
+// after changing one.
+// The creator's own YouTube Studio analytics (screenshot or PDF), read as
+// shown for the vetting checklist (src/lib/outreach/vetting.ts). Never a
+// number worked out by the model, never YouTube API data.
+export const vettingSchema = z.object({
+  shown: z.boolean().describe('True only when an attached image or PDF shows the creator\'s YouTube Studio analytics: traffic sources or audience geography'),
+  source: z.enum(['studio_screenshot', 'creator_pdf']).nullable().describe('studio_screenshot for an image, creator_pdf for a PDF'),
+  period: z.enum(['28d', '90d']).nullable().describe('"Last 28 days" = 28d, "Last 90 days" = 90d; any other period or none shown = null'),
+  ads_share_pct: z.number().nullable().describe('Traffic source "YouTube advertising" as % of views, exactly as shown; 0 only when it is shown as 0; null when not shown'),
+  top_countries: z.array(z.object({ country: z.string(), pct: z.number() })).describe('Geography: each country with its % of views, exactly as shown, largest first'),
+  date_shown: z.string().nullable().describe('The last day of the period shown, YYYY-MM-DD, or null'),
+  attachment_names: z.array(z.string()).describe('File names of the images or PDFs these numbers come from'),
+})
+export type Vetting = z.infer<typeof vettingSchema>
+export const NO_VETTING: Vetting = { shown: false, source: null, period: null, ads_share_pct: null, top_countries: [], date_shown: null, attachment_names: [] }
+
+export type Extracted = z.infer<typeof extractSchema> & { vetting: Vetting }
 
 // What only Faizan can answer. Anything else is answered (or asked) in the
 // draft itself; 'none' means the draft is complete.

@@ -103,6 +103,8 @@ export interface BriefingFacts {
     read: number | null
     approvals_added: number | null
     errors: number | null
+    error_causes: Record<string, number> // Agent 5: errors by cause (counts.error_causes)
+    stuck_skipped: number // Agent 5: messages moved past after 3 failed runs
     mailbox_errors: string[]
     cost_usd: number
   }[]
@@ -368,6 +370,8 @@ export async function loadBriefingFacts(supabase: Supabase, date: string = karac
       read: typeof c.read === 'number' ? c.read : null,
       approvals_added: typeof c.approvals_added === 'number' ? c.approvals_added : null,
       errors: typeof c.errors === 'number' ? c.errors : null,
+      error_causes: Object.fromEntries(Object.entries((c.error_causes ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number').slice(0, 10).map(([k, v]) => [k.slice(0, 100), v])),
+      stuck_skipped: typeof c.stuck_skipped === 'number' ? c.stuck_skipped : 0,
       mailbox_errors: Object.entries(boxes).filter(([, v]) => v?.error).map(([box, v]) => `${box}: ${clip(v.error, 120)}`),
       cost_usd: Number(r.cost_usd) || 0,
     }

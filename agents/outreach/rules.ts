@@ -371,3 +371,45 @@ export function routeAsBrand(i: RouteInput): boolean {
 export function dropDomainBrandMatch(i: RouteInput): boolean {
   return isDomainOnlyBrandMatch(i.match) && WRITES_FOR_CREATORS(i)
 }
+
+// ─── Errors on one message ───────────────────────────────────────────────────
+
+/** A short cause for grouping errors in counts and the briefing. */
+export function errorCause(message: string): string {
+  const m = message.trim()
+  if (/compiled grammar is too large/i.test(m)) {return 'grammar too large'}
+  // Account problems stop every call, not one message: always retried.
+  if (/credit balance|billing|purchase credits/i.test(m)) {return 'API credit used up'}
+  if (/^40[13]\b|authentication_error|permission_error|invalid x-api-key/i.test(m)) {return 'API key refused'}
+  if (/\b429\b|rate.?limit/i.test(m)) {return 'rate limited'}
+  if (/overloaded|^5\d\d\b|internal server error|bad gateway|service unavailable/i.test(m)) {return 'API unavailable'}
+  if (/timed? ?out|timeout|ETIMEDOUT/i.test(m)) {return 'timeout'}
+  if (/fetch failed|ECONNRESET|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|socket hang up|network/i.test(m)) {return 'network'}
+  return `other: ${m.replace(/\s+/g, ' ').slice(0, 80)}`
+}
+
+/** Network, rate limits, timeouts, API outages, credit and key problems: retried every run, never counted toward STUCK_AFTER_RUNS. */
+export function isTransientCause(cause: string): boolean {
+  return ['API credit used up', 'API key refused', 'rate limited', 'API unavailable', 'timeout', 'network'].includes(cause)
+}
+
+export const STUCK_AFTER_RUNS = 3
+export const ERROR_SAMPLES_MAX = 10
+
+export interface MessageFailure { cause: string; runs: number; first_at: string }
+
+/**
+ * One more failed run for a message. The same non-transient cause in
+ * STUCK_AFTER_RUNS runs in a row = stuck: a person reads it (an Approvals
+ * question) and the mailbox's cursor moves past it. A transient cause keeps
+ * the count where it was; a different cause starts again at 1.
+ */
+export function nextFailure(prev: MessageFailure | undefined, cause: string, now: string): { failure: MessageFailure; stuck: boolean } {
+  if (isTransientCause(cause)) {
+    const failure = prev ?? { cause, runs: 0, first_at: now }
+    return { failure, stuck: false }
+  }
+  const runs = prev && prev.cause === cause ? prev.runs + 1 : 1
+  const failure = { cause, runs, first_at: prev && prev.cause === cause ? prev.first_at : now }
+  return { failure, stuck: runs >= STUCK_AFTER_RUNS }
+}

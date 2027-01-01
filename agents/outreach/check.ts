@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { bannedWords, dropDomainBrandMatch, isBlockedCreator, routeAsBrand } from './rules.ts'
+import { errorCause, isTransientCause, nextFailure, STUCK_AFTER_RUNS } from './rules.ts'
 import { applyFeeOnTop, checkDraft, dbPayload, feeOnTopLine, feeOnTopNote, feeOnTopRates, finishDraft, grossUpNetRate, mergeExtracted, type CheckOptions } from './rules.ts'
-import { NEEDS_YOU_FLAGS, type Extracted } from './schemas.ts'
+import { NEEDS_YOU_FLAGS, NO_VETTING, type Extracted } from './schemas.ts'
+import { AGENT5_SCHEMAS, schemaProblems, schemaSize } from './schema-size.ts'
 
 let passed = 0
 function check(name: string, fn: () => void) {
@@ -139,6 +141,43 @@ check('writing: replies refuse only the hype words; everyday words pass; no cryp
   assert.deepEqual(checkDraft('Thanks. That works, and I can send the details. Just reply when ready.\n\nBest,', opts), [])
   assert.ok(checkDraft('This is an exciting fit.\n\nBest,', opts).some((p) => p.startsWith('banned words')))
   assert.deepEqual(bannedWords('- Banned words: a, b.'), ['a', 'b'], 'older playbook: the Banned words line')
+})
+
+check('structured-output schemas stay under the grammar size limits', () => {
+  for (const [name, schema] of Object.entries(AGENT5_SCHEMAS)) {
+    assert.deepEqual(schemaProblems(name, schemaSize(schema)), [], `${name} grew: split it or run npm run outreach:schema-check`)
+  }
+  // The 28 Dec 2026 shape (vetting inside extract) must fail the limits.
+  const joined = schemaSize(AGENT5_SCHEMAS.extractSchema)
+  const vet = schemaSize(AGENT5_SCHEMAS.vettingSchema)
+  assert.ok(schemaProblems('joined', { chars: joined.chars + vet.chars, nullable: joined.nullable + vet.nullable, anyOf: joined.anyOf + vet.anyOf, enums: joined.enums + vet.enums }).length > 0)
+  assert.equal(NO_VETTING.shown, false)
+})
+
+check('errors: grouped by cause; the same lasting error 3 runs in a row = stuck', () => {
+  assert.equal(errorCause('400 {"type":"error","error":{"type":"invalid_request_error","message":"The compiled grammar is too large, which would cause performance issues. Simplify your tool schemas"}}'), 'grammar too large')
+  assert.equal(errorCause('fetch failed'), 'network')
+  const credit = errorCause('400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.')
+  assert.equal(credit, 'API credit used up')
+  assert.ok(isTransientCause(credit), 'an empty account never makes a message stuck')
+  assert.ok(isTransientCause(errorCause('401 {"type":"error","error":{"type":"authentication_error"}}')))
+  assert.equal(errorCause('529 {"type":"error","error":{"type":"overloaded_error"}}'), 'API unavailable')
+  assert.equal(errorCause('429 rate_limit_error'), 'rate limited')
+  assert.equal(errorCause('Request timed out.'), 'timeout')
+  assert.match(errorCause('400 invalid lead id\n  at x'), /^other: 400 invalid lead id at x/)
+  assert.ok(isTransientCause('network') && !isTransientCause('grammar too large'))
+  const now = '2027-01-01T00:00:00Z'
+  let f = nextFailure(undefined, 'grammar too large', now)
+  assert.equal(f.stuck, false)
+  f = nextFailure(f.failure, 'network', now)
+  assert.equal(f.failure.runs, 1, 'a network error does not count')
+  f = nextFailure(f.failure, 'grammar too large', now)
+  assert.equal(f.stuck, false)
+  f = nextFailure(f.failure, 'grammar too large', now)
+  assert.equal(f.failure.runs, STUCK_AFTER_RUNS)
+  assert.equal(f.stuck, true)
+  assert.equal(nextFailure({ cause: 'grammar too large', runs: 2, first_at: now }, 'other: x', now).failure.runs, 1, 'a new cause starts again')
+  assert.equal(nextFailure(undefined, 'network', now).stuck, false)
 })
 
 console.log(`\n${passed} passed`)
