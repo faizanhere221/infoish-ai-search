@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
+import { anthropicProblem, anthropicProblemNote } from '../../src/lib/agent-errors.ts'
 import { causeList, deletedBacklogLine, discoveryLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
 import { decideBriefing, fallbackSubject, slotFromClock } from './slot.ts'
 import type { BriefingAlert, BriefingFacts } from './types.ts'
@@ -290,6 +291,25 @@ check('briefing: Agent 5 errors grouped by cause, stuck messages listed', () => 
   const { text } = renderBriefing({ ...facts, runs: [run] }, cfg, { headline: null, notable: [] }, new Date('2026-12-12T16:00:00Z'))
   assert.ok(text.includes('ended partial (14 errors: grammar too large 13, network 1).'), text)
   assert.ok(text.includes('moved past 2 messages that failed 3 runs in a row: read them on Approvals.'))
+})
+
+check('alerts: Anthropic credit or key problems in any run alert at once', () => {
+  const credit = '400 Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.'
+  assert.equal(anthropicProblem(null, { error_causes: { 'API credit used up': 11 } }), 'credit')
+  assert.equal(anthropicProblem(null, { error_samples: [{ error: credit }] }), 'credit')
+  assert.equal(anthropicProblem(credit, {}), 'credit', 'a run that ended error')
+  assert.equal(anthropicProblem(null, { errors: ['401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'] }), 'key')
+  assert.equal(anthropicProblem(null, { error_causes: { 'grammar too large': 3 }, unmatched_senders: [{ subject: 'Your credit balance is too low' }] }), null, 'message subjects never count')
+  assert.equal(anthropicProblem(null, null), null)
+  const a = alert({ id: 'anthropic:r1', kind: 'anthropic', lead_type: null, lead_id: null, name: 'outreach', from: null, mailbox: null, category: 'credit', note: anthropicProblemNote('credit') })
+  const r = renderAlert([a], cfg.admin_base_url)
+  assert.equal(r.subject, '[Infoishai] Anthropic credit/API problem')
+  assert.match(r.text, /^Agent 5 failed on used-up Anthropic credit\./)
+  assert.match(r.text, /Plans & Billing/)
+  assert.ok(!/[—–]/.test(r.text))
+  assert.match(renderAlertDigest([[a], [alert({ id: '9' })]], cfg.admin_base_url).subject, /Anthropic credit\/API problem/)
+  const src = readFileSync(new URL('../../src/lib/outreach/briefing.ts', import.meta.url), 'utf8')
+  assert.ok(src.includes("kind: 'anthropic'") && src.includes("anthropicProblem(r.error"), 'loadBriefingAlerts reads every agent run')
 })
 
 console.log(`\n${passed} passed`)

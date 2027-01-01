@@ -1,4 +1,5 @@
 import { createServerSupabase } from '@/lib/db'
+import { anthropicProblem, anthropicProblemNote } from '@/lib/agent-errors'
 import { monthToDateCost, type MonthCost } from '@/lib/outreach/agent-runs'
 import { loadRetentionMode } from '@/lib/outreach/retention'
 import { addDays, isBrandItem, karachiDayStart, karachiToday, YT_CLEAR_DAYS, ytDueCutoff } from '@/lib/outreach/rules'
@@ -538,7 +539,8 @@ export interface BriefingAlert {
   // and flagged for review at opt-out priority (type question).
   // seed_refused: the research job could not get a seed past /seed/validate
   // after its repair rounds and proposed nothing (docs/seo-research-prompt.md).
-  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget' | 'seed_refused'
+  // anthropic: an agent run failed on used-up Anthropic credit or a refused API key.
+  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget' | 'seed_refused' | 'anthropic'
   lead_type: string | null
   lead_id: string | null
   name: string | null
@@ -634,6 +636,29 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
     }
   } catch (err) {
     captureError(err, { where: 'loadBriefingAlerts seed refused' })
+  }
+  // Anthropic credit used up or the API key refused, in any agent's run
+  // (dry runs included: the account is the same). One alert per agent and
+  // problem in the window. Never breaks the alerts.
+  try {
+    const { data: runs, error: rErr } = await supabase.from('agent_runs')
+      .select('id, agent, status, error, counts, finished_at, started_at')
+      .in('status', ['error', 'partial']).gt('started_at', since).order('started_at', { ascending: true }).limit(200)
+    if (rErr) {throw rErr}
+    const seen = new Set<string>()
+    for (const r of runs ?? []) {
+      const problem = anthropicProblem(r.error as string | null, r.counts)
+      if (!problem) {continue}
+      const key = `${String(r.agent)}:${problem}`
+      if (seen.has(key)) {continue}
+      seen.add(key)
+      out.push({
+        id: `anthropic:${String(r.id)}`, kind: 'anthropic', lead_type: null, lead_id: null, name: String(r.agent), from: null, mailbox: null,
+        category: problem, note: anthropicProblemNote(problem), created_at: String(r.finished_at ?? r.started_at),
+      })
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadBriefingAlerts anthropic' })
   }
   return out.sort((a, b) => a.created_at.localeCompare(b.created_at))
 }

@@ -123,7 +123,7 @@ export interface BriefingFacts {
 
 export interface BriefingAlert {
   id: string
-  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget' | 'seed_refused'
+  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget' | 'seed_refused' | 'anthropic'
   lead_type: string | null
   lead_id: string | null
   name: string | null

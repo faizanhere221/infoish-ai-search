@@ -268,6 +268,17 @@ export function renderAlert(group: BriefingAlert[], base: string): { subject: st
       ].join('\n')) + '\n',
     }
   }
+  if (a.kind === 'anthropic') {
+    return {
+      subject: '[Infoishai] Anthropic credit/API problem',
+      text: noDashes([
+        `${agentName(a.name ?? '')} failed on ${a.category === 'key' ? 'a refused Anthropic API key' : 'used-up Anthropic credit'}.`,
+        a.note ?? '',
+        'Nothing is lost: failed messages stay in the mailbox and are read again on the next run. Opt-outs still go through the keyword check.',
+        `Runs: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`,
+      ].filter(Boolean).join('\n')) + '\n',
+    }
+  }
   if (a.kind === 'seed_refused') {
     const errors = (a.note ?? '').split(' | ').filter(Boolean)
     return {
@@ -316,10 +327,11 @@ export function renderAlertDigest(groups: BriefingAlert[][], base: string): { su
   const seo = groups.filter((g) => g[0].kind === 'seo_issue').length
   const budget = groups.filter((g) => g[0].kind === 'budget').length
   const seeds = groups.filter((g) => g[0].kind === 'seed_refused').length
-  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', unclassified ? plural(unclassified, 'reply to check for an opt-out', 'replies to check for an opt-out') : '', seo ? plural(seo, 'critical SEO issue') : '', budget ? plural(budget, 'budget alert') : '', seeds ? plural(seeds, 'SEO seed refused', 'SEO seeds refused') : ''].filter(Boolean).join(', ')}`
+  const anthropic = groups.filter((g) => g[0].kind === 'anthropic').length
+  const subject = `[Infoishai] ${[brands ? plural(brands, 'brand reply', 'brand replies') : '', optOuts ? plural(optOuts, 'opt-out') : '', unclassified ? plural(unclassified, 'reply to check for an opt-out', 'replies to check for an opt-out') : '', seo ? plural(seo, 'critical SEO issue') : '', budget ? plural(budget, 'budget alert') : '', seeds ? plural(seeds, 'SEO seed refused', 'SEO seeds refused') : '', anthropic ? 'Anthropic credit/API problem' : ''].filter(Boolean).join(', ')}`
   const lines = groups.map((g) => {
     const a = g[0]
-    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'unclassified' ? 'Check for an opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : a.kind === 'budget' ? 'Budget' : a.kind === 'seed_refused' ? 'SEO seed refused' : 'Brand replied'}: ${a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
+    return `- ${a.kind === 'opt_out' ? 'Opt-out' : a.kind === 'unclassified' ? 'Check for an opt-out' : a.kind === 'seo_issue' ? 'SEO critical' : a.kind === 'budget' ? 'Budget' : a.kind === 'seed_refused' ? 'SEO seed refused' : a.kind === 'anthropic' ? 'Anthropic credit/API problem' : 'Brand replied'}: ${a.kind === 'anthropic' ? agentName(a.name ?? '') : a.name ?? a.from ?? 'unknown sender'}${a.lead_id ? ` (${a.lead_id})` : ''}${a.note ? `. ${a.note.slice(0, 160)}` : ''}`
   })
   return { subject, text: noDashes([...lines, '', `Approvals: ${base.replace(/\/+$/, '')}/admin/outreach/approvals`].join('\n')) + '\n' }
 }
