@@ -10,7 +10,7 @@
 // (src/lib/seo/measure.ts). Needs Node 22.18+ or 23.6+ (built-in
 // TypeScript type stripping).
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import assert from 'node:assert/strict'
@@ -708,6 +708,24 @@ await check('seed research instructions: prefer-other hosts, no blank lines, val
   }
   assert.ok(/no blank lines inside/i.test(prompt) && /No blank lines inside the table/.test(format))
   assert.ok(prompt.includes('/api/admin/seo/seed/validate') && /at most 2 rounds/i.test(prompt) && prompt.includes('"kind": "seed_refused"'))
+})
+
+await check('route files export only handlers and route config (next build refuses anything else)', () => {
+  const ALLOWED = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'dynamic', 'fetchCache', 'revalidate', 'runtime', 'preferredRegion', 'maxDuration', 'dynamicParams', 'generateStaticParams'])
+  const bad = []
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name)
+      if (e.isDirectory()) {walk(f); continue}
+      if (!/^route\.tsx?$/.test(e.name)) {continue}
+      const src = readFileSync(f, 'utf8')
+      for (const m of src.matchAll(/^export\s+(?:async\s+)?(?:const|let|function|class)\s+([A-Za-z_$][\w$]*)/gm)) {
+        if (!ALLOWED.has(m[1])) {bad.push(`${path.relative(REPO_ROOT, f)}: ${m[1]}`)}
+      }
+    }
+  }
+  walk(path.join(REPO_ROOT, 'src/app'))
+  assert.deepEqual(bad, [])
 })
 
 await check('seed format 2: cluster diff for the approval card', () => {

@@ -13,7 +13,7 @@ export const fetchCache = 'force-no-store'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Validate calls per caller per 24 hours (separate from the 3 proposals a day). */
-export const SEED_VALIDATIONS_PER_DAY = 20
+const SEED_VALIDATIONS_PER_DAY = 20
 
 const reason = z.string().trim().min(3).max(300)
 const repairSchema = z.discriminatedUnion('action', [
