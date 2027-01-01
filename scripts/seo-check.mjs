@@ -604,6 +604,78 @@ await check('seed format 2: every check refuses what it should', () => {
   assert.equal(v1.errors.some((e) => /instruction|Pricing|not allowed|hard limit/.test(e)), false, v1.errors.join('\n'))
 })
 
+const repair = await import(tsUrl('src/lib/seo/seed-repair.ts'))
+// SEED2 plus a cluster resting on S3 alone, an unused S4 on support.google.com and a blank line in the table.
+const SEED_R = SEED2
+  .replace('- tech YouTuber sponsorship rates -> rate guide [intent: informational; page: guide; sources: S1, S2]',
+    '- tech YouTuber sponsorship rates -> rate guide [intent: informational; page: guide; sources: S1, S2]\n- YouTube Shorts sponsorships -> shorts guide [intent: informational; page: guide; sources: S3]')
+  .replace('| S2 | https://example.org/rates | 2026-12-21 | Rates article | Typical rates for tech YouTube videos. |',
+    '| S2 | https://example.org/rates | 2026-12-21 | Rates article | Typical rates for tech YouTube videos. |\n\n| S3 | https://support.google.com/youtube/answer/1 | 2026-12-21 | Shorts help | Shorts are vertical videos up to 3 minutes. |\n| S4 | https://support.google.com/youtube/answer/2 | 2026-12-21 | Paid promotion | Creators disclose paid promotion in YouTube Studio. |')
+
+await check('seed repairs: tidy, replace, remove with orphaned clusters, unused sources, the log', () => {
+  const v0 = sv.validateSeed(SEED_R, SEED_NOW)
+  assert.deepEqual(v0.errors, [])
+  assert.ok(v0.warnings.some((w) => /blank line inside/.test(w)), 'a blank line in the table is a warning')
+  assert.ok(v0.warnings.some((w) => /S3 is on support\.google\.com/.test(w)), 'support.google.com: prefer other sources')
+  assert.ok(v0.warnings.some((w) => /no cluster uses: S4/.test(w)))
+  assert.deepEqual(sv.PREFER_OTHER_SOURCE_HOSTS, ['support.google.com'])
+
+  // Tidy alone.
+  const t = repair.tidySourcesTable(SEED_R)
+  assert.equal(t.removed, 1)
+  assert.equal(repair.sourcesTableHasGap(t.content), false)
+  assert.equal(repair.tidySourcesTable(SEED2).removed, 0, 'the blank line after the table is not inside it')
+
+  // Replace keeps the id and the cluster link.
+  const rep = repair.applyRepairs(SEED_R, [{ action: 'replace', id: 's3', url: 'https://blog.youtube/news/shorts-3-minutes', title: 'Shorts up to 3 minutes | YouTube blog', excerpt: 'You can now upload Shorts up to three minutes long.', retrieved: '2026-12-26', reason: 'gone (HTTP 404)' }], { removeUnused: true })
+  assert.deepEqual(rep.errors, [])
+  assert.ok(rep.content.includes('| S3 | https://blog.youtube/news/shorts-3-minutes | 2026-12-26 | Shorts up to 3 minutes / YouTube blog | You can now upload Shorts up to three minutes long. |'), 'pipes in a cell become /')
+  assert.ok(rep.content.includes('sources: S3]'))
+  assert.ok(!rep.content.includes('| S4 |'), 'unused S4 removed')
+  assert.deepEqual(rep.log.map((e) => [e.action, e.id]), [['table_tidied', null], ['replaced', 'S3'], ['removed_unused', 'S4']])
+  assert.equal(rep.log[1].old_url, 'https://support.google.com/youtube/answer/1')
+  const v1 = sv.validateSeed(rep.content, SEED_NOW)
+  assert.deepEqual(v1.errors, [])
+  assert.ok(!v1.warnings.some((w) => /no cluster uses|blank line|support\.google/.test(w)), v1.warnings.join('; '))
+
+  // Remove: the id leaves every cluster; a cluster left with none goes and is noted under Goal.
+  const rem = repair.applyRepairs(SEED_R, [{ action: 'remove', id: 'S3', reason: 'gone (HTTP 404), no replacement found' }, { action: 'remove', id: 'S2', reason: 'gone (HTTP 410)' }], { removeUnused: true })
+  assert.deepEqual(rem.errors, [])
+  assert.ok(!rem.content.includes('-> shorts guide'), 'the cluster resting on S3 alone is removed')
+  assert.ok(rem.content.includes('[intent: informational; page: guide; sources: S1]'), 'S2 dropped from the rate guide cluster, S1 kept')
+  assert.match(rem.content, /## Goal\n\nGrow organic signups from brands and creators\.\nChanges: removed cluster "shorts guide" \(its only source S3 was removed \(gone \(HTTP 404\), no replacement found\)\)\.\n/)
+  assert.deepEqual(rem.log.map((e) => e.action), ['table_tidied', 'removed', 'cluster_removed', 'removed', 'removed_unused'])
+  const v2 = sv.validateSeed(rem.content, SEED_NOW)
+  assert.deepEqual(v2.errors, [])
+  assert.deepEqual(v2.parsed.clusters.map((c) => c.name), ['niche landing pages', 'rate guide'])
+  assert.deepEqual(repair.sourceIds(rem.content), ['S1'])
+
+  // Bad repairs are refused one by one; the rest still apply.
+  const bad = repair.applyRepairs(SEED_R, [
+    { action: 'replace', id: 'S9', url: 'https://x.com/a', title: 'Title', excerpt: 'Long enough excerpt.', retrieved: '2026-12-26', reason: 'gone' },
+    { action: 'replace', id: 'S3', url: 'http://x.com/a', title: 'Title', excerpt: 'Long enough excerpt.', retrieved: '2026-12-26', reason: 'gone' },
+    { action: 'remove', id: 'S7', reason: 'gone' },
+    { action: 'remove', id: 'S4', reason: 'gone' },
+  ])
+  assert.deepEqual(bad.errors, ['Source S9 is not in the Sources table', 'Replacement for S3: an https link to a public site', 'Source S7 is not in the Sources table'])
+  assert.ok(!bad.content.includes('| S4 |'))
+
+  // The note lines and the posted-log check.
+  const lines = repair.repairLogLines(rem.log)
+  assert.equal(lines[1], 'S3 https://support.google.com/youtube/answer/1 removed (gone (HTTP 404), no replacement found)')
+  assert.match(lines[2], /^Cluster "shorts guide" removed/)
+  assert.equal(repair.repairLogLines(rep.log)[1], 'S3 https://support.google.com/youtube/answer/1 replaced by https://blog.youtube/news/shorts-3-minutes (gone (HTTP 404))')
+  assert.deepEqual(repair.checkRepairLog(rem.log), { ok: true, log: rem.log })
+  assert.equal(repair.checkRepairLog([{ action: 'deleted', reason: 'x' }]).ok, false)
+  assert.equal(repair.checkRepairLog([{ action: 'removed', id: 'S1', old_url: 'javascript:alert(1)', reason: 'x' }]).ok, false)
+  assert.equal(repair.checkRepairLog(Array.from({ length: repair.REPAIR_LOG_MAX + 1 }, () => ({ action: 'table_tidied', reason: 'x' }))).ok, false)
+
+  // The per-source report for the validate answer.
+  const report = sv.sourceReport(v0, new Map([['S1', 200], ['S2', 410], ['S3', 404], ['S4', null]]))
+  assert.deepEqual(report.map((r) => [r.id, r.problem, r.used_by.length, r.prefer_other]), [['S1', 'ok', 2, false], ['S2', 'gone', 1, false], ['S3', 'gone', 1, true], ['S4', 'unreadable', 0, true]])
+  assert.equal(sv.sourceReport(v0, new Map([['S1', 200], ['S2', 200], ['S3', 200], ['S4', 200]]))[3].problem, 'unused')
+})
+
 await check('seed format 2: cluster diff for the approval card', () => {
   const next = SEED2.replace('(priority 1)', '(priority 2)').replace('- tech YouTuber sponsorship rates -> rate guide', '- tech YouTuber sponsorship rates / LinkedIn creator rates -> rate guide')
     + '\nCreator side:\n'

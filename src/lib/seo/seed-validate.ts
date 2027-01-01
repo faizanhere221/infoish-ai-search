@@ -7,6 +7,7 @@ import { NEW_PAGES_PER_WEEK, PAGE_COOLDOWN_DAYS, TIER1_PER_WEEK, WEB_SEARCH_PER_
 import { parseAnnotation, parseSeed, seedSections, type ParsedSeed, type SeedCluster } from './seed.ts'
 import { pricingDrift } from './technical.ts'
 import { injectionLines } from './untrusted.ts'
+import { sourcesTableHasGap } from './seed-repair.ts'
 
 export const SEED_FORMAT = 2
 
@@ -23,6 +24,23 @@ export const SEED_INTENTS = ['informational', 'commercial', 'transactional', 'na
 /** Page types a cluster may target. */
 export const SEED_PAGE_TYPES = ['landing', 'programmatic', 'guide', 'comparison', 'template', 'tool', 'data_page', 'blog_post', 'explainer'] as const
 const ANNOTATION_KEYS = ['intent', 'page', 'sources']
+
+/**
+ * Hosts to avoid as sources: their pages block automated checks (they
+ * answer 404 to the link check) and move often. Use the publisher's own blog
+ * or news page instead (blog.youtube, blog.google, business.google.com).
+ * A source on one of them is a warning, never an error.
+ */
+export const PREFER_OTHER_SOURCE_HOSTS = ['support.google.com'] as const
+
+export function preferOtherHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '')
+    return PREFER_OTHER_SOURCE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+  } catch {
+    return false
+  }
+}
 
 /** Claims no seed may ask for (outside "Content rules", which says what never to write). */
 const BANNED_CLAIMS: [RegExp, string][] = [
@@ -180,6 +198,10 @@ export function validateSeed(md: string, now = new Date()): SeedValidation {
     checkSource(s, now, errors)
   }
   if (sources.length === 0) {errors.push('The Sources table is empty')}
+  for (const s of sources) {
+    if (preferOtherHost(s.url)) {warnings.push(`Source ${s.id} is on ${new URL(s.url).hostname}, which blocks automated checks: prefer the publisher's own blog or news page`)}
+  }
+  if (sourcesTableHasGap(text)) {warnings.push('The Sources table has a blank line inside it (repairs remove it)')}
 
   if (parsed.competitors.length === 0) {errors.push('No competitors in the "## Competitors" table')}
   if (parsed.clusters.length === 0) {errors.push('No clusters under "Brand side:" / "Creator side:"')}
@@ -261,4 +283,26 @@ export function sourceTrust(url: string, competitorDomains: string[]): 'first_pa
   if (/(^|\.)(google\.com|youtube\.com|developers\.google\.com|support\.google\.com|linkedin\.com|x\.com|tiktok\.com|instagram\.com)$/.test(host)) {return 'official'}
   if (competitorDomains.some((d) => host === d || host.endsWith(`.${d}`))) {return 'competitor'}
   return 'third_party'
+}
+
+export type SourceProblem = 'ok' | 'gone' | 'unreadable' | 'http_error' | 'unused'
+export interface SourceReport { id: string; url: string; status: number | null; problem: SourceProblem; used_by: string[]; prefer_other: boolean }
+
+/**
+ * One row per source for the validate answer: the link check's status, what
+ * is wrong (gone = 404 / 410, unreadable = no answer, http_error = another
+ * 4xx / 5xx, unused = no cluster cites it) and the clusters that cite it.
+ * checked = false when the link was not fetched (over the check limit).
+ */
+export function sourceReport(v: SeedValidation, status: Map<string, number | null>): SourceReport[] {
+  return v.sources.map((s) => {
+    const used_by = v.parsed.clusters.filter((c) => c.sources.includes(s.id)).map((c) => c.name)
+    const st = status.has(s.id) ? status.get(s.id) ?? null : null
+    const problem: SourceProblem = !status.has(s.id) ? (used_by.length ? 'ok' : 'unused')
+      : st === 404 || st === 410 ? 'gone'
+      : st === null ? 'unreadable'
+      : st >= 400 ? 'http_error'
+      : used_by.length === 0 ? 'unused' : 'ok'
+    return { id: s.id, url: s.url, status: st, problem, used_by, prefer_other: preferOtherHost(s.url) }
+  })
 }
