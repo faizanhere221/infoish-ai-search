@@ -700,6 +700,16 @@ await check('seed repairs on the Approvals card: propose takes repair_log, tidie
   assert.ok(card.includes('data-testid="seed-repairs"'), 'the card shows the repairs')
 })
 
+await check('seed research instructions: prefer-other hosts, no blank lines, validate then repair at most 2 rounds', () => {
+  const prompt = readFileSync(path.join(REPO_ROOT, 'docs/seo-research-prompt.md'), 'utf8')
+  const format = readFileSync(path.join(REPO_ROOT, 'docs/seo-seed-format.md'), 'utf8')
+  for (const host of sv.PREFER_OTHER_SOURCE_HOSTS) {
+    assert.ok(prompt.includes(host) && format.includes(`- ${host}`), `${host} in both docs`)
+  }
+  assert.ok(/no blank lines inside/i.test(prompt) && /No blank lines inside the table/.test(format))
+  assert.ok(prompt.includes('/api/admin/seo/seed/validate') && /at most 2 rounds/i.test(prompt) && prompt.includes('"kind": "seed_refused"'))
+})
+
 await check('seed format 2: cluster diff for the approval card', () => {
   const next = SEED2.replace('(priority 1)', '(priority 2)').replace('- tech YouTuber sponsorship rates -> rate guide', '- tech YouTuber sponsorship rates / LinkedIn creator rates -> rate guide')
     + '\nCreator side:\n'

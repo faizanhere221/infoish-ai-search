@@ -34,7 +34,17 @@ A table with exactly five columns:
 - URL: `https` to a public host (no IP addresses).
 - Retrieved: `YYYY-MM-DD`, not in the future, at most 90 days old.
 - Title: 3 to 300 characters. Excerpt: 10 to 500 characters, quoted from the page.
+- No blank lines inside the table: header, separator, then one row per source. A blank line is removed before the checks and logged as `table_tidied` on the card.
+- Every source is cited by at least one cluster (an unused one is a warning; the repair step removes it).
 - Before Approvals, every link is fetched: a page that answers 404 or 410 is refused; one that can't be read is a warning on the card.
+
+### Prefer other sources
+
+Avoid these hosts: their pages block automated checks, so the link check sees a 404 and the seed is refused. Use the publisher's own blog or news page for the same fact (blog.youtube, blog.google, business.google.com, developers.google.com).
+
+- support.google.com
+
+A source on one of them is a warning (`PREFER_OTHER_SOURCE_HOSTS` in `src/lib/seo/seed-validate.ts`; change both together).
 - Each source becomes a `seo_sources` row (URL, retrieval date, SHA-256 of the excerpt, trust level: first party, official, competitor or third party). The excerpt itself is not stored.
 
 ## Keyword clusters
@@ -50,6 +60,10 @@ Under `Brand side:` and `Creator side:`, one bullet per cluster:
 - `(priority N)` is optional, 1 (highest) to 5, default 3.
 - One cluster per audience + intent + name; a keyword in two clusters is refused.
 - A cluster two of our pages already cover with no primary picked (SEO, Inventory) is a warning on the card.
+
+## Check before proposing
+
+`POST /api/admin/seo/seed/validate` (the research key, or an admin signed in; SEO, Research "Check only") runs exactly the checks a proposal runs, every source link included, and saves nothing. It also applies repairs (replace or remove a source, remove unused ones) and answers the repaired seed with its repair log. docs/seo-research-prompt.md is the research flow: validate, repair at most 2 rounds, propose only with no errors, and the repair log goes to the Approvals card.
 
 ## What every seed is checked for
 

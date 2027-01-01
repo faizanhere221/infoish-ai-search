@@ -1,5 +1,6 @@
 // Agent 7 pure checks: npm run briefing:check (no network, no email).
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { checkRecipient, cleanSubject, createOwnerMailer, RESEND_API_URL, resendBody, SEND_TIMEOUT_MS } from '../lib/mailer.ts'
 import { loadBriefingConfig } from '../lib/config.ts'
 import { deletedBacklogLine, discoveryLine, displayCompany, groupAlerts, noDashes, refreshEta, renderAlert, renderAlertDigest, renderBriefing, seoLine, topBrandsLine } from './render.ts'
@@ -138,6 +139,19 @@ check('vetting: creators on open shortlists with no valid check go under Needs y
 })
 
 const alert = (o: Partial<BriefingAlert>): BriefingAlert => ({ id: 'x', kind: 'brand_reply', lead_type: 'brand', lead_id: 'B-0012', name: 'Acme', from: 'jo@acme.com', mailbox: 'faizan@getinfoishai.com', category: 'question', note: 'Wants a shortlist', created_at: '2026-12-12T10:00:00Z', ...o })
+
+check('alerts: a refused SEO seed lists its errors and proposes nothing', () => {
+  const a = alert({ id: 'seed_refused:r1', kind: 'seed_refused', lead_type: null, lead_id: null, name: 'SEO seed', from: null, mailbox: null, category: '2',
+    note: 'Source S3 is gone (HTTP 404): https://support.google.com/youtube/answer/1 | Cluster "shorts guide" (line 20): no sources' })
+  const r = renderAlert([a], cfg.admin_base_url)
+  assert.equal(r.subject, '[Infoishai] SEO seed refused: nothing proposed')
+  assert.match(r.text, /after 2 repair rounds, so it proposed nothing/)
+  assert.match(r.text, /\n- Source S3 is gone \(HTTP 404\): https:\/\/support\.google\.com\/youtube\/answer\/1\n- Cluster "shorts guide" \(line 20\): no sources\n/)
+  assert.match(r.text, /\/admin\/seo\/research/)
+  assert.equal(renderAlertDigest([[a], [alert({ id: '9' })]], cfg.admin_base_url).subject, '[Infoishai] 1 brand reply, 1 SEO seed refused')
+  const src = readFileSync(new URL('../../src/lib/outreach/briefing.ts', import.meta.url), 'utf8')
+  assert.ok(src.includes(".eq('agent', 'seo_research').eq('counts->>kind', 'seed_refused')"), 'read from the research job\'s run rows')
+})
 
 check('alerts: one email per sender, the subjects you asked for', () => {
   const groups = groupAlerts([alert({ id: '1' }), alert({ id: '2' }), alert({ id: '3', kind: 'opt_out', lead_type: 'creator', lead_id: 'C-0001', name: 'Sam' })])

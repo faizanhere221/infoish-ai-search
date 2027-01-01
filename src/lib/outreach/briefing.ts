@@ -532,7 +532,9 @@ export interface BriefingAlert {
   id: string
   // unclassified: a reply Agent 5 could not classify (API budget used up)
   // and flagged for review at opt-out priority (type question).
-  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget'
+  // seed_refused: the research job could not get a seed past /seed/validate
+  // after its repair rounds and proposed nothing (docs/seo-research-prompt.md).
+  kind: 'brand_reply' | 'opt_out' | 'unclassified' | 'seo_issue' | 'budget' | 'seed_refused'
   lead_type: string | null
   lead_id: string | null
   name: string | null
@@ -608,6 +610,26 @@ export async function loadBriefingAlerts(supabase: Supabase, since: string, limi
     }
   } catch (err) {
     captureError(err, { where: 'loadBriefingAlerts budget' })
+  }
+  // A seed the research job gave up on: its run row (agent seo_research,
+  // counts.kind seed_refused, counts.errors). Never breaks the alerts.
+  try {
+    const { data: runs, error: rErr } = await supabase.from('agent_runs')
+      .select('id, counts, finished_at, started_at').eq('agent', 'seo_research').eq('counts->>kind', 'seed_refused')
+      .is('counts->>dry_run', null).gt('started_at', since).order('started_at', { ascending: true }).limit(10)
+    if (rErr) {throw rErr}
+    for (const r of runs ?? []) {
+      const c = (r.counts ?? {}) as Record<string, unknown>
+      const errors = Array.isArray(c.errors) ? c.errors.filter((e): e is string => typeof e === 'string').map((e) => e.slice(0, 200)) : []
+      out.push({
+        id: `seed_refused:${String(r.id)}`, kind: 'seed_refused', lead_type: null, lead_id: null, name: 'SEO seed', from: null, mailbox: null,
+        category: typeof c.rounds === 'number' ? String(c.rounds) : null,
+        note: clip(errors.slice(0, 8).join(' | ') || 'No errors were recorded.', 1600),
+        created_at: String(r.finished_at ?? r.started_at),
+      })
+    }
+  } catch (err) {
+    captureError(err, { where: 'loadBriefingAlerts seed refused' })
   }
   return out.sort((a, b) => a.created_at.localeCompare(b.created_at))
 }
