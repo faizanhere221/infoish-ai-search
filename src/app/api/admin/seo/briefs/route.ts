@@ -12,6 +12,7 @@ import { loadSeoModeState } from '@/lib/seo/shadow-server'
 import { loadAway } from '@/lib/away/server'
 import { normalizeKeyword } from '@/lib/seo/seed'
 import { briefCoveredBy } from '@/lib/seo/inventory'
+import { briefText } from '@/lib/seo/brief-text'
 import { loadInventory } from '@/lib/seo/inventory-server'
 
 export const dynamic = 'force-dynamic'
@@ -75,23 +76,6 @@ const briefSchema = z.object({
   run_id: z.string().max(255).nullable().optional(),
   dedupe_key: z.string().min(1).max(255).optional(),
 })
-
-function briefText(b: z.infer<typeof briefSchema>): string {
-  const lines = [
-    `Title: ${b.title}`,
-    `Keyword: ${b.keyword} (${b.audience}${b.country ? `, ${b.country}` : ''})`,
-    `URL: /blog/${b.slug}`,
-    '',
-    `Angle: ${b.angle}`,
-    '',
-    'Outline:',
-    ...b.outline.flatMap((s, i) => [`${i + 1}. ${s.heading}`, ...s.points.map((p) => `   - ${p}`)]),
-  ]
-  if (b.facts.length) {lines.push('', 'Facts the post may use (approving confirms them):', ...b.facts.map((f) => `- ${f.fact} (${f.source})`))}
-  if (b.sources.length) {lines.push('', 'Sources:', ...b.sources.map((s) => `- ${s.url}${s.note ? ` (${s.note})` : ''}`))}
-  if (b.internal_links.length) {lines.push('', 'Internal links:', ...b.internal_links.map((l) => `- ${l.label}: ${l.href}`))}
-  return lines.join('\n')
-}
 
 // POST /api/admin/seo/briefs (Agent 2, scope seo:propose)
 // A writing brief, added to Approvals (type brief). At most BRIEFS_PER_RUN

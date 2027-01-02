@@ -7,7 +7,7 @@ import { useAdminSession } from '@/components/admin/AdminSession'
 import { ReasonDialog } from '@/components/admin/ReasonDialog'
 import { Card, ghostButtonClass, inputClass } from '@/components/admin/outreach/ui'
 import { RollbackTestCard } from '@/components/admin/seo/RollbackTestCard'
-import { SHADOW_FLAG_LABELS, SHADOW_FLAGS, type RefusalRow, type ShadowFlag } from '@/lib/seo/shadow'
+import { SHADOW_FLAG_LABELS, SHADOW_FLAGS, shadowBriefSendProblem, type RefusalRow, type ShadowFlag } from '@/lib/seo/shadow'
 
 interface Proposal {
   id: string
@@ -26,7 +26,7 @@ interface Proposal {
   shadow_note: string | null
 }
 
-interface Brief { id: string; slug: string; title: string; keyword: string; audience: string; country: string | null; created_at: string }
+interface Brief { id: string; slug: string; title: string; keyword: string; audience: string; country: string | null; status: string; expires_at: string | null; created_at: string }
 
 interface ShadowState {
   mode: 'shadow' | 'live'
@@ -137,6 +137,7 @@ export default function SeoShadowPage() {
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [switchTo, setSwitchTo] = useState<'live' | 'shadow' | null>(null)
+  const [sendBrief, setSendBrief] = useState<Brief | null>(null)
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/seo/shadow')
@@ -162,6 +163,20 @@ export default function SeoShadowPage() {
     if (!res.ok) {throw new Error(body.missing?.length ? `${body.error}: ${body.missing.join('; ')}` : body.error ?? 'Could not switch')}
     setMessage(body.message ?? 'Done')
     setSwitchTo(null)
+    void load()
+  }
+
+  const doSend = async (reason: string) => {
+    if (!sendBrief) {return}
+    const res = await fetch(`/api/admin/seo/briefs/${encodeURIComponent(sendBrief.id)}/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { message?: string; error?: string }
+    if (!res.ok) {throw new Error(body.error ?? 'Could not send the brief')}
+    setMessage(`${sendBrief.title}: ${body.message ?? 'sent to Approvals'}`)
+    setSendBrief(null)
     void load()
   }
 
@@ -264,15 +279,39 @@ export default function SeoShadowPage() {
 
       {state && state.briefs.length > 0 && (
         <Card title="Shadow briefs (would have gone to Approvals)">
-          <ul className="space-y-1 text-sm">
-            {state.briefs.map((b) => (
-              <li key={b.id} className="text-slate-300">
-                <span className="font-mono text-xs text-violet-300">/blog/{b.slug}</span> {b.title}
-                <span className="text-xs text-slate-500"> · {b.keyword} ({b.audience}{b.country ? `, ${b.country}` : ''})</span>
-              </li>
-            ))}
+          {isSuperAdmin && state.mode !== 'live' && (
+            <p className="mb-2 text-xs text-slate-500">Switch to live mode to send a brief to Approvals.</p>
+          )}
+          <ul className="space-y-2 text-sm">
+            {state.briefs.map((b) => {
+              const problem = shadowBriefSendProblem({ mode: state.mode, away: false, shadow: true, status: b.status, expires_at: b.expires_at })
+              return (
+                <li key={b.id} className="flex items-start justify-between gap-3 text-slate-300">
+                  <span>
+                    <span className="font-mono text-xs text-violet-300">/blog/{b.slug}</span> {b.title}
+                    <span className="text-xs text-slate-500"> · {b.keyword} ({b.audience}{b.country ? `, ${b.country}` : ''})</span>
+                    {b.status !== 'proposed' && <span className="text-xs text-slate-500"> · {b.status}</span>}
+                  </span>
+                  {isSuperAdmin && state.mode === 'live' && (
+                    <button disabled={!!problem} title={problem ?? undefined} onClick={() => setSendBrief(b)} className={`${ghostButtonClass} flex-none`}>
+                      Send to Approvals
+                    </button>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </Card>
+      )}
+
+      {sendBrief && (
+        <ReasonDialog
+          title="Send this brief to Approvals?"
+          description={`${sendBrief.title}. It goes to Approvals as a live brief: the limits are checked again (3 briefs in 7 days, 3 waiting). Once you approve it there, the writer picks it up.`}
+          confirmLabel="Send to Approvals"
+          onConfirm={doSend}
+          onClose={() => setSendBrief(null)}
+        />
       )}
 
       {switchTo && (

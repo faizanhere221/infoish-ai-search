@@ -1352,6 +1352,34 @@ await check('blog migration: SQL, routes and approvals wired', () => {
   assert.ok(read('src/lib/seo/posts.ts').includes(".eq('status', 'published')"))
 })
 
+await check('shadow briefs: a super admin sends one to Approvals in live mode only, limits checked again', async () => {
+  const sh = await import(tsUrl('src/lib/seo/shadow.ts'))
+  const now = new Date('2027-01-03T00:00:00Z')
+  const ok = { mode: 'live', away: false, shadow: true, status: 'proposed', expires_at: '2027-01-21T00:00:00Z', now }
+  assert.equal(sh.shadowBriefSendProblem(ok), null)
+  assert.match(sh.shadowBriefSendProblem({ ...ok, mode: 'shadow' }), /shadow mode/)
+  assert.match(sh.shadowBriefSendProblem({ ...ok, away: true }), /Away mode/)
+  assert.match(sh.shadowBriefSendProblem({ ...ok, shadow: false }), /already live/)
+  assert.match(sh.shadowBriefSendProblem({ ...ok, status: 'rejected' }), /rejected/)
+  assert.match(sh.shadowBriefSendProblem({ ...ok, expires_at: '2027-01-02T00:00:00Z' }), /expired/)
+  const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
+  const route = read('src/app/api/admin/seo/briefs/[id]/send/route.ts')
+  assert.ok(route.includes('if (!caller.isSuperAdmin) {return seoForbidden()}'))
+  assert.ok(route.includes('shadowBriefSendProblem(') && route.includes('loadAway('))
+  // One conditional flip, limits counted again after it, overshoot goes back to shadow.
+  assert.ok(route.includes(".eq('shadow', true).eq('status', 'proposed')"))
+  assert.ok(route.includes('BRIEFS_PER_RUN') && route.includes('QUEUE_CAPS.seo_briefs') && route.includes('briefCoveredBy('))
+  assert.ok(route.includes('limitError(await countLive(), 0)') && route.includes('await restore()'))
+  assert.ok(route.includes("type: 'brief'") && route.includes('dedupe_key: `seo_brief:${b.id}`') && route.includes('logAdminAction('))
+  // The route file exports only its handler and route config (Vercel build rule).
+  const exported = [...route.matchAll(/^export (?:async )?(?:function|const) (\w+)/gm)].map((m) => m[1]).sort()
+  assert.deepEqual(exported, ['POST', 'dynamic', 'fetchCache'])
+  // No agent key reaches it.
+  const acc = await import(tsUrl('src/lib/agent-access.ts'))
+  const all = Object.keys(acc.AGENT_SCOPES)
+  assert.equal(acc.scopeAllows(all, 'POST', '/api/admin/seo/briefs/abc/send'), false)
+})
+
 // ── Rate calculator (item 7, src/lib/tools/rate-calculator.ts) ──
 const rc = await import(tsUrl('src/lib/tools/rate-calculator.ts'))
 const rq = (lead, price, extra = {}) => ({

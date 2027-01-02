@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
         .order('tier', { ascending: true }).order('created_at', { ascending: true }).limit(SHADOW_SAMPLE_SIZE),
       supabase.from('seo_proposals').select(PROPOSAL_COLUMNS).eq('shadow', true).not('shadow_verdict', 'is', null)
         .order('scored_at', { ascending: false }).limit(30),
-      supabase.from('seo_briefs').select('id, slug, title, keyword, audience, country, angle, outline, created_at').eq('shadow', true)
+      supabase.from('seo_briefs').select('id, slug, title, keyword, audience, country, angle, outline, status, expires_at, created_at').eq('shadow', true)
         .order('created_at', { ascending: false }).limit(20),
       supabase.from('seo_proposals').select('id', { count: 'exact', head: true }).eq('shadow', true).is('shadow_verdict', null).gte('created_at', since),
       supabase.from('agent_runs').select('id, started_at, counts').eq('agent', 'seo').is('counts->>dry_run', null)

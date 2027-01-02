@@ -127,6 +127,28 @@ export function expiresAt(from: Date, days: number): string {
   return new Date(from.getTime() + days * DAY).toISOString()
 }
 
+/**
+ * Why a shadow brief can't go to Approvals now, or null. A super admin sends
+ * one only in live mode, never while away, and only a proposed, unexpired
+ * shadow brief (POST /api/admin/seo/briefs/[id]/send). The brief limits are
+ * checked again by the route.
+ */
+export function shadowBriefSendProblem(input: {
+  mode: SeoMode
+  away: boolean
+  shadow: boolean
+  status: string
+  expires_at: string | null
+  now?: Date
+}): string | null {
+  if (input.mode !== 'live') {return 'SEO is in shadow mode: switch to live first'}
+  if (input.away) {return 'Away mode is on: new briefs stay in shadow until it ends'}
+  if (!input.shadow) {return 'This brief is already live'}
+  if (input.status !== 'proposed') {return `This brief is ${input.status}`}
+  if (input.expires_at && Date.parse(input.expires_at) <= (input.now ?? new Date()).getTime()) {return 'This shadow brief has expired'}
+  return null
+}
+
 /** The mode stored in outreach_settings (a JSON string); anything else counts as shadow. */
 export function parseSeoMode(value: unknown): SeoMode {
   return value === 'live' ? 'live' : 'shadow'
