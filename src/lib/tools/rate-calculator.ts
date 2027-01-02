@@ -7,8 +7,8 @@
 // countries creators told us. No imports beyond constants (tested by
 // scripts/seo-check.mjs).
 
-/** Off until Faizan reviews the page. RATE_CALCULATOR_PREVIEW=1 shows it (noindex) on a local server. */
-export const RATE_CALCULATOR_ENABLED = false
+/** On: public, indexed, in STATIC_PAGES and on /tools. False hides it (404); RATE_CALCULATOR_PREVIEW=1 then shows it noindex. */
+export const RATE_CALCULATOR_ENABLED = true
 
 export const MIN_CREATORS = 5
 /** Quotes older than this are left out. */
@@ -230,6 +230,16 @@ export function lookupRate(buckets: readonly Bucket[], q: CalcQuery): CalcResult
     if (b) {return { exact: level === 'exact', level, bucket: b }}
   }
   return { exact: false, level: null, bucket: null }
+}
+
+/**
+ * The note on a result that fell back to every audience size, so a small
+ * account never reads a big-account range as its own.
+ */
+export function sizeFallbackNote(platform: CalcPlatform, level: CalcLevel | null): string | null {
+  if (level !== 'any_size') {return null}
+  const kind = platform === 'youtube' ? 'channel' : 'account'
+  return `Based on all ${kind} sizes; ranges for your size need more data.`
 }
 
 export function formatUsd(v: number): string {

@@ -1362,7 +1362,7 @@ const NOW = new Date('2026-12-27T00:00:00Z')
 
 await check('rate calculator: never a range from fewer than 5 creators', () => {
   assert.equal(rc.MIN_CREATORS, 5)
-  assert.equal(rc.RATE_CALCULATOR_ENABLED, false, 'off until Faizan reviews it')
+  assert.equal(rc.RATE_CALCULATOR_ENABLED, true, 'on since 2027-01-02')
   const four = ['a', 'b', 'c', 'd'].map((l, i) => rq(l, 500 + i * 100))
   assert.deepEqual(rc.buildBuckets(four, NOW), [])
   // One creator with many quotes is still one creator.
@@ -1427,14 +1427,29 @@ await check('rate calculator: niche, region, size and rounding', () => {
   assert.equal(rc.roundPrice(3), 10)
 })
 
-await check('rate calculator: hidden, no YouTube API fields, plain copy', () => {
+await check('rate calculator: a fallback to every size says so', () => {
+  assert.equal(rc.sizeFallbackNote('youtube', 'any_size'), 'Based on all channel sizes; ranges for your size need more data.')
+  assert.equal(rc.sizeFallbackNote('twitter', 'any_size'), 'Based on all account sizes; ranges for your size need more data.')
+  for (const level of ['exact', 'any_region', 'any_niche', null]) {assert.equal(rc.sizeFallbackNote('youtube', level), null)}
+  // YouTube quotes with no followers typed reach only the all-sizes bucket.
+  const five = ['a', 'b', 'c', 'd', 'e'].map((l) => rq(l, 800, { followers: null }))
+  const r = rc.lookupRate(rc.buildBuckets(five, NOW), { platform: 'youtube', format: 'integration', followers: 5_000, niche: 'ai', region: 'us_canada' })
+  assert.equal(r.level, 'any_size')
+  assert.ok(rc.sizeFallbackNote('youtube', r.level))
+  // Four creators: no range at all.
+  assert.equal(rc.lookupRate(rc.buildBuckets(five.slice(1), NOW), { platform: 'youtube', format: 'integration', followers: null, niche: 'ai', region: 'us_canada' }).bucket, null)
+})
+
+await check('rate calculator: public, no YouTube API fields, plain copy', () => {
   const read = (f) => readFileSync(path.join(REPO_ROOT, f), 'utf8')
   const server = read('src/lib/tools/rate-calculator-server.ts')
   for (const f of ['subscribers', 'avg_views', 'engagement_pct', 'outreach_yt_state', 'country,']) {assert.ok(!server.includes(f), `reads ${f}`)}
   const page = read('src/app/tools/creator-rate-calculator/page.tsx')
+  // Still hidden (404, noindex) if the flag is turned off again.
   assert.ok(page.includes('notFound()') && page.includes('index: false'))
-  assert.ok(page.includes("withSeoOverrides(PATH, baseMetadata)"))
-  assert.ok(!read('src/lib/seo/static-pages.ts').includes('creator-rate-calculator'), 'not in the sitemap while hidden')
+  assert.ok(page.includes("withSeoOverrides('/tools/creator-rate-calculator', baseMetadata)"))
+  assert.ok(read('src/lib/seo/static-pages.ts').includes("path: '/tools/creator-rate-calculator'"), 'in the sitemap')
+  assert.ok(read('src/app/tools/page.tsx').includes("href: '/tools/creator-rate-calculator'"), 'on /tools')
   const title = /const TITLE = '([^']+)'/.exec(page)[1]
   const desc = /const DESCRIPTION = '([^']+)'/.exec(page)[1]
   assert.ok(title.length >= 50 && title.length <= 60, `title ${title.length}`)
@@ -1444,7 +1459,8 @@ await check('rate calculator: hidden, no YouTube API fields, plain copy', () => 
   const banned = /\b(can|may|just|that|very|really|could|maybe|discover|unlock|boost|powerful|however|actually)\b/i
   assert.ok(!banned.test(text), `banned word: ${banned.exec(text)?.[0]}`)
   assert.ok(!/\u2014/.test(copy), 'no em dashes')
-  assert.ok(copy.includes('Managed campaigns: brands pay a 10% fee ($100 minimum)'))
+  assert.ok(read('src/components/tools/RateCalculator.tsx').includes('Free marketplace for brands and creators. Managed campaigns have a 10% fee.'), 'the approved short line')
+  assert.ok(!copy.includes('Managed campaigns: brands pay'))
   assert.ok(!/no platform fees|escrow/i.test(copy))
 })
 

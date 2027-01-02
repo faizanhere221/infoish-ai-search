@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, Info } from 'lucide-react'
 import {
-  CALC_FORMATS, CALC_NICHES, CALC_PLATFORMS, CALC_REGIONS, formatUsd, LEVEL_LABEL, lookupRate, PLATFORM_FORMATS,
+  CALC_FORMATS, CALC_NICHES, CALC_PLATFORMS, CALC_REGIONS, formatUsd, LEVEL_LABEL, lookupRate, PLATFORM_FORMATS, sizeFallbackNote,
   type Bucket, type CalcFormat, type CalcNiche, type CalcPlatform, type CalcRegion,
 } from '@/lib/tools/rate-calculator'
 
@@ -35,6 +35,7 @@ export function RateCalculator({ buckets, updatedAt }: { buckets: Bucket[]; upda
     () => lookupRate(buckets, { platform, format: activeFormat, followers, niche, region }),
     [buckets, platform, activeFormat, followers, niche, region],
   )
+  const fallbackNote = result.bucket ? sizeFallbackNote(platform, result.level) : null
   const updated = new Date(updatedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
   const nicheName = CALC_NICHES.find((n) => n.id === niche)?.creatorsNiche
   const findHref = `/creators?platform=${platform}${nicheName ? `&niche=${encodeURIComponent(nicheName)}` : ''}`
@@ -77,7 +78,9 @@ export function RateCalculator({ buckets, updatedAt }: { buckets: Bucket[]; upda
         {!followers && (
           <p className="flex items-start gap-2 text-sm text-gray-600"><Info className="mt-0.5 h-4 w-4 flex-none" /> Add your audience size for a closer match. Until then you see the range for all sizes.</p>
         )}
-        {followers && !result.exact && (
+        {fallbackNote ? (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">{fallbackNote}</p>
+        ) : followers && !result.exact && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">Not enough data yet for your exact match. {result.bucket ? 'Here is the nearest group with enough quotes.' : ''}</p>
         )}
         {result.bucket ? (
@@ -90,7 +93,7 @@ export function RateCalculator({ buckets, updatedAt }: { buckets: Bucket[]; upda
         ) : (
           <p className="text-lg font-semibold text-gray-900">Not enough data yet for this platform and format.</p>
         )}
-        <p className="text-sm text-gray-600">Managed campaigns: brands pay a 10% fee ($100 minimum).</p>
+        <p className="text-sm text-gray-600">Free marketplace for brands and creators. Managed campaigns have a 10% fee.</p>
         <div className="flex flex-col gap-3 pt-2 sm:flex-row">
           <Link href={findHref} className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-brand-pink to-brand-purple px-4 py-2.5 font-semibold text-white">
             Find creators in this range <ArrowRight className="h-4 w-4" />

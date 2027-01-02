@@ -9,9 +9,9 @@ import { MIN_CREATORS, RATE_CALCULATOR_ENABLED } from '@/lib/tools/rate-calculat
 import { loadRateStats } from '@/lib/tools/rate-calculator-server'
 
 // /tools/creator-rate-calculator: rate ranges from real Creator Database
-// quotes, aggregated (at least 5 creators per range). Hidden until
-// RATE_CALCULATOR_ENABLED is true; RATE_CALCULATOR_PREVIEW=1 shows it
-// (noindex) for review. Not in STATIC_PAGES or the sitemap while hidden.
+// quotes, aggregated (at least 5 creators per range). Public while
+// RATE_CALCULATOR_ENABLED is true (in STATIC_PAGES, the sitemap and /tools);
+// turned off it 404s, and RATE_CALCULATOR_PREVIEW=1 shows it noindex.
 
 export const revalidate = 86400
 
@@ -32,7 +32,7 @@ const baseMetadata: Metadata = {
 }
 
 export async function generateMetadata(): Promise<Metadata> {
-  const meta = await withSeoOverrides(PATH, baseMetadata)
+  const meta = await withSeoOverrides('/tools/creator-rate-calculator', baseMetadata)
   return RATE_CALCULATOR_ENABLED ? meta : { ...meta, robots: { index: false, follow: false } }
 }
 

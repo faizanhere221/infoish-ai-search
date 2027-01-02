@@ -32,6 +32,7 @@ export const STATIC_PAGES: StaticPage[] = [
   // Tools
   { path: '/tools', lastModified: null, changeFrequency: 'weekly', priority: 0.9 },
   { path: '/tools/instagram-hashtag-generator', lastModified: null, changeFrequency: 'weekly', priority: 0.8 },
+  { path: '/tools/creator-rate-calculator', lastModified: '2027-01-02', changeFrequency: 'weekly', priority: 0.8 },
 
   // Blog
   { path: '/blog', lastModified: null, changeFrequency: 'weekly', priority: 0.8 },

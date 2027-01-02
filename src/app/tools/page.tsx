@@ -3,10 +3,28 @@
 import React from 'react'
 import Link from 'next/link'
 import Header from '@/components/header'
-import { Sparkles, ArrowRight, CheckCircle, Zap, Target, Hash } from 'lucide-react'
+import { Sparkles, ArrowRight, CheckCircle, Zap, Target, Hash, Calculator } from 'lucide-react'
 
 export default function ToolsPage() {
   const tools = [
+    {
+      id: 'creator-rate-calculator',
+      name: 'Tech Creator Rate Calculator',
+      description: 'See the price range real tech creators quoted for sponsored videos and posts on YouTube, X, LinkedIn, TikTok and Instagram.',
+      icon: Calculator,
+      href: '/tools/creator-rate-calculator',
+      color: 'from-brand-pink to-brand-purple',
+      bgColor: 'from-pink-50 to-purple-50',
+      stats: ['Real Quotes', 'Free to Use', 'US Dollars'],
+      features: [
+        'Ranges from quotes creators sent us',
+        'At least 5 creators behind every range',
+        'Platform, format, audience size, niche and region',
+        'No YouTube data in the numbers'
+      ],
+      badge: 'New',
+      badgeColor: 'bg-green-100 text-green-700'
+    },
     {
       id: 'instagram-hashtag-generator',
       name: 'Instagram Hashtag Generator',
